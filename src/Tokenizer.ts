@@ -18,14 +18,17 @@ import {
   origBackpedal,
   origBlockquote,
   origBlockquoteSetextReplace2,
+  origBlockquoteStart,
   origHr,
   origHrRegex,
+  origHtmlInterrupt,
   origInlineCode,
   origLheading,
   origList,
   origNestedBlockMarker,
   origPedanticLink,
   origPedanticParagraph,
+  origTable,
   origTag,
 } from './rules.ts';
 import type { Rules } from './rules.ts';
@@ -35,8 +38,16 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 
 const PED_LINE_BREAK_RE = /[\n\r\u2028\u2029]/g;
 const PED_SETEXT_RE = /\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/;
+const BQ_STRIP_ONE = /^ {0,3}> ?/;
+let htmlInterruptY: RegExp | undefined;
 let pedLabelOpen: RegExp | undefined;
 let pedParaNoLheading: RegExp | undefined;
+
+type LinePuller = (index: number) => boolean;
+
+function hasLine(lines: string[], idx: number, pull?: LinePuller): boolean {
+  return idx < lines.length || (pull ? pull(idx) : false);
+}
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -430,11 +441,15 @@ function endsWithBlankLine(text: string, rules: Rules): boolean {
   return rules.other.blankLine.test(lastLine);
 }
 
+function isBlockquoteLeafTerminal(type: string | undefined): boolean {
+  return type === 'code' || type === 'heading' || type === 'hr' || type === 'html' || type === 'table';
+}
+
 /**
  * Single-line equivalent of the `blockquoteParagraph` interruption lookahead in `rules.ts`.
  * 4+ leading spaces remain allowed as lazy paragraph continuation (CommonMark Ex. 238).
  */
-function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockHr: boolean): boolean {
+function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockHr: boolean, hasNewline = true): boolean {
   const len = line.length;
   let pos = 0;
   let spaces = 0;
@@ -451,7 +466,7 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockH
     }
   }
   if (pos >= len) {
-    return true;
+    return hasNewline || len === 0;
   }
   if (spaces > 3) {
     return false;
@@ -481,7 +496,9 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockH
     case 126: // ~
       return rules.other.blockquoteFenceOpen.test(line);
     case 60: // <
-      return rules.other.htmlBeginRegex(4).test(line);
+      htmlInterruptY ??= new RegExp(origHtmlInterrupt.source, 'y');
+      htmlInterruptY.lastIndex = 0;
+      return htmlInterruptY.test(hasNewline ? line + '\n' : line);
     default:
       return false;
   }
@@ -870,12 +887,92 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
   }
 
+  #lexInBlockquote(chunkText: string, tokens: Token[], mergeFirstParagraph: boolean): void {
+    const top = this.lexer.state.top;
+    const outerInBlockquote = this.lexer.state.inBlockquote;
+    this.lexer.state.top = true;
+    this.lexer.state.inBlockquote = true;
+    try {
+      this.lexer.blockTokens(chunkText, tokens, mergeFirstParagraph);
+    } finally {
+      this.lexer.state.top = top;
+      this.lexer.state.inBlockquote = outerInBlockquote;
+    }
+  }
+
+  #continueNestedInBlockquote(
+    bqToken: Tokens.Blockquote,
+    lastToken: Tokens.Blockquote | Tokens.List,
+    lines: string[],
+    idx: number,
+    stripDepth: number,
+    allowQuoted: boolean,
+    canContinueBq: boolean,
+    canContinueList: boolean,
+    pull?: LinePuller,
+  ): number {
+    if (lastToken.type === 'blockquote') {
+      let consumedCount: number;
+      let textDelta: string;
+      if (canContinueBq) {
+        const oldInnerRawLen = lastToken.raw.length;
+        const nextIdx = this.#continueBlockquote(lastToken, lines, idx, stripDepth + 1, allowQuoted, pull);
+        consumedCount = nextIdx - idx;
+        textDelta = lastToken.raw.slice(oldInnerRawLen);
+      } else {
+        pull?.(Infinity);
+        const remaining = joinStrippedLines(lines, idx, lines.length, stripDepth + 1, this.rules);
+        const newText = lastToken.raw + '\n' + remaining;
+        const outerInBlockquote = this.lexer.state.inBlockquote;
+        this.lexer.state.inBlockquote = true;
+        let newToken: Tokens.Blockquote;
+        try {
+          newToken = this.blockquote(newText)!;
+        } finally {
+          this.lexer.state.inBlockquote = outerInBlockquote;
+        }
+        bqToken.tokens[bqToken.tokens.length - 1] = newToken;
+        const leftover = newText.substring(newToken.raw.length).replace(/^\n/, '');
+        const leftoverCount = leftover ? leftover.split('\n').length : 0;
+        consumedCount = (lines.length - idx) - leftoverCount;
+        textDelta = newToken.raw.slice(lastToken.raw.length);
+      }
+      if (consumedCount > 0) {
+        const consumedRaw = joinStrippedLines(lines, idx, idx + consumedCount, stripDepth, this.rules);
+        bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${consumedRaw}` : consumedRaw;
+      }
+      bqToken.text += textDelta;
+      return idx + consumedCount;
+    }
+
+    let consumedCount: number;
+    if (canContinueList) {
+      consumedCount = this.#continueList(lastToken, lines, idx, stripDepth, Infinity, pull) - idx;
+    } else {
+      pull?.(Infinity);
+      const remaining = joinStrippedLines(lines, idx, lines.length, stripDepth, this.rules);
+      const newText = lastToken.raw + '\n' + remaining;
+      const newToken = this.list(newText)!;
+      bqToken.tokens[bqToken.tokens.length - 1] = newToken;
+      consumedCount = newToken.raw.length > lastToken.raw.length
+        ? newText.slice(lastToken.raw.length + 1, newToken.raw.length).split('\n').length
+        : 0;
+    }
+    if (consumedCount > 0) {
+      const consumedRaw = joinStrippedLines(lines, idx, idx + consumedCount, stripDepth, this.rules);
+      bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${consumedRaw}` : consumedRaw;
+      bqToken.text = bqToken.text ? `${bqToken.text}\n${consumedRaw}` : consumedRaw;
+    }
+    return idx + consumedCount;
+  }
+
   #continueBlockquote(
     bqToken: Tokens.Blockquote,
     lines: string[],
     startIdx: number,
     stripDepth: number,
     allowQuoted = true,
+    pull?: LinePuller,
   ): number {
     let idx = startIdx;
     const useFastBlockHr = this.rules.block.hr === origHr;
@@ -884,7 +981,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const canContinueList = this.list === _Tokenizer.prototype.list
       && this.rules.block.list === origList;
 
-    while (idx < lines.length) {
+    while (hasLine(lines, idx, pull)) {
       const line = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
 
       if (this.rules.other.blockquoteStart.test(line)) {
@@ -892,7 +989,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           break;
         }
         const chunkLines: string[] = [];
-        while (idx < lines.length) {
+        while (hasLine(lines, idx, pull)) {
           const stripped = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
           if (this.rules.other.blockquoteStart.test(stripped)) {
             chunkLines.push(stripped);
@@ -906,27 +1003,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${chunkRaw}` : chunkRaw;
         bqToken.text = bqToken.text ? `${bqToken.text}\n${chunkText}` : chunkText;
 
-        const mergeFirstParagraph = !this.rules.other.blankLine.test(firstLineOf(chunkText));
-        const top = this.lexer.state.top;
-        const outerInBlockquote = this.lexer.state.inBlockquote;
-        this.lexer.state.top = true;
-        this.lexer.state.inBlockquote = true;
-        try {
-          this.lexer.blockTokens(chunkText, bqToken.tokens, mergeFirstParagraph);
-        } finally {
-          this.lexer.state.top = top;
-          this.lexer.state.inBlockquote = outerInBlockquote;
-        }
+        this.#lexInBlockquote(chunkText, bqToken.tokens, !this.rules.other.blankLine.test(firstLineOf(chunkText)));
         continue;
       }
 
       const lastToken = bqToken.tokens.at(-1);
       if (!lastToken
-        || lastToken.type === 'code'
-        || lastToken.type === 'heading'
-        || lastToken.type === 'hr'
-        || lastToken.type === 'html'
-        || lastToken.type === 'table'
+        || isBlockquoteLeafTerminal(lastToken.type)
         || lastToken.type === 'space'
         || endsWithBlankLine(bqToken.text, this.rules)) {
         break;
@@ -936,75 +1019,29 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         break;
       }
 
-      if (lastToken.type === 'blockquote') {
-        const innerBq = lastToken as Tokens.Blockquote;
-        if (canContinueBq) {
-          const oldInnerRawLen = innerBq.raw.length;
-          const nextIdx = this.#continueBlockquote(innerBq, lines, idx, stripDepth + 1, allowQuoted);
-          if (nextIdx === idx) {
-            break;
-          }
-          const consumedRaw = joinStrippedLines(lines, idx, nextIdx, stripDepth, this.rules);
-          bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${consumedRaw}` : consumedRaw;
-          bqToken.text += innerBq.raw.slice(oldInnerRawLen);
-          idx = nextIdx;
-        } else {
-          const remaining = joinStrippedLines(lines, idx, lines.length, stripDepth + 1, this.rules);
-          const newText = innerBq.raw + '\n' + remaining;
-          const outerInBlockquote = this.lexer.state.inBlockquote;
-          this.lexer.state.inBlockquote = true;
-          let newToken: Tokens.Blockquote;
-          try {
-            newToken = this.blockquote(newText)!;
-          } finally {
-            this.lexer.state.inBlockquote = outerInBlockquote;
-          }
-          bqToken.tokens[bqToken.tokens.length - 1] = newToken;
-          const leftover = newText.substring(newToken.raw.length).replace(/^\n/, '');
-          const leftoverCount = leftover ? leftover.split('\n').length : 0;
-          const consumedCount = (lines.length - idx) - leftoverCount;
-          if (consumedCount === 0) {
-            break;
-          }
-          const consumedRaw = joinStrippedLines(lines, idx, idx + consumedCount, stripDepth, this.rules);
-          bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${consumedRaw}` : consumedRaw;
-          bqToken.text += newToken.raw.slice(innerBq.raw.length);
-          idx += consumedCount;
+      if (lastToken.type === 'blockquote' || lastToken.type === 'list') {
+        const nextIdx = this.#continueNestedInBlockquote(
+          bqToken,
+          lastToken as Tokens.Blockquote | Tokens.List,
+          lines,
+          idx,
+          stripDepth,
+          allowQuoted,
+          canContinueBq,
+          canContinueList,
+          pull,
+        );
+        if (nextIdx === idx) {
+          break;
         }
-      } else if (lastToken.type === 'list') {
-        const innerList = lastToken as Tokens.List;
-        if (canContinueList) {
-          const nextIdx = this.#continueList(innerList, lines, idx, stripDepth);
-          if (nextIdx === idx) {
-            break;
-          }
-          const consumedRaw = joinStrippedLines(lines, idx, nextIdx, stripDepth, this.rules);
-          bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${consumedRaw}` : consumedRaw;
-          bqToken.text = bqToken.text ? `${bqToken.text}\n${consumedRaw}` : consumedRaw;
-          idx = nextIdx;
-        } else {
-          const remaining = joinStrippedLines(lines, idx, lines.length, stripDepth, this.rules);
-          const newText = innerList.raw + '\n' + remaining;
-          const newToken = this.list(newText)!;
-          bqToken.tokens[bqToken.tokens.length - 1] = newToken;
-          const consumedCount = newToken.raw.length > innerList.raw.length
-            ? newText.slice(innerList.raw.length + 1, newToken.raw.length).split('\n').length
-            : 0;
-          if (consumedCount === 0) {
-            break;
-          }
-          const consumedRaw = joinStrippedLines(lines, idx, idx + consumedCount, stripDepth, this.rules);
-          bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${consumedRaw}` : consumedRaw;
-          bqToken.text = bqToken.text ? `${bqToken.text}\n${consumedRaw}` : consumedRaw;
-          idx += consumedCount;
-        }
+        idx = nextIdx;
       } else {
         // Mirror Tokenizer.blockquote: collect leading lazy lines plus any immediately
         // following quoted lines at stripDepth in ONE chunk so blank quoted lines
         // (e.g. `> > a\nb\n> >\n> > c`) preserve paragraph separation.
         const chunkLines: string[] = [];
         let inBq = false;
-        while (idx < lines.length) {
+        while (hasLine(lines, idx, pull)) {
           const stripped = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
           if (this.rules.other.blockquoteStart.test(stripped)) {
             if (!allowQuoted) {
@@ -1031,16 +1068,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${chunkRaw}` : chunkRaw;
         bqToken.text = bqToken.text ? `${bqToken.text}\n${chunkText}` : chunkText;
 
-        const top = this.lexer.state.top;
-        const outerInBlockquote = this.lexer.state.inBlockquote;
-        this.lexer.state.top = true;
-        this.lexer.state.inBlockquote = true;
-        try {
-          this.lexer.blockTokens(chunkText, bqToken.tokens, true);
-        } finally {
-          this.lexer.state.top = top;
-          this.lexer.state.inBlockquote = outerInBlockquote;
-        }
+        this.#lexInBlockquote(chunkText, bqToken.tokens, true);
       }
     }
 
@@ -1053,6 +1081,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     startIdx: number,
     stripDepth: number,
     minParentIndent = Infinity,
+    pull?: LinePuller,
   ): number {
     const lastItem = listToken.items.at(-1);
     if (!lastItem) {
@@ -1142,7 +1171,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
     let idx = startIdx;
 
-    while (idx < lines.length) {
+    while (hasLine(lines, idx, pull)) {
       const firstRaw = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
       if (stripDepth > 0
         && !this.rules.other.blockquoteStart.test(firstRaw)
@@ -1181,7 +1210,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const consumedRawLines: string[] = [];
         const dedentedLines: string[] = [];
 
-        while (idx < lines.length) {
+        while (hasLine(lines, idx, pull)) {
           const rawLine = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
           if (stripDepth > 0
             && !this.rules.other.blockquoteStart.test(rawLine)
@@ -1261,7 +1290,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
         const innerBq = lastChild as Tokens.Blockquote;
         const oldChildRawLen = innerBq.raw.length;
-        const nextIdx = this.#continueBlockquote(innerBq, lines, idx, stripDepth, false);
+        const nextIdx = this.#continueBlockquote(innerBq, lines, idx, stripDepth, false, pull);
         if (nextIdx === idx) {
           break;
         }
@@ -1278,7 +1307,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           break;
         }
         const nextMinParent = itemIndent < minParentIndent ? itemIndent : minParentIndent;
-        const nextIdx = this.#continueList(lastChild as Tokens.List, lines, idx, stripDepth, nextMinParent);
+        const nextIdx = this.#continueList(lastChild as Tokens.List, lines, idx, stripDepth, nextMinParent, pull);
         if (nextIdx === idx) {
           break;
         }
@@ -1299,7 +1328,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const addedTextLines: string[] = [];
       let prevLine = itemState.line;
 
-      while (idx < lines.length) {
+      while (hasLine(lines, idx, pull)) {
         const rawLine = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
         if (stripDepth > 0
           && !this.rules.other.blockquoteStart.test(rawLine)
@@ -1370,145 +1399,122 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   blockquote(src: string): Tokens.Blockquote | undefined {
-    const cap = this.rules.block.blockquote.exec(src);
-    if (cap) {
-      const lines = rtrim(cap[0], '\n').split('\n');
-      let idx = 0;
-      let raw = '';
-      let text = '';
-      const tokens: Token[] = [];
-      const canContinueBq = this.blockquote === _Tokenizer.prototype.blockquote
-        && this.rules.block.blockquote === origBlockquote;
-      const canContinueList = this.list === _Tokenizer.prototype.list
-        && this.rules.block.list === origList;
-
-      while (idx < lines.length) {
-        let inBlockquote = false;
-        const chunkStart = idx;
-
-        for (; idx < lines.length; idx++) {
-          // get lines up to a continuation
-          if (this.rules.other.blockquoteStart.test(lines[idx])) {
-            inBlockquote = true;
-          } else if (inBlockquote) {
+    const stockBq = this.rules.block.blockquote === origBlockquote
+      && this.rules.other.blockquoteStart === origBlockquoteStart;
+    const useFastBlockHr = this.rules.block.hr === origHr;
+    const len = src.length;
+    let lines: string[];
+    let pull: LinePuller | undefined;
+    if (stockBq) {
+      let s = 0;
+      while (s < 3 && src.charCodeAt(s) === 32) s++;
+      if (src.charCodeAt(s) !== 62) { // '>'
+        return;
+      }
+      lines = [];
+      let pos = 0;
+      let canLazy = false;
+      pull = (targetIdx: number): boolean => {
+        while (lines.length <= targetIdx && pos < len) {
+          const nl = src.indexOf('\n', pos);
+          const ln = nl === -1 ? src.slice(pos) : src.slice(pos, nl);
+          if (origBlockquoteStart.test(ln)) {
+            const after = ln.replace(BQ_STRIP_ONE, '');
+            canLazy = !this.rules.other.blankLine.test(after)
+              && !(lines.length === 0 && after.startsWith('    '));
+            lines.push(ln);
+          } else if (canLazy && !interruptsBlockquoteParagraph(ln, this.rules, useFastBlockHr, nl !== -1)) {
+            lines.push(ln);
+          } else {
+            pos = len;
             break;
           }
+          pos = nl === -1 ? len : nl + 1;
         }
+        return targetIdx < lines.length;
+      };
+    } else {
+      const cap = this.rules.block.blockquote.exec(src);
+      if (!cap) {
+        return;
+      }
+      lines = rtrim(cap[0], '\n').split('\n');
+    }
 
-        const currentLines = lines.slice(chunkStart, idx);
-        const currentRaw = currentLines.join('\n');
-        // expandBlockquoteTabs needs the marker's column, which is unknown inside a list item
-        // or a block quote, where the outermost block quote has already expanded the markers
-        const expandColumns = this.lexer.state.top && !this.lexer.state.inBlockquote && currentRaw.includes('\t');
-        const currentText = processBlockquoteChunk(currentLines, currentRaw, expandColumns, this.rules);
-        raw = raw ? `${raw}\n${currentRaw}` : currentRaw;
-        text = text ? `${text}\n${currentText}` : currentText;
+    let idx = 0;
+    const bqToken: Tokens.Blockquote = {
+      type: 'blockquote',
+      raw: '',
+      tokens: [],
+      text: '',
+    };
+    const canContinueBq = this.blockquote === _Tokenizer.prototype.blockquote
+      && this.rules.block.blockquote === origBlockquote;
+    const canContinueList = this.list === _Tokenizer.prototype.list
+      && this.rules.block.list === origList;
 
-        // parse blockquote lines as top level tokens
-        // merge paragraphs if this is a continuation
-        const top = this.lexer.state.top;
-        const outerInBlockquote = this.lexer.state.inBlockquote;
-        this.lexer.state.top = true;
-        this.lexer.state.inBlockquote = true;
-        try {
-          this.lexer.blockTokens(currentText, tokens, !this.rules.other.blankLine.test(firstLineOf(currentText)));
-        } finally {
-          this.lexer.state.top = top;
-          this.lexer.state.inBlockquote = outerInBlockquote;
-        }
+    while (hasLine(lines, idx, pull)) {
+      let inBlockquote = false;
+      const chunkStart = idx;
 
-        // if there is no continuation then we are done
-        if (idx >= lines.length) {
+      for (; hasLine(lines, idx, pull); idx++) {
+        // get lines up to a continuation
+        if (this.rules.other.blockquoteStart.test(lines[idx])) {
+          inBlockquote = true;
+        } else if (inBlockquote) {
           break;
-        }
-
-        const lastToken = tokens.at(-1);
-
-        if (lastToken?.type === 'code' || lastToken?.type === 'heading' || lastToken?.type === 'hr' || lastToken?.type === 'html' || lastToken?.type === 'table') {
-          // blockquote continuation cannot be preceded by a code block, heading, hr, html block or table
-          break;
-        } else if (lastToken?.type === 'blockquote') {
-          const innerBq = lastToken as Tokens.Blockquote;
-          if (canContinueBq) {
-            // include continuation in nested blockquote without re-parsing
-            const oldInnerRawLen = innerBq.raw.length;
-            const nextIdx = this.#continueBlockquote(innerBq, lines, idx, 1);
-            if (nextIdx > idx) {
-              raw = `${raw}\n${lines.slice(idx, nextIdx).join('\n')}`;
-              text += innerBq.raw.slice(oldInnerRawLen);
-            }
-            idx = nextIdx;
-          } else {
-            const remaining = lines.slice(idx);
-            const continuation = remaining.join('\n');
-            const newText = innerBq.raw + '\n' + continuation.replace(this.rules.other.blockquoteSetextReplace2, '');
-            this.lexer.state.inBlockquote = true;
-            let newToken: Tokens.Blockquote;
-            try {
-              newToken = this.blockquote(newText)!;
-            } finally {
-              this.lexer.state.inBlockquote = outerInBlockquote;
-            }
-            tokens[tokens.length - 1] = newToken;
-            const leftover = newText.substring(newToken.raw.length).replace(/^\n/, '');
-            const leftoverCount = leftover ? leftover.split('\n').length : 0;
-            const consumedCount = remaining.length - leftoverCount;
-            if (consumedCount > 0) {
-              raw = `${raw}\n${remaining.slice(0, consumedCount).join('\n')}`;
-            }
-            text += newToken.raw.slice(innerBq.raw.length);
-            idx += consumedCount;
-          }
-
-          // A leftover line that starts with '>' still belongs to this
-          // blockquote; any other leftover line ends it.
-          if (idx < lines.length && this.rules.other.blockquoteStart.test(lines[idx])) {
-            continue;
-          }
-          break;
-        } else if (lastToken?.type === 'list') {
-          const innerList = lastToken as Tokens.List;
-          if (canContinueList) {
-            // include continuation in nested list without re-parsing
-            const nextIdx = this.#continueList(innerList, lines, idx, 0);
-            if (nextIdx > idx) {
-              const consumed = lines.slice(idx, nextIdx).join('\n');
-              raw = `${raw}\n${consumed}`;
-              text = `${text}\n${consumed}`;
-            }
-            idx = nextIdx;
-          } else {
-            const remaining = lines.slice(idx);
-            const newText = innerList.raw + '\n' + remaining.join('\n');
-            const newToken = this.list(newText)!;
-            tokens[tokens.length - 1] = newToken;
-            const consumedCount = newToken.raw.length > innerList.raw.length
-              ? newText.slice(innerList.raw.length + 1, newToken.raw.length).split('\n').length
-              : 0;
-            if (consumedCount > 0) {
-              const consumed = remaining.slice(0, consumedCount).join('\n');
-              raw = `${raw}\n${consumed}`;
-              text = `${text}\n${consumed}`;
-            }
-            idx += consumedCount;
-          }
-
-          // A lazy line the list did not take is not a paragraph continuation,
-          // e.g. after an empty list item, so it ends the blockquote.
-          if (idx < lines.length && !this.rules.other.blockquoteStart.test(lines[idx])) {
-            break;
-          }
-          continue;
         }
       }
 
-      return {
-        type: 'blockquote',
-        raw,
-        tokens,
-        text,
-      };
+      const currentLines = lines.slice(chunkStart, idx);
+      const currentRaw = currentLines.join('\n');
+      // expandBlockquoteTabs needs the marker's column, which is unknown inside a list item
+      // or a block quote, where the outermost block quote has already expanded the markers
+      const expandColumns = this.lexer.state.top && !this.lexer.state.inBlockquote && currentRaw.includes('\t');
+      const currentText = processBlockquoteChunk(currentLines, currentRaw, expandColumns, this.rules);
+      bqToken.raw = bqToken.raw ? `${bqToken.raw}\n${currentRaw}` : currentRaw;
+      bqToken.text = bqToken.text ? `${bqToken.text}\n${currentText}` : currentText;
+
+      // parse blockquote lines as top level tokens
+      // merge paragraphs if this is a continuation
+      this.#lexInBlockquote(currentText, bqToken.tokens, !this.rules.other.blankLine.test(firstLineOf(currentText)));
+
+      const lastToken = bqToken.tokens.at(-1);
+      if (isBlockquoteLeafTerminal(lastToken?.type) || !hasLine(lines, idx, pull)) {
+        // blockquote continuation cannot be preceded by a code block, heading, hr, html block or table
+        break;
+      }
+
+      if (lastToken?.type === 'blockquote' || lastToken?.type === 'list') {
+        idx = this.#continueNestedInBlockquote(
+          bqToken,
+          lastToken as Tokens.Blockquote | Tokens.List,
+          lines,
+          idx,
+          0,
+          true,
+          canContinueBq,
+          canContinueList,
+          pull,
+        );
+        if (lastToken.type === 'blockquote') {
+          // A leftover line that starts with '>' still belongs to this
+          // blockquote; any other leftover line ends it.
+          if (hasLine(lines, idx, pull) && this.rules.other.blockquoteStart.test(lines[idx])) {
+            continue;
+          }
+          break;
+        }
+        // A lazy line the list did not take is not a paragraph continuation,
+        // e.g. after an empty list item, so it ends the blockquote.
+        if (hasLine(lines, idx, pull) && !this.rules.other.blockquoteStart.test(lines[idx])) {
+          break;
+        }
+        continue;
+      }
     }
+
+    return bqToken;
   }
 
   list(src: string): Tokens.List | undefined {
@@ -1876,7 +1882,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   table(src: string): Tokens.Table | undefined {
     let headers: string[] | undefined;
     let aligns: string[] | undefined;
-    if (this.options.gfm && !this.options.pedantic) {
+    const tableRule = this.rules.block.table;
+    if (this.options.gfm && !this.options.pedantic && (tableRule === origTable || !(tableRule instanceof RegExp))) {
       const header = this.rules.other.tableHeader.exec(src);
       if (!header || !this.rules.other.tableDelimiter.test(header[2])) {
         return;
@@ -2055,7 +2062,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
     let cap: string[] | null = null;
-    const pedLine = this.options.pedantic && this.rules.inline.link === origPedanticLink
+    const pedLine = this.options.pedantic
+      && this.link === _Tokenizer.prototype.link
+      && !this.lexer.options.extensions?.inline
+      && this.rules.inline.link === origPedanticLink
       ? this.lexer.state.pedParenLine
       : undefined;
     if (pedLine) {

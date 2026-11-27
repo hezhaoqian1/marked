@@ -45,6 +45,7 @@ try {
 const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
   + ' {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)'; // Align
 
+const blockquoteStart = /^ {0,3}>/;
 const blockquoteSetextReplace2 = /^ {0,3}>[ \t]?/gm;
 const nestedBlockMarker = /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/;
 const hrRegex = cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\\*[ \t]*){3,})(?:\\n+|$)`));
@@ -67,7 +68,7 @@ export const other = {
   blankLine: /^[ \t]*$/,
   doubleBlankLine: /\n[ \t]*\n[ \t]*$/,
   textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/,
-  blockquoteStart: /^ {0,3}>/,
+  blockquoteStart,
   // Neutralize a lazy setext underline, including one with trailing tabs.
   // CommonMark §4.3 allows those tabs on a real underline, so the same class
   // has to be recognized here or a lazy `===\t` becomes a heading.
@@ -692,7 +693,10 @@ export {
   hr as origHr,
   list as origList,
   lheading as origLheading,
+  gfmTable as origTable,
+  _htmlInterrupt as origHtmlInterrupt,
   pedanticParagraph as origPedanticParagraph,
+  blockquoteStart as origBlockquoteStart,
   blockquoteSetextReplace2 as origBlockquoteSetextReplace2,
   hrRegex as origHrRegex,
   nestedBlockMarker as origNestedBlockMarker,

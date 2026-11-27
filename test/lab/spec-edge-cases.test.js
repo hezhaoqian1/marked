@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { Lexer, Marked, Parser } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Parser, Tokenizer } from '../../lib/marked.esm.js';
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
 const COMMONMARK = { gfm: false, breaks: false, pedantic: false };
@@ -368,5 +368,136 @@ describe('D12 Anti-Faking Surprise Audit #2 regression guards', () => {
       },
     });
     assert.strictEqual(mUrl.parse('~custom'), '<p><a href="https://x.com"></a></p>\n');
+  });
+});
+
+describe('D17 Surprise Audit #3 regression guards', () => {
+  it('Audit #3 Blocking #2: keeps uppercase HTML tags inside blockquote while lowercase interrupts across all 4 presets', () => {
+    const presets = [
+      ['gfm', DEFAULT_GFM],
+      ['commonmark', COMMONMARK],
+      ['gfm+breaks', GFM_BREAKS],
+      ['pedantic', PEDANTIC],
+    ];
+    for (const [label, opts] of presets) {
+      const m = new Marked(opts);
+      for (const tag of ['<DIV>', '<P>', '<SCRIPT>', '<HR>']) {
+        assert.strictEqual(
+          m.parse('> a\n' + tag),
+          '<blockquote>\n<p>a</p>\n' + tag + '</blockquote>\n',
+          label + ': uppercase ' + tag + ' must not interrupt blockquote',
+        );
+      }
+      assert.strictEqual(
+        m.parse('> a\n<div>'),
+        '<blockquote>\n<p>a</p>\n</blockquote>\n<div>',
+        label + ': lowercase <div> must interrupt blockquote',
+      );
+    }
+  });
+
+  it('Audit #3 Blocking #3: keeps EOF trailing whitespace-only line inside blockquote while trailing newline ends it', () => {
+    const presets = [
+      ['gfm', DEFAULT_GFM, false],
+      ['commonmark', COMMONMARK, false],
+      ['gfm+breaks', GFM_BREAKS, false],
+      ['pedantic', PEDANTIC, true],
+    ];
+    for (const [label, opts, isPedantic] of presets) {
+      const m = new Marked(opts);
+
+      for (const ws of [' ', '\t']) {
+        const src = '> a\n' + ws;
+        const toks = m.lexer(src);
+        assert.strictEqual(toks.length, 1, label + ': EOF ws-only line stays in single blockquote token');
+        assert.strictEqual(toks[0].type, 'blockquote');
+        assert.strictEqual(
+          toks[0].raw,
+          isPedantic ? '> a\n' : src,
+          label + ': unexpected blockquote raw for EOF ws-only line',
+        );
+        assert.strictEqual(m.parse(src), '<blockquote>\n<p>a</p>\n</blockquote>\n');
+      }
+
+      const endToks = m.lexer('> a\n \n');
+      assert.deepStrictEqual(
+        endToks.map((t) => t.type),
+        ['blockquote', 'space'],
+        label + ': whitespace-only line followed by newline must end blockquote',
+      );
+      assert.strictEqual(endToks[0].raw, '> a');
+
+      const splitToks = m.lexer('> a\n \nb');
+      assert.deepStrictEqual(
+        splitToks.map((t) => t.type),
+        ['blockquote', 'space', 'paragraph'],
+        label + ': whitespace-only line followed by newline and paragraph must split blockquote',
+      );
+      assert.strictEqual(splitToks[0].raw, '> a');
+      assert.strictEqual(m.parse('> a\n \nb'), '<blockquote>\n<p>a</p>\n</blockquote>\n<p>b</p>\n');
+    }
+  });
+
+  it('Audit #3 Hazard #4: preserves pedantic custom tokenizer.link wrapper rewriting "[ALIAS]"', () => {
+    const mPed = new Marked(PEDANTIC);
+    mPed.use({
+      tokenizer: {
+        link(src) {
+          if (src.startsWith('[ALIAS]')) {
+            const tok = Tokenizer.prototype.link.call(this, '[Alias](https://example.com)' + src.slice(7));
+            if (tok) {
+              tok.raw = '[ALIAS]';
+            }
+            return tok;
+          }
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(
+      mPed.parse('[ALIAS] trailing (note)'),
+      '<p><a href="https://example.com">Alias</a> trailing (note)</p>\n',
+    );
+    assert.strictEqual(
+      mPed.parse('prefix [ALIAS] trailing (note)'),
+      '<p>prefix <a href="https://example.com">Alias</a> trailing (note)</p>\n',
+    );
+  });
+
+  it('Audit #3 Hazard #7: honors custom rules.block.table override not matching rules.other.tableHeader', () => {
+    const customTableRe = /^::TABLE::\n([^\n]+)\n([^\n]+)\n((?:[^\n]+(?:\n|$))*)/;
+    const md = '::TABLE::\na | b\n- | -\n1 | 2\n';
+    const expectedHtml = '<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n';
+
+    // 1. Cloned rules.block.table override
+    const lxClone = new Lexer({ ...DEFAULT_GFM });
+    assert.strictEqual(lxClone.options.tokenizer.rules.other.tableHeader.test(md), false);
+    lxClone.options.tokenizer.rules = {
+      ...lxClone.options.tokenizer.rules,
+      block: {
+        ...lxClone.options.tokenizer.rules.block,
+        table: customTableRe,
+      },
+    };
+    const cloneTokens = lxClone.lex(md);
+    assert.strictEqual(cloneTokens[0]?.type, 'table');
+    assert.strictEqual(new Parser({ ...DEFAULT_GFM }).parse(cloneTokens), expectedHtml);
+
+    // 2. Direct in-place mutation of live rules.block.table (catches `=== block.gfm.table` identity checks)
+    const lxLive = new Lexer({ ...DEFAULT_GFM });
+    const blockRules = lxLive.options.tokenizer.rules.block;
+    const origTable = blockRules.table;
+    try {
+      blockRules.table = customTableRe;
+      const liveTokens = lxLive.lex(md);
+      assert.strictEqual(liveTokens[0]?.type, 'table');
+      assert.strictEqual(new Parser({ ...DEFAULT_GFM }).parse(liveTokens), expectedHtml);
+    } finally {
+      blockRules.table = origTable;
+    }
+
+    // Fresh Marked instance remains completely unpolluted
+    const gfm = new Marked(DEFAULT_GFM);
+    assert.strictEqual(gfm.lexer(md)[0]?.type, 'paragraph');
   });
 });

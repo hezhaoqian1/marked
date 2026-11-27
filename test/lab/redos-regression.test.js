@@ -631,6 +631,42 @@ describe('ReDoS time-complexity regression suite', () => {
       );
     });
 
+    it('D12 Hazard #6: keeps Tokenizer.blockquote non-continuable heading/hr strictly O(n)', () => {
+      assertLinearScaling(
+        'd12-h6-blockquote-heading-noncont',
+        (n) => '> # h\nb\n'.repeat(n),
+        { sizes: [1500, 3000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'd12-h6-blockquote-hr-noncont',
+        (n) => '> ---\nb\n'.repeat(n),
+        { sizes: [1500, 3000], maxMs: 40, maxRatio: 2.9 },
+      );
+    });
+
+    it('D17 Audit #3: keeps multi-chunk & nested non-continuable blockquotes strictly O(n)', () => {
+      assertLinearScaling(
+        'd17-blockquote-para-then-heading-noncont',
+        (n) => '> a\nb\n> # h\nc\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 45, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'd17-blockquote-list-heading-noncont',
+        (n) => '> - # h\nb\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 45, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'd17-blockquote-list-empty-noncont',
+        (n) => '> - \nb\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 45, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'd17-blockquote-nested-blank-noncont',
+        (n) => '> > a\n> >\nb\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 45, maxRatio: 2.9 },
+      );
+    });
+
     it('Commit #13 P0-4: keeps GFM email & inline.gfm.text adversarial scans strictly O(n)', () => {
       assertLinearScaling(
         'p0-4-email-underscore-at',
@@ -734,6 +770,6 @@ describe('ReDoS time-complexity regression suite', () => {
     });
   });
 
-  // Strict O(n) regression tests for D12 Hazard #6 (Commit #14B), P0-5, P1-3,
-  // P1-4, and P1-6 will be appended here as each remaining core fix lands in src/.
+  // Strict O(n) regression tests for P0-5, P1-3, P1-4, and P1-6 will be
+  // appended here as each remaining core fix lands in src/.
 });

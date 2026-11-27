@@ -104,7 +104,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
      * Anchored once per run by inlineTokens.
      */
     linkParenPossible: boolean;
-    /** Pedantic per-line `)` bounds `[fullSrc, lineStart, lineEnd, lastParen]` for O(n) link scanning. */
+    /** Pedantic per-line `)` bounds `[fullSrc, nextParen, lineStart, lineEnd]` for O(n) link scanning. */
     pedParenLine?: [string, number, number, number];
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
