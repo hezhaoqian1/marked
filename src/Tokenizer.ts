@@ -10,12 +10,33 @@ import {
   trimTrailingBlankLines,
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
+  canMatchTagAt,
+  findClosingBackticks,
 } from './helpers.ts';
-import { block, inline, other } from './rules.ts';
+import type { BacktickState, HtmlCloserHints } from './helpers.ts';
+import {
+  origBackpedal,
+  origBlockquote,
+  origBlockquoteSetextReplace2,
+  origHr,
+  origHrRegex,
+  origInlineCode,
+  origLheading,
+  origList,
+  origNestedBlockMarker,
+  origPedanticLink,
+  origPedanticParagraph,
+  origTag,
+} from './rules.ts';
 import type { Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
+
+const PED_LINE_BREAK_RE = /[\n\r\u2028\u2029]/g;
+const PED_SETEXT_RE = /\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/;
+let pedLabelOpen: RegExp | undefined;
+let pedParaNoLheading: RegExp | undefined;
 
 /**
  * Remove the bracket escapes that the label match consumed, but leave code
@@ -23,9 +44,20 @@ import type { MarkedOptions } from './MarkedOptions.ts';
  * code span is not an escape.
  */
 function unescapeLinkLabel(label: string, rules: Rules): string {
+  if (!label.includes('\\')) {
+    return label;
+  }
+  const stockCode = rules.inline.code === origInlineCode;
+  let bt: BacktickState | null = null;
   let result = '';
   for (let i = 0; i < label.length; i++) {
     if (label[i] === '`') {
+      if (stockCode) {
+        const spanEnd = findClosingBackticks(label, i, bt ??= [null, 0], true);
+        result += label.slice(i, spanEnd);
+        i = spanEnd - 1;
+        continue;
+      }
       const code = rules.inline.code.exec(label.slice(i));
       if (code) {
         result += code[0];
@@ -126,6 +158,11 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     return false;
   }
 
+  const stockCode = rules.inline.code === origInlineCode;
+  const stockTag = rules.inline.tag === origTag;
+  let bt: BacktickState | null = null;
+  let htmlHints: HtmlCloserHints | null = null;
+
   for (let i = 0; i < label.length; i++) {
     if (label[i] === '\\') {
       i++;
@@ -133,6 +170,10 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     }
 
     if (label[i] === '`') {
+      if (stockCode) {
+        i = findClosingBackticks(label, i, bt ??= [null, 0], true) - 1;
+        continue;
+      }
       const code = rules.inline.code.exec(label.slice(i));
       if (code) {
         i += code[0].length - 1;
@@ -144,8 +185,11 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
       continue;
     }
 
-    const tokenSrc = src.slice(labelStart + i);
-    const token = rules.inline.tag.exec(tokenSrc) || rules.inline.autolink.exec(tokenSrc);
+    const pos = labelStart + i;
+    const tokenSrc = src.slice(pos);
+    const token = ((!stockTag || canMatchTagAt(src, pos, htmlHints ??= [-2, -2, -2, -2]))
+      ? rules.inline.tag.exec(tokenSrc)
+      : null) || rules.inline.autolink.exec(tokenSrc);
     if (!token) {
       continue;
     }
@@ -337,7 +381,7 @@ function stripQuoteMarkers(line: string, depth: number, rules: Rules): string {
   if (depth <= 0) {
     return line;
   }
-  if (rules.other.blockquoteSetextReplace2 !== other.blockquoteSetextReplace2) {
+  if (rules.other.blockquoteSetextReplace2 !== origBlockquoteSetextReplace2) {
     let result = line;
     for (let d = 0; d < depth; d++) {
       const next = result.replace(rules.other.blockquoteSetextReplace2, '');
@@ -834,11 +878,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     allowQuoted = true,
   ): number {
     let idx = startIdx;
-    const useFastBlockHr = this.rules.block.hr === block.normal.hr;
+    const useFastBlockHr = this.rules.block.hr === origHr;
     const canContinueBq = this.blockquote === _Tokenizer.prototype.blockquote
-      && this.rules.block.blockquote === block.normal.blockquote;
+      && this.rules.block.blockquote === origBlockquote;
     const canContinueList = this.list === _Tokenizer.prototype.list
-      && this.rules.block.list === block.normal.list;
+      && this.rules.block.list === origList;
 
     while (idx < lines.length) {
       const line = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
@@ -1019,9 +1063,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const itemIndent = computeListItemIndent(firstLineOf(lastItem.raw), pedantic, this.rules);
     const nextBulletRegex = this.rules.other.nextBulletRegex(itemIndent);
     const hrRegex = this.rules.other.hrRegex(itemIndent);
-    const useFastBlockHr = this.rules.block.hr === block.normal.hr;
-    const useFastHr = this.rules.other.hrRegex === other.hrRegex;
-    const useFastNestedMarker = this.rules.other.nestedBlockMarker === other.nestedBlockMarker;
+    const useFastBlockHr = this.rules.block.hr === origHr;
+    const useFastHr = this.rules.other.hrRegex === origHrRegex;
+    const useFastNestedMarker = this.rules.other.nestedBlockMarker === origNestedBlockMarker;
     const hrMaxSpaces = Math.max(0, Math.min(3, itemIndent - 1));
     const fencesBeginRegex = this.rules.other.fencesBeginRegex(itemIndent);
     const headingBeginRegex = pedantic
@@ -1030,9 +1074,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const htmlBeginRegex = this.rules.other.htmlBeginRegex(itemIndent);
     const blockquoteBeginRegex = this.rules.other.blockquoteBeginRegex(itemIndent);
     const canContinueBq = this.blockquote === _Tokenizer.prototype.blockquote
-      && this.rules.block.blockquote === block.normal.blockquote;
+      && this.rules.block.blockquote === origBlockquote;
     const canContinueList = this.list === _Tokenizer.prototype.list
-      && this.rules.block.list === block.normal.list;
+      && this.rules.block.list === origList;
 
     // Reconstruct Tokenizer.list's exact trailing state (`line`, `blankLine`, `lineIsLazy`)
     // for `lastItem` so lazy continuation eligibility matches Tokenizer.list byte-for-byte.
@@ -1334,9 +1378,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       let text = '';
       const tokens: Token[] = [];
       const canContinueBq = this.blockquote === _Tokenizer.prototype.blockquote
-        && this.rules.block.blockquote === block.normal.blockquote;
+        && this.rules.block.blockquote === origBlockquote;
       const canContinueList = this.list === _Tokenizer.prototype.list
-        && this.rules.block.list === block.normal.list;
+        && this.rules.block.list === origList;
 
       while (idx < lines.length) {
         let inBlockquote = false;
@@ -1501,9 +1545,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       // Get next list item
       const itemRegex = this.rules.other.listItemRegex(bull);
-      const useFastBlockHr = this.rules.block.hr === block.normal.hr;
-      const useFastHr = this.rules.other.hrRegex === other.hrRegex;
-      const useFastNestedMarker = this.rules.other.nestedBlockMarker === other.nestedBlockMarker;
+      const useFastBlockHr = this.rules.block.hr === origHr;
+      const useFastHr = this.rules.other.hrRegex === origHrRegex;
+      const useFastNestedMarker = this.rules.other.nestedBlockMarker === origNestedBlockMarker;
       let endsWithBlankLine = false;
       // Check if current bullet point can start a new List Item
       while (src) {
@@ -1920,7 +1964,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   paragraph(src: string): Tokens.Paragraph | undefined {
-    const cap = this.rules.block.paragraph.exec(src);
+    const rule = this.options.pedantic
+      && this.rules.block.paragraph === origPedanticParagraph
+      && !PED_SETEXT_RE.test(src)
+      ? (pedParaNoLheading ??= new RegExp(origPedanticParagraph.source.replace('|' + origLheading.source.slice(1), '')))
+      : this.rules.block.paragraph;
+    const cap = rule.exec(src);
     if (cap) {
       const text = cap[1].charAt(cap[1].length - 1) === '\n'
         ? cap[1].slice(0, -1)
@@ -2005,7 +2054,40 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    const cap = this.rules.inline.link.exec(src);
+    let cap: string[] | null = null;
+    const pedLine = this.options.pedantic && this.rules.inline.link === origPedanticLink
+      ? this.lexer.state.pedParenLine
+      : undefined;
+    if (pedLine) {
+      const open = (pedLabelOpen ??= new RegExp(origPedanticLink.source.slice(0, -7))).exec(src);
+      if (!open) return;
+      const full = pedLine[0];
+      const openEnd = open[0].length;
+      const pos = full.length - src.length;
+      const start = pos + openEnd;
+      if (start < pedLine[2] || (pedLine[1] !== -1 && pedLine[1] < start)) {
+        pedLine[1] = full.indexOf(')', start);
+      }
+      if (start < pedLine[2] || start >= pedLine[3]) {
+        PED_LINE_BREAK_RE.lastIndex = start;
+        const br = PED_LINE_BREAK_RE.exec(full);
+        pedLine[2] = start;
+        pedLine[3] = br ? br.index : full.length;
+      }
+      if (pedLine[1] !== -1 && pedLine[1] < pedLine[3]) {
+        const close = pedLine[1] - pos;
+        for (let j = openEnd; j < close; j++) {
+          const c = src.charCodeAt(j);
+          if (c === 92) {
+            if (++j === close) return;
+          } else if (c === 40) {
+            return;
+          }
+        }
+        cap = [src.slice(0, close + 1), open[1], src.slice(openEnd, close)];
+      }
+    }
+    cap ??= this.rules.inline.link.exec(src);
     if (cap) {
       const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
       if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
@@ -2087,7 +2169,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         return;
       }
 
-      const link = links[normalizeLabel(cap[2] || cap[1])];
+      const label = normalizeLabel(cap[2] || cap[1]);
+      const link = Object.hasOwn(links, label) ? links[label] : undefined;
       if (!link) {
         const text = cap[0].charAt(0);
         return {
@@ -2340,8 +2423,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       } else {
         // do extended autolink path validation
         const backpedalRule = this.rules.inline._backpedal;
-        if (backpedalRule === inline.gfm._backpedal
-          || (backpedalRule.source === inline.gfm._backpedal.source && backpedalRule.flags === inline.gfm._backpedal.flags)) {
+        if (backpedalRule === origBackpedal
+          || (backpedalRule.source === origBackpedal.source && backpedalRule.flags === origBackpedal.flags)) {
           cap[0] = backpedalUrl(cap[0]);
         } else {
           let prevCapZero;

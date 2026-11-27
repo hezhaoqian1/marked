@@ -45,6 +45,10 @@ try {
 const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
   + ' {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)'; // Align
 
+const blockquoteSetextReplace2 = /^ {0,3}>[ \t]?/gm;
+const nestedBlockMarker = /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/;
+const hrRegex = cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\\*[ \t]*){3,})(?:\\n+|$)`));
+
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|1[.)])[ \t]+[^ \t\n]/,
@@ -68,12 +72,12 @@ export const other = {
   // CommonMark §4.3 allows those tabs on a real underline, so the same class
   // has to be recognized here or a lazy `===\t` becomes a heading.
   blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g,
-  blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm,
+  blockquoteSetextReplace2,
   blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm,
   blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/,
   blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/,
   blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/,
-  nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
+  nestedBlockMarker,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
   listIsTask: /^\[[ xX]\][ \t]+\S/,
   listReplaceTask: /^\[[ xX]\][ \t]+/,
@@ -122,7 +126,7 @@ export const other = {
     return regex;
   },
   nextBulletRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}(?:[*+-]|\\d{1,9}[.)])((?:[ \t][^\\n]*)?(?:\\n|$))`)),
-  hrRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\\*[ \t]*){3,})(?:\\n+|$)`)),
+  hrRegex,
   fencesBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}(?:\`\`\`|~~~)`)),
   // an ATX heading needs a space (or the end of the line) after the hashes, so a line
   // like `#tag` does not end a list item; pedantic mode accepts it as a heading
@@ -299,6 +303,18 @@ const blockGfm: Record<BlockKeys, RegExp> = {
  * Pedantic grammar (original John Gruber's loose markdown specification)
  */
 
+const pedanticParagraph = edit(_paragraph)
+  .replace('hr', hr)
+  .replace('heading', ' *#{1,6} *[^\n]')
+  .replace('|table', '')
+  .replace('blockquote', ' {0,3}>')
+  .replace('|fences', '')
+  .replace('|list', '')
+  .replace('|html', '')
+  .replace('|tag', '')
+  .replace('lheading', lheading) // last, so the replacements above do not match inside it
+  .getRegex();
+
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
   html: edit(
@@ -315,17 +331,7 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
   heading: /^(#{1,6})(.*)(?:\n+|$)/,
   fences: noopTest, // fences not supported
   lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/,
-  paragraph: edit(_paragraph)
-    .replace('hr', hr)
-    .replace('heading', ' *#{1,6} *[^\n]')
-    .replace('|table', '')
-    .replace('blockquote', ' {0,3}>')
-    .replace('|fences', '')
-    .replace('|list', '')
-    .replace('|html', '')
-    .replace('|tag', '')
-    .replace('lheading', lheading) // last, so the replacements above do not match inside it
-    .getRegex(),
+  paragraph: pedanticParagraph,
 };
 
 /**
@@ -534,8 +540,8 @@ const _bareHref = edit(/(?!<)(?:char|p3)+/)
 const link = edit(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/)
   .replace('label', _inlineLabel)
   .replace('href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace('bareHref', _bareHref).getRegex())
-  // Same as the definition title: the escaped character is not the closer.
-  .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^)\\])*\)/)
+  // Same as the definition title: unescaped '(' and ')' cannot appear inside paren titles (CommonMark §6.3).
+  .replace('title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/)
   .getRegex();
 
 const reflink = edit(/^!?\[(label)\]\[(ref)\]/)
@@ -616,14 +622,16 @@ type InlineKeys = keyof typeof inlineNormal;
  * Pedantic Inline Grammar
  */
 
+const pedanticLink = edit(/^!?\[(label)\]\((.*?)\)/)
+  .replace('label', _inlineLabel)
+  .getRegex();
+
 const inlinePedantic: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   emStrongLDelim: emStrongLDelimPedantic,
   emStrongRDelimAst: emStrongRDelimAstPedantic,
   emStrongRDelimUnd: emStrongRDelimUndPedantic,
-  link: edit(/^!?\[(label)\]\((.*?)\)/)
-    .replace('label', _inlineLabel)
-    .getRegex(),
+  link: pedanticLink,
   reflink: edit(/^!?\[(label)\]\s*\[([^\]]*)\]/)
     .replace('label', _inlineLabel)
     .getRegex(),
@@ -633,39 +641,80 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
  * GFM Inline Grammar
  */
 
+const gfmUrl = edit(/^emailProtocol|^((?:protocol):\/\/|www\.)[a-zA-Z0-9\-][^\s<]*|^email/)
+  .replace('emailProtocol', _extendedEmailProtocol)
+  .replace('protocol', _caseInsensitiveProtocol)
+  .replace('email', /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/)
+  .getRegex();
+const gfmBackpedal = /^(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)](?!$))+/;
+const inlineTextGfm = edit(/^(?:[A-Za-z0-9.+-]+(?=@)|[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~emailChar])(?=[emailChar]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)|[^emailChar](?=[emailChar]+@))))/)
+  .replace(/emailChar/g, 'A-Za-z0-9._+-')
+  .replace('protocol', _caseInsensitiveProtocol)
+  .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
+  // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
+  // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
+  .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')
+  .getRegex();
+
 const inlineGfm: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   emStrongRDelimAst: emStrongRDelimAstGfm,
   emStrongLDelim: emStrongLDelimGfm,
   delLDelim,
   delRDelim,
-  url: edit(/^emailProtocol|^((?:protocol):\/\/|www\.)[a-zA-Z0-9\-][^\s<]*|^email/)
-    .replace('emailProtocol', _extendedEmailProtocol)
-    .replace('protocol', _caseInsensitiveProtocol)
-    .replace('email', /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/)
-    .getRegex(),
-  _backpedal: /^(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)](?!$))+/,
+  url: gfmUrl,
+  _backpedal: gfmBackpedal,
   del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/,
-  text: edit(/^(?:[A-Za-z0-9.+-]+(?=@)|[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocol:\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@))))/)
-    .replace('protocol', _caseInsensitiveProtocol)
-    .replace(/emailProtocol/g, /(?:mailto|xmpp):/)
-    // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
-    // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
-    .replace('wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.')
-    .getRegex(),
+  text: inlineTextGfm,
 };
 
 /**
  * GFM + Line Breaks Inline Grammar
  */
 
+const brBreaks = edit(br).replace('{2,}', '*').getRegex();
+const inlineTextBreaks = edit(inlineTextGfm)
+  .replace(/\{2,\}/g, '*')
+  .getRegex();
+
 const inlineBreaks: Record<InlineKeys, RegExp> = {
   ...inlineGfm,
-  br: edit(br).replace('{2,}', '*').getRegex(),
-  text: edit(inlineGfm.text)
-    .replace('\\b_', '\\b_| {2,}\\n')
-    .replace(/\{2,\}/g, '*')
-    .getRegex(),
+  br: brBreaks,
+  text: inlineTextBreaks,
+};
+
+/**
+ * Immutable module-load snapshots of built-in RegExps/helpers so fast-path
+ * guards cannot be bypassed by in-place mutations on `rules.*`.
+ */
+export {
+  blockquote as origBlockquote,
+  hr as origHr,
+  list as origList,
+  lheading as origLheading,
+  pedanticParagraph as origPedanticParagraph,
+  blockquoteSetextReplace2 as origBlockquoteSetextReplace2,
+  hrRegex as origHrRegex,
+  nestedBlockMarker as origNestedBlockMarker,
+  anyPunctuationOutsideCode as origAnyPunctOutsideCode,
+  autolink as origAutolink,
+  gfmBackpedal as origBackpedal,
+  inlineCode as origInlineCode,
+  pedanticLink as origPedanticLink,
+  tag as origTag,
+  gfmUrl as origGfmUrl,
+  br as origBrNormal,
+  brBreaks as origBrBreaks,
+  inlineText as origInlineTextNormal,
+  inlineTextGfm as origInlineTextGfm,
+  inlineTextBreaks as origInlineTextBreaks,
+  emStrongRDelimAst as origEmStrongRDelimAst,
+  emStrongRDelimAstGfm as origEmStrongRDelimAstGfm,
+  emStrongRDelimAstPedantic as origEmStrongRDelimAstPedantic,
+  emStrongRDelimUnd as origEmStrongRDelimUnd,
+  emStrongRDelimUndPedantic as origEmStrongRDelimUndPedantic,
+  delRDelim as origDelRDelim,
+  noopTest as origNoopTest,
 };
 
 /**

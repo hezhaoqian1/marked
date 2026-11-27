@@ -4,6 +4,8 @@ import { describe, it } from 'node:test';
 import { Lexer, Marked, Tokenizer } from '../../lib/marked.esm.js';
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
+const COMMONMARK = { gfm: false, breaks: false, pedantic: false };
+const GFM_BREAKS = { gfm: true, breaks: true, pedantic: false };
 const PEDANTIC = { gfm: false, breaks: false, pedantic: true };
 
 function median(values) {
@@ -615,6 +617,123 @@ describe('ReDoS time-complexity regression suite', () => {
     });
   });
 
-  // Strict O(n) regression tests for P0-4, P0-5, P0-6 and P1-1..P1-5
-  // will be appended here as each core fix lands in src/.
+  describe('D12 Surprise Audit & Commit #13 Priority #1A O(n) regressions', () => {
+    it('D12 Hazard #4: keeps unescapeLinkLabel and isLabelEndInsideToken strictly O(n)', () => {
+      assertLinearScaling(
+        'd12-h4-unescape-link-label-backticks',
+        (n) => '[' + '`'.repeat(n) + '](x)',
+        { sizes: [5000, 10000], maxMs: 25, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'd12-h4-is-label-end-inside-token',
+        (n) => '[<' + '`'.repeat(n) + '](x)',
+        { sizes: [5000, 10000], maxMs: 25, maxRatio: 2.9 },
+      );
+    });
+
+    it('Commit #13 P0-4: keeps GFM email & inline.gfm.text adversarial scans strictly O(n)', () => {
+      assertLinearScaling(
+        'p0-4-email-underscore-at',
+        (n) => 'a_'.repeat(n) + '@',
+        { sizes: [4000, 8000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-4-email-underscore-no-at',
+        (n) => 'a_'.repeat(n),
+        { sizes: [4000, 8000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-4-email-bang-at',
+        (n) => '!'.repeat(n) + '@',
+        { sizes: [4000, 8000], maxMs: 80, maxRatio: 2.9 },
+      );
+    });
+
+    it('Commit #13 P1-2: keeps trailing whitespace & breaks inline text scans strictly O(n)', () => {
+      assertLinearScaling(
+        'p1-2-trailing-spaces-gfm',
+        (n) => 'a' + ' '.repeat(n) + '\n ',
+        { sizes: [5000, 10000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-2-trailing-spaces-cm',
+        (n) => 'a' + ' '.repeat(n) + '\n ',
+        { sizes: [5000, 10000], options: COMMONMARK, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-2-repeated-hardbreaks',
+        (n) => 'a' + '  \n'.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-2-breaks-trailing-space',
+        (n) => 't' + ' '.repeat(n) + '/_',
+        { sizes: [5000, 10000], options: GFM_BREAKS, maxMs: 80, maxRatio: 2.9 },
+      );
+    });
+
+    it('Commit #13 P1-1: keeps unclosed inline HTML comment/PI/declaration/CDATA strictly O(n)', () => {
+      assertLinearScaling(
+        'p1-1-unclosed-comment',
+        (n) => 'a' + '<!--'.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-1-unclosed-pi',
+        (n) => 'a' + '<?'.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-1-unclosed-decl',
+        (n) => 'a' + '<!a '.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-1-unclosed-cdata',
+        (n) => 'a' + '<![CDATA['.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+    });
+
+    it('Commit #13 P0-6: keeps GFM paren-title and pedantic link scans strictly O(n)', () => {
+      assertLinearScaling(
+        'p0-6-link-paren-title',
+        (n) => '[a](b ('.repeat(n) + ')',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-6-link-pedantic-singleline',
+        (n) => '[a](b'.repeat(n) + ')',
+        { sizes: [2000, 4000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-6-link-pedantic-multiline',
+        (n) => '[a](b\n'.repeat(n) + ')',
+        { sizes: [2000, 4000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-6-link-pedantic-nested-brackets',
+        (n) => '[[a]](b'.repeat(n) + ')',
+        { sizes: [1500, 3000], options: PEDANTIC, maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-6-link-pedantic-escaped-label',
+        (n) => '[\\a](b'.repeat(n) + ')',
+        { sizes: [1500, 3000], options: PEDANTIC, maxMs: 40, maxRatio: 2.9 },
+      );
+    });
+
+    it('Commit #13 P1-5: keeps distinct unmatched backtick runs O(bytes)', () => {
+      // Input length for k distinct runs is k*(k+1)/2 + k (~4x bytes when doubling k),
+      // so O(bytes) scales <= ~4.0x while O(k^3) scales ~8.0x and blows past 80ms.
+      assertLinearScaling(
+        'p1-5-codespan-distinct-runs',
+        (k) => Array.from({ length: k }, (_, i) => '`'.repeat(i + 1) + 'a').join(''),
+        { sizes: [120, 240], maxMs: 80, maxRatio: 5.5 },
+      );
+    });
+  });
+
+  // Strict O(n) regression tests for D12 Hazard #6 (Commit #14B), P0-5, P1-3,
+  // P1-4, and P1-6 will be appended here as each remaining core fix lands in src/.
 });

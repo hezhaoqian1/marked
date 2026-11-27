@@ -560,3 +560,75 @@ function splitBlockquoteLine(line: string, maxDepth: number) {
 function tabWidth(char: string, col: number) {
   return char === '\t' ? 4 - (col % 4) : 1;
 }
+
+const TAG_CLOSERS = ['-->', '?>', ']]>', '>'];
+
+/** Tuple `[lastComment, lastPi, lastCdata, lastGt]`; `-2` = lazy uncomputed. */
+export type HtmlCloserHints = [number, number, number, number];
+
+/**
+ * O(1) amortized pre-check for built-in `inline.tag` at `pos` using lazy
+ * `lastIndexOf` closer hints so repeated unclosed `<!--`, `<?`, `<!a `,
+ * `<![CDATA[`, or `<a ` fail without scanning to end-of-input.
+ */
+export function canMatchTagAt(src: string, pos: number, hints: HtmlCloserHints): boolean {
+  const c1 = src.charCodeAt(pos + 1);
+  const c2 = src.charCodeAt(pos + 2);
+  let k = 3;
+  if (c1 === 63) {
+    k = 1;
+  } else if (c1 === 33) {
+    if (c2 === 45 && src.charCodeAt(pos + 3) === 45) k = 0;
+    else if (c2 === 91) k = 2;
+  }
+  if (hints[k] === -2) hints[k] = src.lastIndexOf(TAG_CLOSERS[k]);
+  return hints[k] >= pos + 2;
+}
+
+/** Tuple `[lastPosByLen, builtFrom]` for lazy backtick run-length indexing. */
+export type BacktickState = [Map<number, number> | null, number];
+
+/**
+ * Find the exclusive end of the matching closing backtick run for the run
+ * starting at `openPos`, or `-1` on miss (or `openEnd - maxK` when
+ * `fallbackAdvance` is true, preserving interior-run label matching in O(1)).
+ * On the first miss, indexes the last position of every run length in the same
+ * single pass so distinct unmatched runs stay O(n).
+ */
+export function findClosingBackticks(
+  src: string,
+  openPos: number,
+  state: BacktickState,
+  fallbackAdvance?: boolean,
+): number {
+  const len = src.length;
+  let openEnd = openPos + 1;
+  while (openEnd < len && src.charCodeAt(openEnd) === 96) openEnd++;
+  const openLen = openEnd - openPos;
+  let cached = state[0];
+  if (!cached || openPos < state[1] || (cached.get(openLen) ?? 0) > openPos) {
+    const build = !cached;
+    let map: Map<number, number> | null = null;
+    let scan = openEnd;
+    while (scan < len) {
+      const tick = src.indexOf('`', scan);
+      if (tick === -1) break;
+      let end = tick + 1;
+      while (end < len && src.charCodeAt(end) === 96) end++;
+      const runLen = end - tick;
+      if (runLen === openLen) return end;
+      if (build) (map ??= new Map()).set(runLen, tick);
+      scan = end;
+    }
+    if (build) {
+      cached = state[0] = map ?? new Map();
+      state[1] = openEnd;
+    }
+  }
+  if (!fallbackAdvance) return -1;
+  let maxK = 0;
+  for (const [k, p] of cached!) {
+    if (k < openLen && k > maxK && p >= openEnd) maxK = k;
+  }
+  return openEnd - maxK;
+}
