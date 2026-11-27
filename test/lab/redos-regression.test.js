@@ -1,9 +1,10 @@
 import assert from 'node:assert';
 import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
-import { Marked, Tokenizer } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Tokenizer } from '../../lib/marked.esm.js';
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
+const PEDANTIC = { gfm: false, breaks: false, pedantic: true };
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -39,6 +40,7 @@ function measureMs(markedInstance, payload) {
  * @param {{
  *   sizes?: [number, number],
  *   options?: Record<string, unknown>,
+ *   markedInstance?: Marked,
  *   maxMs?: number,
  *   maxRatio?: number,
  *   minNoiseFloorMs?: number,
@@ -51,7 +53,7 @@ export function assertLinearScaling(name, build, config = {}) {
   const maxRatio = config.maxRatio ?? 2.9;
   const minNoiseFloorMs = config.minNoiseFloorMs ?? 6;
 
-  const markedInstance = new Marked(options);
+  const markedInstance = config.markedInstance ?? new Marked(options);
 
   // Warm up V8 JIT on a tiny input before measuring
   markedInstance.parse(build(Math.min(16, n1)));
@@ -64,8 +66,8 @@ export function assertLinearScaling(name, build, config = {}) {
     name + ': exceeded time budget at n=' + n2 + ' (' + t2.toFixed(2) + 'ms > ' + maxMs + 'ms)',
   );
 
-  if (t2 >= minNoiseFloorMs && t1 >= 0.5) {
-    const ratio = t2 / t1;
+  if (t2 >= minNoiseFloorMs) {
+    const ratio = t2 / Math.max(t1, 0.5);
     assert.ok(
       ratio <= maxRatio,
       name + ': super-linear scaling detected between n=' + n1 + ' (' + t1.toFixed(2) + 'ms) and n='
@@ -233,6 +235,386 @@ describe('ReDoS time-complexity regression suite', () => {
     });
   });
 
-  // Strict O(n) regression tests for P0-1, P0-2, P0-4, P0-5, P0-6 and P1-1..P1-5
+  describe('D3 Anti-Faking Audit & PR #2 (P0-1 / P0-2 / PR #1-H6)', () => {
+    it('keeps P0-1 blockquote, P0-2 list, and Hazard 4 deep-nested list-in-blockquote scaling bounded', () => {
+      // P0-1: nested blockquote staircase (input bytes scale O(d^2); previously hung forever at d=30)
+      assertLinearScaling(
+        'p0-1-bq-staircase',
+        (d) => Array.from({ length: d + 1 }, (_, i) => '>'.repeat(d - i) + 'a').join('\n'),
+        { sizes: [25, 50], maxMs: 80, maxRatio: 5.0 },
+      );
+
+      // P0-1: alternating quoted/lazy blockquote lines
+      assertLinearScaling(
+        'p0-1-bq-alternating-lazy',
+        (n) => '> a\nb\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+
+      // P0-1: blockquote with list + lazy continuation lines
+      assertLinearScaling(
+        'p0-1-bq-list-lazy',
+        (n) => '> - a\n' + 'b\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+
+      // P0-2: deep nested list + lazy line (down from cubic O(n^3) 160ms at n=320;
+      // maxRatio 5.2 reflects the Theta(n^2) AST/HTML string-materialization lower bound 4x
+      // while safely rejecting the Theta(n^3) 8x blowup)
+      assertLinearScaling(
+        'p0-2-list-deep-lazy',
+        (n) => '- '.repeat(n) + 'a\nb',
+        { sizes: [160, 320], maxMs: 80, maxRatio: 5.2 },
+      );
+
+      // P0-2: long dash run inside list item + lazy line
+      assertLinearScaling(
+        'p0-2-list-long-dashes',
+        (n) => '- ' + '-'.repeat(n) + 'a\nb',
+        { sizes: [5000, 10000], maxMs: 80, maxRatio: 2.9 },
+      );
+
+      // Hazard 4: deep nested list inside blockquote + many lazy lines
+      assertLinearScaling(
+        'h4-bq-deep-list-lazy',
+        (n) => '> ' + '- '.repeat(200) + 'a\n' + 'b\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+    });
+
+    it('Hazard 1: separates paragraphs on blank quoted lines after lazy continuation', () => {
+      const m = new Marked(DEFAULT_GFM);
+
+      const md1 = '> > a\nb\n> >\n> > c';
+      assert.strictEqual(
+        m.parse(md1),
+        '<blockquote>\n<blockquote>\n<p>a\nb</p>\n<p>c</p>\n</blockquote>\n</blockquote>\n',
+      );
+      const tokens1 = Lexer.lex(md1, { ...DEFAULT_GFM });
+      assert.strictEqual(tokens1.length, 1);
+      assert.strictEqual(tokens1[0].type, 'blockquote');
+      const inner1 = tokens1[0].tokens[0];
+      assert.strictEqual(inner1.type, 'blockquote');
+      assert.deepStrictEqual(
+        inner1.tokens.map((t) => t.type),
+        ['paragraph', 'space', 'paragraph'],
+      );
+      assert.strictEqual(inner1.tokens[0].text, 'a\nb');
+      assert.strictEqual(inner1.tokens[1].raw, '\n\n');
+      assert.strictEqual(inner1.tokens[2].text, 'c');
+
+      const md2 = '> > > a\nb\n> >\n> > c';
+      assert.strictEqual(
+        m.parse(md2),
+        '<blockquote>\n<blockquote>\n<blockquote>\n<p>a\nb</p>\n</blockquote>\n<p>c</p>\n</blockquote>\n</blockquote>\n',
+      );
+    });
+
+    it('Hazard 2: preserves outer blockquote.text AST integrity across lazy continuations', () => {
+      const t1 = Lexer.lex('> > a\nb\n> > c', { ...DEFAULT_GFM });
+      assert.strictEqual(t1[0].type, 'blockquote');
+      assert.strictEqual(t1[0].text, '> a\nb\n> c');
+      assert.strictEqual(t1[0].text, t1[0].tokens[0].raw);
+
+      const t2 = Lexer.lex('> > a\nb\n> > > c', { ...DEFAULT_GFM });
+      assert.strictEqual(t2[0].type, 'blockquote');
+      assert.strictEqual(t2[0].text, '> a\nb\n> > c');
+      assert.strictEqual(t2[0].text, t2[0].tokens[0].raw);
+    });
+
+    it('Hazard 3: preserves all differential-oracle list+blockquote continuations, Ex 292, tasks, and custom block.hr', () => {
+      const mGfm = new Marked(DEFAULT_GFM);
+      const mPedantic = new Marked(PEDANTIC);
+
+      // doc#61 repro: ` b` and `<h4>h</h4>` must stay inside <li> inside outer <blockquote>
+      const md61 = '> * a\n>   > <![CDATA[x]]>\n   b\n  > #### h';
+      assert.strictEqual(
+        mGfm.parse(md61),
+        '<blockquote>\n<ul>\n<li>a<blockquote>\n<![CDATA[x]]></blockquote>\n b<blockquote>\n<h4>h</h4>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      const tok61 = Lexer.lex(md61, { ...DEFAULT_GFM });
+      assert.strictEqual(tok61.length, 1);
+      assert.strictEqual(tok61[0].type, 'blockquote');
+      assert.strictEqual(tok61[0].tokens.length, 1);
+      assert.strictEqual(tok61[0].tokens[0].type, 'list');
+      assert.strictEqual(tok61[0].tokens[0].items.length, 1);
+      assert.deepStrictEqual(
+        tok61[0].tokens[0].items[0].tokens.map((t) => t.type),
+        ['text', 'blockquote', 'text', 'blockquote'],
+      );
+
+      // doc#88 repro 1: `c` is a sibling AFTER nested </ul> inside outer <li> (not inside inner <li>)
+      const md88a = '> - a\n>   - # h\n  c';
+      assert.strictEqual(
+        mGfm.parse(md88a),
+        '<blockquote>\n<ul>\n<li>a<ul>\n<li><h1>h</h1>\n</li>\n</ul>\nc</li>\n</ul>\n</blockquote>\n',
+      );
+      const tok88a = Lexer.lex(md88a, { ...DEFAULT_GFM });
+      assert.strictEqual(tok88a.length, 1);
+      assert.strictEqual(tok88a[0].tokens.length, 1);
+      assert.strictEqual(tok88a[0].tokens[0].type, 'list');
+      assert.strictEqual(tok88a[0].tokens[0].items.length, 1);
+      assert.deepStrictEqual(
+        tok88a[0].tokens[0].items[0].tokens.map((t) => t.type),
+        ['text', 'list', 'text'],
+      );
+
+      // doc#88 repro 2: level-3 nested <ul> containing <li>c</li>
+      const md88b = '> - a\n>   - b\n    - c';
+      assert.strictEqual(
+        mGfm.parse(md88b),
+        '<blockquote>\n<ul>\n<li>a<ul>\n<li>b<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n',
+      );
+
+      // doc#379 repro 1: indented setext inside list item matches pre-PR#2 marked behavior
+      // (both unquoted indented and quoted indented become <h1>, while lazy under indent=3 stays text)
+      assert.strictEqual(
+        mGfm.parse('> - a\n  ======'),
+        '<blockquote>\n<ul>\n<li><h1>a</h1>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> - a\n>   ======'),
+        '<blockquote>\n<ul>\n<li><h1>a</h1>\n</li>\n</ul>\n</blockquote>\n',
+      );
+
+      // doc#379 repro 2: lazy setext under indent=3 keeps '======' without leading spaces or <h1>
+      assert.strictEqual(
+        mGfm.parse('> 1) a\n>    b\n  ======'),
+        '<blockquote>\n<ol>\n<li>a\nb\n======</li>\n</ol>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> 1) a\n  ======'),
+        '<blockquote>\n<ol>\n<li>a\n======</li>\n</ol>\n</blockquote>\n',
+      );
+
+      // pedantic doc#100 repro: dedents '  ' before nested blockquote
+      assert.strictEqual(
+        mPedantic.parse('> - > a\n  | :---: |'),
+        '<blockquote>\n<ul>\n<li><blockquote>\n<p>a\n| :---: |</p>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n',
+      );
+
+      // pedantic doc#108 repros: exact doc#108 input (' >  </section>') keeps *not em* literal inside
+      // <section> inside <li> (no <p> wrapper), and quoted '>   </section>' re-lexes & merges with foo\n
+      assert.strictEqual(
+        mPedantic.parse('> 4. foo\n>   <section>\n  *not em*\n >  </section>'),
+        '<blockquote>\n<ol start="4">\n<li>foo<section>\n*not em*\n>  </section></li>\n</ol>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mPedantic.parse('> 4. foo\n>   <section>\n  *not em*\n>   </section>'),
+        '<blockquote>\n<ol start="4">\n<li>foo\n<section>\n<em>not em</em></li>\n</ol>\n<p>  </section></p>\n</blockquote>\n',
+      );
+
+      // CommonMark Example 292: nested blockquote inside ordered list inside blockquote with lazy continuation
+      const ex292 = '> 1. > Blockquote\ncontinued here.';
+      assert.strictEqual(
+        mGfm.parse(ex292),
+        '<blockquote>\n<ol>\n<li><blockquote>\n<p>Blockquote\ncontinued here.</p>\n</blockquote>\n</li>\n</ol>\n</blockquote>\n',
+      );
+      const tok292 = Lexer.lex(ex292, { ...DEFAULT_GFM });
+      assert.strictEqual(tok292[0].tokens[0].type, 'list');
+      assert.strictEqual(tok292[0].tokens[0].items[0].tokens[0].type, 'blockquote');
+      assert.strictEqual(tok292[0].tokens[0].items[0].tokens[0].tokens[0].text, 'Blockquote\ncontinued here.');
+
+      // Task list inside blockquote (tight + loose)
+      assert.strictEqual(
+        mGfm.parse('> - [x] task\nlazy'),
+        '<blockquote>\n<ul>\n<li><input checked="" disabled="" type="checkbox"> task\nlazy</li>\n</ul>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> - [x] task\n>\n> - [ ] second\nlazy'),
+        '<blockquote>\n<ul>\n<li><p><input checked="" disabled="" type="checkbox"> task</p>\n</li>\n<li><p><input disabled="" type="checkbox"> second\nlazy</p>\n</li>\n</ul>\n</blockquote>\n',
+      );
+
+      // Custom rules.block.hr override fallback compatibility
+      const customHr = new Marked(DEFAULT_GFM);
+      customHr.use({
+        tokenizer: {
+          list(src) {
+            const origRules = this.rules;
+            this.rules = {
+              ...origRules,
+              block: {
+                ...origRules.block,
+                hr: /^ {0,3}(?:%[ \t]*){3,}(?:\n+|$)/,
+              },
+            };
+            try {
+              return Tokenizer.prototype.list.call(this, src);
+            } finally {
+              this.rules = origRules;
+            }
+          },
+        },
+      });
+      assert.strictEqual(
+        customHr.parse('- %%%\nb'),
+        '<ul>\n<li><hr>\n</li>\n</ul>\n<p>b</p>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('- %%%\nb'),
+        '<ul>\n<li>%%%\nb</li>\n</ul>\n',
+      );
+    });
+
+    it('Hazard 5: preserves custom tokenizer.list and tokenizer.blockquote extension override precedence', () => {
+      const listSeen = [];
+      const customList = new Marked(DEFAULT_GFM);
+      customList.use({
+        tokenizer: {
+          list(src) {
+            listSeen.push(src);
+            return false;
+          },
+        },
+      });
+      const listHtml = customList.parse('> - a\n> - c\nd');
+      assert.ok(listSeen.length >= 1, 'custom tokenizer.list override must be invoked for list-in-blockquote continuations');
+      assert.ok(
+        listSeen.some((s) => s.includes('d')),
+        'custom tokenizer.list override must receive lazy continuation lines',
+      );
+      assert.strictEqual(
+        listHtml,
+        '<blockquote>\n<ul>\n<li>a</li>\n<li>c\nd</li>\n</ul>\n</blockquote>\n',
+      );
+
+      const bqSeen = [];
+      const customBq = new Marked(DEFAULT_GFM);
+      customBq.use({
+        tokenizer: {
+          blockquote(src) {
+            bqSeen.push(src);
+            return false;
+          },
+        },
+      });
+      const bqHtml = customBq.parse('> > a\nb\n> > c');
+      assert.ok(bqSeen.length >= 2, 'custom tokenizer.blockquote override must be invoked for outer and nested blockquotes');
+      assert.ok(
+        bqSeen.some((s) => !s.startsWith('> >') && s.includes('b') && s.includes('c')),
+        'custom tokenizer.blockquote override must receive nested lazy continuation lines',
+      );
+      assert.strictEqual(
+        bqHtml,
+        '<blockquote>\n<blockquote>\n<p>a\nb\nc</p>\n</blockquote>\n</blockquote>\n',
+      );
+    });
+
+    it('Hazard 6: keeps cloned _backpedal O(n) and degrades empty backpedal matches gracefully', () => {
+      const clonedBackpedalMarked = new Marked(DEFAULT_GFM);
+      clonedBackpedalMarked.use({
+        tokenizer: {
+          url(src) {
+            const origRules = this.rules;
+            const origBp = origRules.inline._backpedal;
+            this.rules = {
+              ...origRules,
+              inline: {
+                ...origRules.inline,
+                _backpedal: new RegExp(origBp.source, origBp.flags),
+              },
+            };
+            try {
+              return Tokenizer.prototype.url.call(this, src);
+            } finally {
+              this.rules = origRules;
+            }
+          },
+        },
+      });
+
+      assertLinearScaling(
+        'h6-cloned-backpedal-dots',
+        (n) => 'https://a.b/' + '.'.repeat(n),
+        { sizes: [4000, 8000], maxMs: 40, markedInstance: clonedBackpedalMarked },
+      );
+
+      assert.strictEqual(
+        clonedBackpedalMarked.parseInline('https://example.com/foo(a(b))'),
+        '<a href="https://example.com/foo(a(b))">https://example.com/foo(a(b))</a>',
+      );
+      assert.strictEqual(
+        clonedBackpedalMarked.parseInline('https://example.com/foo(bar'),
+        '<a href="https://example.com/foo(bar">https://example.com/foo(bar</a>',
+      );
+
+      // Custom rules.inline.url matching punctuation-only '???' with default _backpedal must not infinite-loop
+      const emptyMatchMarked = new Marked(DEFAULT_GFM);
+      emptyMatchMarked.use({
+        tokenizer: {
+          url(src) {
+            const origRules = this.rules;
+            this.rules = {
+              ...origRules,
+              inline: {
+                ...origRules.inline,
+                url: /^\?+/,
+              },
+            };
+            try {
+              return Tokenizer.prototype.url.call(this, src);
+            } finally {
+              this.rules = origRules;
+            }
+          },
+        },
+      });
+
+      assert.strictEqual(emptyMatchMarked.parse('???'), '<p>???</p>\n');
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('???'), '<p>???</p>\n');
+    });
+
+    it('D3 re-review Bugs 1–3: stripDepth>0 blockquote interruption, indented leaf re-lex, and loose list merge', () => {
+      const mGfm = new Marked(DEFAULT_GFM);
+
+      // Bug 1: inner blockquote interruption at stripDepth > 0
+      assert.strictEqual(
+        mGfm.parse('> > - a\n  x\n>\n>   y'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li>a\nx</li>\n</ul>\n</blockquote>\n<p>  y</p>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> > - a\n  x\n>   - b'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li>a\nx</li>\n</ul>\n</blockquote>\n<ul>\n<li>b</li>\n</ul>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> > - a\n  x\n>   # h'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li>a\nx</li>\n</ul>\n</blockquote>\n<h1>h</h1>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> > - a\n  x\n>   ---'),
+        '<blockquote>\n<blockquote>\n<ul>\n<li>a\nx</li>\n</ul>\n</blockquote>\n<hr>\n</blockquote>\n',
+      );
+
+      // Bug 2: indented trailing leaf re-lex in #appendDedentedLinesToItem (setext, table, indented/fenced code)
+      assert.strictEqual(
+        mGfm.parse('> - a\n  b\n  ======'),
+        '<blockquote>\n<ul>\n<li><h1>a\nb</h1>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> - a | b\n  ---|---'),
+        '<blockquote>\n<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> - a | b\n>   ---|---\n  1 | 2'),
+        '<blockquote>\n<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> -     code1\n      code2'),
+        '<blockquote>\n<ul>\n<li><pre><code>code1\ncode2\n</code></pre>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> - ```js\n  x'),
+        '<blockquote>\n<ul>\n<li><pre><code class="language-js">x\n</code></pre>\n</li>\n</ul>\n</blockquote>\n',
+      );
+
+      // Bug 3: same-marker loose list merge inside nested list item
+      assert.strictEqual(
+        mGfm.parse('> 100. a\n>      - b\n>\n>      - c\n     - d'),
+        '<blockquote>\n<ol start="100">\n<li>a<ul>\n<li><p>b</p>\n</li>\n<li><p>c</p>\n</li>\n<li><p>d</p>\n</li>\n</ul>\n</li>\n</ol>\n</blockquote>\n',
+      );
+    });
+  });
+
+  // Strict O(n) regression tests for P0-4, P0-5, P0-6 and P1-1..P1-5
   // will be appended here as each core fix lands in src/.
 });

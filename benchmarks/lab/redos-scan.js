@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { Marked } from '../../lib/marked.esm.js';
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
+const GFM_BREAKS = { gfm: true, breaks: true, pedantic: false };
 const PEDANTIC = { gfm: false, breaks: false, pedantic: true };
 
 /**
@@ -445,6 +446,22 @@ export const VECTORS = [
     sizes: [5000, 10000, 20000],
     build: (n) => 'a' + ' '.repeat(n) + '\n ',
   },
+  {
+    id: 'p1-2-br-repeated-hardbreaks',
+    category: 'whitespace',
+    description: "P1-2 Repeated hard line breaks: 'a' + '  \\n'.repeat(n)",
+    options: DEFAULT_GFM,
+    sizes: [2000, 4000, 8000],
+    build: (n) => 'a' + '  \n'.repeat(n),
+  },
+  {
+    id: 'p1-2-breaks-trailing-space',
+    category: 'whitespace',
+    description: "P1-2 breaks:true inlineBreaks.text trailing space scan: 't' + ' '.repeat(n) + '/_'",
+    options: GFM_BREAKS,
+    sizes: [5000, 10000, 20000],
+    build: (n) => 't' + ' '.repeat(n) + '/_',
+  },
 
   // --- P1-3: GFM rejected table header -> lheadingGfm full-doc scan O(n^2) ---
   {
@@ -609,7 +626,9 @@ function classify(measurements, timeoutMs, scaleByBytes) {
     const sizeRatio = scaleByBytes
       ? curr.bytes / prev.bytes
       : curr.n / prev.n;
-    exponent = Math.log(ratio) / Math.log(sizeRatio);
+    if (curr.ms > 0 && sizeRatio > 1) {
+      exponent = Math.log(ratio) / Math.log(sizeRatio);
+    }
   }
 
   let status = 'LINEAR';

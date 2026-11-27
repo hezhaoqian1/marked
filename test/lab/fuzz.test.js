@@ -349,6 +349,11 @@ describe('seeded differential & property-based Markdown fuzzer', () => {
         // Lexer + Parser invariants
         const tokens = markedInstance.lexer(doc);
         assert.ok(tokens.links && typeof tokens.links === 'object', ctx + ': tokens.links must exist');
+        assert.strictEqual(
+          Object.getPrototypeOf(tokens.links),
+          null,
+          ctx + ': tokens.links must have null prototype (prototype-pollution safety)',
+        );
         validateTokenTree(tokens, ctx);
 
         const parsedFromTokens = markedInstance.parser(tokens);

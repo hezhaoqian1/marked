@@ -7,6 +7,7 @@ import { Marked } from '../../lib/marked.esm.js';
 
 const MIB = 1024 * 1024;
 const GFM_OPTIONS = { gfm: true, breaks: false, pedantic: false };
+const CM_OPTIONS = { gfm: false, breaks: false, pedantic: false };
 const GENERATOR_VERSION = '1.0.0';
 
 /**
@@ -177,7 +178,7 @@ function makeInlineStressBlock(rng, idx) {
   return lines.join('\n');
 }
 
-function buildCorpus(targetBytes, seed, blockGenerator) {
+export function buildCorpus(targetBytes, seed, blockGenerator) {
   const rng = mulberry32(seed);
   const chunks = [];
   let totalBytes = 0;
@@ -298,24 +299,67 @@ function maybeGc() {
   }
 }
 
-function measureCorpus(spec, itersOverride) {
-  const md = buildCorpus(spec.targetBytes, spec.seed, spec.generator);
+async function loadCommonmarkRenderer() {
+  const { Parser, HtmlRenderer } = await import('commonmark');
+  const parser = new Parser();
+  const writer = new HtmlRenderer();
+  return (text) => writer.render(parser.parse(text));
+}
+
+function measureTimedRender(fn, md, inputMiB, warmups, iters) {
+  let out = '';
+  for (let w = 0; w < warmups; w++) {
+    out = fn(md);
+  }
+  out = '';
+
+  const times = [];
+  const heapDeltas = [];
+  for (let i = 0; i < iters; i++) {
+    maybeGc();
+    const heapBefore = process.memoryUsage().heapUsed;
+    const t0 = performance.now();
+    out = fn(md);
+    const dt = performance.now() - t0;
+    const heapAfter = process.memoryUsage().heapUsed;
+    times.push(dt);
+    heapDeltas.push((heapAfter - heapBefore) / MIB);
+    out = '';
+  }
+
+  const medianMs = median(times);
+  return {
+    minMs: Math.min(...times),
+    medianMs,
+    maxMs: Math.max(...times),
+    mibs: inputMiB / (medianMs / 1000),
+    heapDeltaMedianMiB: median(heapDeltas),
+    lastOutputLength: out.length,
+  };
+}
+
+function measureCorpus(spec, itersOverride, commonmarkRender = null) {
+  let md = buildCorpus(spec.targetBytes, spec.seed, spec.generator);
   const inputBytes = Buffer.byteLength(md, 'utf8');
   const inputMiB = inputBytes / MIB;
   const markedInstance = new Marked(GFM_OPTIONS);
   const iters = itersOverride ?? spec.iters;
+  const warmups = Math.min(spec.warmups, iters);
 
   // Warmup V8
   let html = '';
-  for (let w = 0; w < spec.warmups; w++) {
+  for (let w = 0; w < warmups; w++) {
     html = markedInstance.parse(md);
-    markedInstance.lexer(md);
+    if (!commonmarkRender) {
+      markedInstance.lexer(md);
+    }
   }
 
   const outputBytes = Buffer.byteLength(html, 'utf8');
   const sha256 = sha256Hex(html);
+  html = '';
 
-  // Measure marked.parse
+  // Measure marked.parse (GFM)
   const parseTimes = [];
   const heapDeltas = [];
   let retainedHtml = '';
@@ -334,34 +378,85 @@ function measureCorpus(spec, itersOverride) {
   if (sha256Hex(retainedHtml) !== sha256) {
     throw new Error('Non-deterministic parse output detected for corpus: ' + spec.name);
   }
+  retainedHtml = '';
 
-  // Measure marked.lexer separately
+  // Measure marked.lexer separately (skip redundant lex-only pass in compare mode to keep D1 footprint minimal)
   const lexTimes = [];
-  let retainedTokens = null;
-  for (let i = 0; i < iters; i++) {
-    maybeGc();
-    const t0 = performance.now();
-    retainedTokens = markedInstance.lexer(md);
-    const dt = performance.now() - t0;
-    lexTimes.push(dt);
+  let tokenCount = 0;
+  if (!commonmarkRender) {
+    let retainedTokens = null;
+    for (let i = 0; i < iters; i++) {
+      maybeGc();
+      const t0 = performance.now();
+      retainedTokens = markedInstance.lexer(md);
+      const dt = performance.now() - t0;
+      lexTimes.push(dt);
+    }
+    tokenCount = retainedTokens ? retainedTokens.length : 0;
+    retainedTokens = null;
   }
-
-  // Keep references alive through measurement check
-  const tokenCount = retainedTokens ? retainedTokens.length : 0;
 
   const parseMedianMs = median(parseTimes);
   const parseMinMs = Math.min(...parseTimes);
   const parseMaxMs = Math.max(...parseTimes);
   const parseMiBs = inputMiB / (parseMedianMs / 1000);
-
-  const lexMedianMs = median(lexTimes);
-  const lexMinMs = Math.min(...lexTimes);
-  const lexMaxMs = Math.max(...lexTimes);
-  const lexMiBs = inputMiB / (lexMedianMs / 1000);
-
   const heapDeltaMedianMiB = median(heapDeltas);
 
-  return {
+  let lexerStats = null;
+  if (lexTimes.length > 0) {
+    const lexMedianMs = median(lexTimes);
+    lexerStats = {
+      minMs: Math.min(...lexTimes),
+      medianMs: lexMedianMs,
+      maxMs: Math.max(...lexTimes),
+      mibs: inputMiB / (lexMedianMs / 1000),
+    };
+  }
+
+  let comparison = null;
+  if (commonmarkRender) {
+    maybeGc();
+    const markedCmInstance = new Marked(CM_OPTIONS);
+    const cmStats = measureTimedRender(
+      (text) => markedCmInstance.parse(text),
+      md,
+      inputMiB,
+      warmups,
+      iters,
+    );
+    maybeGc();
+    const refStats = measureTimedRender(
+      commonmarkRender,
+      md,
+      inputMiB,
+      warmups,
+      iters,
+    );
+    comparison = {
+      markedCm: {
+        minMs: cmStats.minMs,
+        medianMs: cmStats.medianMs,
+        maxMs: cmStats.maxMs,
+        mibs: cmStats.mibs,
+        heapDeltaMedianMiB: cmStats.heapDeltaMedianMiB,
+      },
+      commonmark: {
+        minMs: refStats.minMs,
+        medianMs: refStats.medianMs,
+        maxMs: refStats.maxMs,
+        mibs: refStats.mibs,
+        heapDeltaMedianMiB: refStats.heapDeltaMedianMiB,
+      },
+      ratioCmVsCommonmark: refStats.mibs > 0 ? cmStats.mibs / refStats.mibs : 0,
+      ratioGfmVsCommonmark: refStats.mibs > 0 ? parseMiBs / refStats.mibs : 0,
+    };
+  }
+
+  // Release large corpus string immediately for sequential D1 memory safety
+  md = '';
+  maybeGc();
+
+  const result = {
     name: spec.name,
     inputBytes,
     outputBytes,
@@ -374,14 +469,63 @@ function measureCorpus(spec, itersOverride) {
       maxMs: parseMaxMs,
       mibs: parseMiBs,
     },
-    lexer: {
-      minMs: lexMinMs,
-      medianMs: lexMedianMs,
-      maxMs: lexMaxMs,
-      mibs: lexMiBs,
-    },
+    lexer: lexerStats,
     heapDeltaMedianMiB,
   };
+
+  if (comparison) {
+    result.markedCm = comparison.markedCm;
+    result.commonmark = comparison.commonmark;
+    result.ratioCmVsCommonmark = comparison.ratioCmVsCommonmark;
+    result.ratioGfmVsCommonmark = comparison.ratioGfmVsCommonmark;
+  }
+
+  return result;
+}
+
+function fmtHeapDelta(val) {
+  return (val >= 0 ? '+' : '') + val.toFixed(1);
+}
+
+function printComparisonTable(results, gcEnabled) {
+  console.log(
+    'Marked vs commonmark.js Throughput & Memory Comparison (1 MB = 1,048,576 B | --expose-gc: '
+    + (gcEnabled ? 'ON' : 'OFF') + ')',
+  );
+  const header = [
+    'CORPUS'.padEnd(28),
+    'SIZE'.padStart(8),
+    'marked(GFM) MB/s'.padStart(16),
+    'marked(CM) MB/s'.padStart(15),
+    'commonmark.js MB/s'.padStart(18),
+    'Ratio (CM/cm.js)'.padStart(16),
+    'Heap dMB (GFM/CM/cm.js)',
+  ].join(' | ');
+  console.log('-'.repeat(header.length + 4));
+  console.log(header);
+  console.log('-'.repeat(header.length + 4));
+
+  for (const r of results) {
+    const sizeStr = (r.inputBytes / MIB).toFixed(2) + 'MB';
+    const gfmStr = r.parse.mibs.toFixed(2) + ' (' + r.parse.medianMs.toFixed(0) + 'ms)';
+    const cmStr = r.markedCm.mibs.toFixed(2) + ' (' + r.markedCm.medianMs.toFixed(0) + 'ms)';
+    const refStr = r.commonmark.mibs.toFixed(2) + ' (' + r.commonmark.medianMs.toFixed(0) + 'ms)';
+    const ratioStr = r.ratioCmVsCommonmark.toFixed(2) + 'x';
+    const heapStr = fmtHeapDelta(r.heapDeltaMedianMiB)
+      + ' / ' + fmtHeapDelta(r.markedCm.heapDeltaMedianMiB)
+      + ' / ' + fmtHeapDelta(r.commonmark.heapDeltaMedianMiB);
+    const row = [
+      r.name.padEnd(28),
+      sizeStr.padStart(8),
+      gfmStr.padStart(16),
+      cmStr.padStart(15),
+      refStr.padStart(18),
+      ratioStr.padStart(16),
+      heapStr,
+    ].join(' | ');
+    console.log(row);
+  }
+  console.log('-'.repeat(header.length + 4));
 }
 
 function printTable(results, gcEnabled) {
@@ -407,9 +551,9 @@ function printTable(results, gcEnabled) {
     const sizeStr = (r.inputBytes / MIB).toFixed(2) + 'MB';
     const parseMedStr = r.parse.medianMs.toFixed(1) + 'ms';
     const parseMbStr = r.parse.mibs.toFixed(2);
-    const lexMedStr = r.lexer.medianMs.toFixed(1) + 'ms';
-    const lexMbStr = r.lexer.mibs.toFixed(2);
-    const heapStr = (r.heapDeltaMedianMiB >= 0 ? '+' : '') + r.heapDeltaMedianMiB.toFixed(1);
+    const lexMedStr = r.lexer ? r.lexer.medianMs.toFixed(1) + 'ms' : '-';
+    const lexMbStr = r.lexer ? r.lexer.mibs.toFixed(2) : '-';
+    const heapStr = fmtHeapDelta(r.heapDeltaMedianMiB);
     const row = [
       r.name.padEnd(28),
       sizeStr.padStart(8),
@@ -432,6 +576,7 @@ function printTable(results, gcEnabled) {
 function parseCliArgs(argv) {
   const args = {
     json: false,
+    compareCommonmark: false,
     writeHashes: null,
     verify: null,
     only: null,
@@ -441,6 +586,8 @@ function parseCliArgs(argv) {
     const a = argv[i];
     if (a === '--json') {
       args.json = true;
+    } else if (a === '--compare-commonmark') {
+      args.compareCommonmark = true;
     } else if (a === '--write-hashes' && i + 1 < argv.length) {
       args.writeHashes = argv[++i];
     } else if (a === '--verify' && i + 1 < argv.length) {
@@ -459,16 +606,20 @@ export function runBenchmarks(cli = {}) {
     ? CORPUS_SPECS.filter((s) => s.name.includes(cli.only))
     : CORPUS_SPECS;
 
+  const commonmarkRender = cli.commonmarkRender ?? null;
   const results = [];
   for (const spec of selected) {
-    results.push(measureCorpus(spec, cli.iters));
+    results.push(measureCorpus(spec, cli.iters, commonmarkRender));
   }
   return results;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+async function main() {
   const cli = parseCliArgs(process.argv.slice(2));
   const gcEnabled = typeof globalThis.gc === 'function';
+  if (cli.compareCommonmark) {
+    cli.commonmarkRender = await loadCommonmarkRenderer();
+  }
   const results = runBenchmarks(cli);
 
   if (cli.writeHashes) {
@@ -524,7 +675,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
 
   if (cli.json) {
-    console.log(JSON.stringify({ gcEnabled, generatorVersion: GENERATOR_VERSION, results }, null, 2));
+    console.log(JSON.stringify({
+      gcEnabled,
+      compareCommonmark: cli.compareCommonmark,
+      generatorVersion: GENERATOR_VERSION,
+      results,
+    }, null, 2));
+  } else if (cli.compareCommonmark) {
+    printComparisonTable(results, gcEnabled);
   } else {
     printTable(results, gcEnabled);
   }
@@ -532,4 +690,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (verifyFailed) {
     process.exitCode = 1;
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
 }
