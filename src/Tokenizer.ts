@@ -1336,14 +1336,19 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         href = 'mailto:' + text;
       } else {
         // do extended autolink path validation
-        if (this.rules.inline._backpedal === inline.gfm._backpedal) {
+        const backpedalRule = this.rules.inline._backpedal;
+        if (backpedalRule === inline.gfm._backpedal
+          || (backpedalRule.source === inline.gfm._backpedal.source && backpedalRule.flags === inline.gfm._backpedal.flags)) {
           cap[0] = backpedalUrl(cap[0]);
         } else {
           let prevCapZero;
           do {
             prevCapZero = cap[0];
-            cap[0] = this.rules.inline._backpedal.exec(cap[0])?.[0] ?? '';
+            cap[0] = backpedalRule.exec(cap[0])?.[0] ?? '';
           } while (prevCapZero !== cap[0]);
+        }
+        if (!cap[0]) {
+          return;
         }
         text = cap[0];
         if (cap[1] === 'www.') {
