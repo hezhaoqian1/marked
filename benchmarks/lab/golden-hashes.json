@@ -1,0 +1,50 @@
+{
+  "generatorVersion": "1.0.0",
+  "options": {
+    "gfm": true,
+    "breaks": false,
+    "pedantic": false
+  },
+  "corpora": {
+    "realistic-1mb": {
+      "inputBytes": 1049311,
+      "outputBytes": 1507277,
+      "sha256": "ba8d554d6b937ff2ba68b8cee55ec600b239fa2a2e64062dddf52fee227b196e"
+    },
+    "realistic-5mb": {
+      "inputBytes": 5243243,
+      "outputBytes": 7527532,
+      "sha256": "94142205245d173cc0bcc0508e36c46e7fe7281bc1366131a5b6df265a9c4550"
+    },
+    "realistic-10mb": {
+      "inputBytes": 10485894,
+      "outputBytes": 15060977,
+      "sha256": "e5f151e453c2bfbf94f231ad2da6316053acd6931b3e9a5d64387a630ea723d0"
+    },
+    "stress-prose-1mb": {
+      "inputBytes": 1048921,
+      "outputBytes": 1082697,
+      "sha256": "3071aa05954a979a80195c7f7fcd06d1e502d25080263dd4fb3ec61d4bc1a80c"
+    },
+    "stress-list-1mb": {
+      "inputBytes": 1048594,
+      "outputBytes": 1448803,
+      "sha256": "9afbbc2d95c7f181c5f1145a3c1894a90aff0a0b847765e56035b96f2ba32d69"
+    },
+    "stress-table-1mb": {
+      "inputBytes": 1049622,
+      "outputBytes": 2272686,
+      "sha256": "151396cb422913bad8463d7aac0e2b5db97789ac2a9bdc7491dd53f5d4d6f770"
+    },
+    "stress-blockquote-code-1mb": {
+      "inputBytes": 1048851,
+      "outputBytes": 1364183,
+      "sha256": "4b627d1a796463c0e1d888efb7bec183383255590ac764bb9d28d9031aeeae3f"
+    },
+    "stress-inline-1mb": {
+      "inputBytes": 1048717,
+      "outputBytes": 1711131,
+      "sha256": "05f00e86731d68db57bb232831cc11291439c7c147587efe346ad91a470faed2"
+    }
+  }
+}
