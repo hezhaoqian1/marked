@@ -91,9 +91,10 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
     });
   });
 
-  describe('2. heading IDs (marked-gfm-heading-id pattern)', () => {
-    it('generates deduplicated heading slugs and resets counters via hooks.preprocess per parse()', () => {
+  describe('2. heading IDs & TOC (marked-gfm-heading-id pattern)', () => {
+    it('generates deduplicated heading slugs, collects TOC via walkTokens, and resets via hooks.preprocess per parse()', () => {
       const slugCounts = new Map();
+      const toc = [];
       const slugify = (raw) => raw
         .toLowerCase()
         .trim()
@@ -105,18 +106,23 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
         hooks: {
           preprocess(markdown) {
             slugCounts.clear();
+            toc.length = 0;
             return markdown;
           },
         },
-        renderer: {
-          heading({ tokens, depth }) {
-            const innerHtml = this.parser.parseInline(tokens);
-            const plainText = this.parser.parseInline(tokens, this.parser.textRenderer);
-            const base = slugify(plainText);
+        walkTokens(token) {
+          if (token.type === 'heading') {
+            const base = slugify(token.text);
             const seen = slugCounts.get(base) || 0;
             slugCounts.set(base, seen + 1);
-            const id = seen === 0 ? base : base + '-' + seen;
-            return '<h' + depth + ' id="' + id + '">' + innerHtml + '</h' + depth + '>\n';
+            token.slug = seen === 0 ? base : base + '-' + seen;
+            toc.push({ depth: token.depth, id: token.slug, text: token.text });
+          }
+        },
+        renderer: {
+          heading(token) {
+            const innerHtml = this.parser.parseInline(token.tokens);
+            return '<h' + token.depth + ' id="' + token.slug + '">' + innerHtml + '</h' + token.depth + '>\n';
           },
         },
       });
@@ -139,9 +145,18 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
         '',
       ].join('\n');
 
+      const expectedToc = [
+        { depth: 1, id: 'foo', text: 'Foo' },
+        { depth: 2, id: 'foo-1', text: 'Foo' },
+        { depth: 3, id: 'foo-bar', text: '**Foo** `bar`' },
+        { depth: 4, id: 'foo-2', text: 'Foo' },
+      ];
+
       assert.strictEqual(m.parse(md), expected);
-      // Second parse must reset duplicate counters cleanly via hooks.preprocess
+      assert.deepStrictEqual(toc, expectedToc);
+      // Second parse must reset duplicate counters and TOC cleanly via hooks.preprocess
       assert.strictEqual(m.parse(md), expected);
+      assert.deepStrictEqual(toc, expectedToc);
     });
   });
 
@@ -1032,6 +1047,46 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
         assert.strictEqual(m.parseInline('{{user}} and <span>ok</span>'), '<var>user</var> and <span>ok</span>');
         assert.strictEqual(m.parseInline('*a*{{item}}'), '<em>a</em><var>item</var>');
       }
+
+      // Direct lexer.options.tokenizer.rules mutation WITHOUT overriding tokenizer.heading or tokenizer.url
+      // (catches charCodeAt fast-dispatch guards that check tokenizer identity but forget rules identity)
+      {
+        const lxBlock = new Lexer({ ...DEFAULT_GFM });
+        const origBlockRules = lxBlock.options.tokenizer.rules;
+        lxBlock.options.tokenizer.rules = {
+          ...origBlockRules,
+          block: {
+            ...origBlockRules.block,
+            heading: /^ {0,3}(@{1,6})(?=\s|$)(.*)(?:\n+|$)/,
+          },
+        };
+        const blockTokens = lxBlock.lex('@@ Direct *Rule* Heading');
+        assert.strictEqual(
+          new Parser({ ...DEFAULT_GFM }).parse(blockTokens),
+          '<h2>Direct <em>Rule</em> Heading</h2>\n',
+        );
+
+        const lxInline = new Lexer({ ...DEFAULT_GFM });
+        const origInlineRules = lxInline.options.tokenizer.rules;
+        lxInline.options.tokenizer.rules = {
+          ...origInlineRules,
+          inline: {
+            ...origInlineRules.inline,
+            url: /^custom:\/\/[^\s<]+/,
+          },
+        };
+        const inlineTokens = lxInline.inlineTokens('custom://demo');
+        assert.strictEqual(
+          new Parser({ ...DEFAULT_GFM }).parseInline(inlineTokens),
+          '<a href="custom://demo">custom://demo</a>',
+        );
+
+        // Fresh Lexer remains unpolluted
+        assert.strictEqual(
+          new Marked(DEFAULT_GFM).parse('@@ Direct *Rule* Heading'),
+          '<p>@@ Direct <em>Rule</em> Heading</p>\n',
+        );
+      }
     });
 
     it('3) preserves tokenizer.emStrong(src, maskedSrc, prevChar) 3-arg contract and return false fallback', () => {
@@ -1053,7 +1108,11 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
       const hitCall = observed.find((c) => c.src.startsWith('*hit*'));
       assert.ok(hitCall, 'emStrong must be called with src starting at "*hit*"');
       assert.strictEqual(hitCall.prevChar, 'o', 'prevChar must reflect character immediately before "*hit*" across coalesced text');
-      assert.ok(hitCall.maskedSrc.length >= hitCall.src.length, 'maskedSrc must cover full inline run');
+      assert.strictEqual(hitCall.maskedSrc.length, md.length, 'maskedSrc must preserve exact full inline-run length');
+      assert.ok(
+        hitCall.maskedSrc.slice(hitCall.maskedSrc.length - hitCall.src.length).startsWith('*hit*'),
+        'maskedSrc tail must align with src at "*hit*"',
+      );
       assert.ok(!hitCall.maskedSrc.includes('`code*`'), 'maskedSrc must mask code spans');
       assert.ok(!hitCall.maskedSrc.includes('[lnk](u*)'), 'maskedSrc must mask inline links');
       assert.ok(!hitCall.maskedSrc.includes('<span title="*">'), 'maskedSrc must mask inline HTML tags');
@@ -1061,6 +1120,11 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
       const twoCall = observed.find((c) => c.src.startsWith('*two*'));
       assert.ok(twoCall, 'emStrong must be called with src starting at "*two*"');
       assert.strictEqual(twoCall.prevChar, ' ', 'prevChar must be space before "*two*"');
+      assert.strictEqual(twoCall.maskedSrc.length, md.length, 'maskedSrc length must remain aligned for later delimiters');
+      assert.ok(
+        twoCall.maskedSrc.slice(twoCall.maskedSrc.length - twoCall.src.length).startsWith('*two*'),
+        'maskedSrc tail must align with src at "*two*"',
+      );
     });
 
     it('4) handles re-entrant lexer.blockTokens / inlineTokens / inline inside extensions with start(src) relative indices', () => {
