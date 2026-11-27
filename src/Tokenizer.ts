@@ -11,6 +11,7 @@ import {
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
 } from './helpers.ts';
+import { inline } from './rules.ts';
 import type { Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
@@ -155,6 +156,77 @@ function isLabelEndInsideToken(src: string, label: string, labelStart: number, r
     i += token[0].length - 1;
   }
   return false;
+}
+
+function isAsciiAlnum(code: number): boolean {
+  return (code >= 48 && code <= 57)
+    || (code >= 65 && code <= 90)
+    || (code >= 97 && code <= 122);
+}
+
+/**
+ * GFM extended autolink path validation (backpedaling) in linear O(n) time:
+ * strips trailing punctuation, unmatched trailing `)` (when total `)` > `(`),
+ * and trailing entity-like `&alnum+;` references.
+ */
+function backpedalUrl(url: string): string {
+  let end = url.length;
+  let openParens = -1;
+  let closeParens = 0;
+
+  while (end > 0) {
+    switch (url.charCodeAt(end - 1)) {
+      case 33: // !
+      case 34: // "
+      case 39: // '
+      case 42: // *
+      case 44: // ,
+      case 46: // .
+      case 58: // :
+      case 63: // ?
+      case 95: // _
+      case 126: // ~
+        end--;
+        break;
+      case 41: // )
+        if (openParens === -1) {
+          openParens = 0;
+          for (let i = 0; i < end; i++) {
+            const c = url.charCodeAt(i);
+            if (c === 40 /* ( */) {
+              openParens++;
+            } else if (c === 41 /* ) */) {
+              closeParens++;
+            }
+          }
+        }
+        if (closeParens > openParens) {
+          closeParens--;
+          end--;
+          break;
+        }
+        return end === url.length ? url : url.slice(0, end);
+      case 59: { // ;
+        let i = end - 2;
+        while (i >= 0 && isAsciiAlnum(url.charCodeAt(i))) {
+          i--;
+        }
+        if (i < end - 2 && i >= 0 && url.charCodeAt(i) === 38 /* & */) {
+          end = i;
+          break;
+        }
+        end--;
+        if (i < end - 1) {
+          return url.slice(0, end);
+        }
+        break;
+      }
+      default:
+        return end === url.length ? url : url.slice(0, end);
+    }
+  }
+
+  return end === url.length ? url : url.slice(0, end);
 }
 
 /**
@@ -1264,11 +1336,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         href = 'mailto:' + text;
       } else {
         // do extended autolink path validation
-        let prevCapZero;
-        do {
-          prevCapZero = cap[0];
-          cap[0] = this.rules.inline._backpedal.exec(cap[0])?.[0] ?? '';
-        } while (prevCapZero !== cap[0]);
+        if (this.rules.inline._backpedal === inline.gfm._backpedal) {
+          cap[0] = backpedalUrl(cap[0]);
+        } else {
+          let prevCapZero;
+          do {
+            prevCapZero = cap[0];
+            cap[0] = this.rules.inline._backpedal.exec(cap[0])?.[0] ?? '';
+          } while (prevCapZero !== cap[0]);
+        }
         text = cap[0];
         if (cap[1] === 'www.') {
           href = 'http://' + cap[0];
