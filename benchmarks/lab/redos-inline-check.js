@@ -249,11 +249,23 @@ function runSemanticChecks(MarkedClass, LexerClass) {
     });
   };
 
-  // P0-6 prototype-pollution ref safety
+  // P0-6 prototype-pollution ref safety (CommonMark renders __proto__ as <strong>proto</strong>, never as <a>)
+  const shortcutProtoHtml = m.parse('[__proto__] [constructor] [toString]');
   check(
     'p0-6-proto-ref-safety',
-    m.parse('[__proto__] [constructor] [toString]'),
-    '<p>[__proto__] [constructor] [toString]</p>\n',
+    shortcutProtoHtml,
+    '<p>[<strong>proto</strong>] [constructor] [toString]</p>\n',
+  );
+  const fullProtoHtml = m.parse('[a][__proto__] [b][constructor] [c][toString]');
+  check(
+    'p0-6-proto-full-ref-safety',
+    fullProtoHtml,
+    '<p>[a][<strong>proto</strong>] [b][constructor] [c][toString]</p>\n',
+  );
+  check(
+    'p0-6-proto-no-anchor',
+    shortcutProtoHtml.includes('<a ') || fullProtoHtml.includes('<a '),
+    false,
   );
   const protoTokens = LexerClass.lex('[__proto__] [constructor]', { ...DEFAULT_GFM });
   check(
@@ -336,7 +348,12 @@ function parseCliArgs(argv) {
     } else if (a === '--filter' && i + 1 < argv.length) {
       args.filter = argv[++i];
     } else if (a === '--timeout' && i + 1 < argv.length) {
-      args.timeoutMs = Number(argv[++i]);
+      const rawTimeout = argv[++i];
+      const parsed = Number(rawTimeout);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new Error('Invalid value for --timeout: "' + rawTimeout + '" (expected finite number > 0)');
+      }
+      args.timeoutMs = parsed;
     } else {
       throw new Error('Unknown argument: ' + a);
     }
@@ -473,7 +490,19 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function isMainEntry() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  const selfPath = resolve(__filename);
+  const argPath = resolve(process.argv[1]);
+  if (process.platform === 'win32') {
+    return selfPath.toLowerCase() === argPath.toLowerCase();
+  }
+  return selfPath === argPath;
+}
+
+if (isMainEntry()) {
   main().catch((err) => {
     console.error(err instanceof Error ? err.message : String(err));
     process.exitCode = 1;
