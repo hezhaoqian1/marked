@@ -1,4 +1,6 @@
 const noopTest = { exec: () => null } as unknown as RegExp;
+const listItemRegexCache: Record<string, RegExp> = Object.create(null);
+let listItemRegexCacheSize = 0;
 
 function cachedIndentRegex(createRegex: (indent: number) => RegExp) {
   const cache: RegExp[] = [];
@@ -108,7 +110,17 @@ export const other = {
   spaceLine: /^ +$/gm,
   notSpaceStart: /^\S*/,
   endingNewline: /\n$/,
-  listItemRegex: (bull: string) => new RegExp(`^( {0,3}${bull})((?:[\t ][^\\n]*)?(?:\\n|$))`),
+  listItemRegex: (bull: string) => {
+    let regex = listItemRegexCache[bull];
+    if (!regex) {
+      regex = new RegExp(`^( {0,3}${bull})((?:[\t ][^\\n]*)?(?:\\n|$))`);
+      if (listItemRegexCacheSize < 16) {
+        listItemRegexCache[bull] = regex;
+        listItemRegexCacheSize++;
+      }
+    }
+    return regex;
+  },
   nextBulletRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}(?:[*+-]|\\d{1,9}[.)])((?:[ \t][^\\n]*)?(?:\\n|$))`)),
   hrRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\\*[ \t]*){3,})(?:\\n+|$)`)),
   fencesBeginRegex: cachedIndentRegex((indent: number) => new RegExp(`^ {0,${indent}}(?:\`\`\`|~~~)`)),

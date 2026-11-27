@@ -11,7 +11,7 @@ import {
   cachedLastPossibleEmStrongCloserIndex,
   cachedLastPossibleDelCloserIndex,
 } from './helpers.ts';
-import { inline } from './rules.ts';
+import { block, inline, other } from './rules.ts';
 import type { Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
@@ -227,6 +227,130 @@ function backpedalUrl(url: string): string {
   }
 
   return end === url.length ? url : url.slice(0, end);
+}
+
+const nestedBlockMarkerSticky = / {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/y;
+
+function firstLineOf(str: string): string {
+  const nl = str.indexOf('\n');
+  return nl === -1 ? str : str.slice(0, nl);
+}
+
+/**
+ * Linear-time (O(1) fail on non-HR endings) equivalent of
+ * `/^ {0,maxSpaces}((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/`.
+ */
+function isHrLine(str: string, maxSpaces: number, lineEnd?: number): boolean {
+  let end = lineEnd ?? str.length;
+  while (end > 0 && str.charCodeAt(end - 1) === 10 /* \n */) {
+    end--;
+  }
+  while (end > 0) {
+    const c = str.charCodeAt(end - 1);
+    if (c === 32 /* ' ' */ || c === 9 /* '\t' */) {
+      end--;
+    } else {
+      break;
+    }
+  }
+  if (end < 3) {
+    return false;
+  }
+  const hrChar = str.charCodeAt(end - 1);
+  if (hrChar !== 45 /* - */ && hrChar !== 95 /* _ */ && hrChar !== 42 /* * */) {
+    return false;
+  }
+
+  let start = 0;
+  while (start < end && start < maxSpaces && str.charCodeAt(start) === 32 /* ' ' */) {
+    start++;
+  }
+  if (start >= end || str.charCodeAt(start) !== hrChar) {
+    return false;
+  }
+
+  let count = 0;
+  for (let i = start; i < end; i++) {
+    const c = str.charCodeAt(i);
+    if (c === hrChar) {
+      count++;
+    } else if (c !== 32 /* ' ' */ && c !== 9 /* '\t' */) {
+      return false;
+    }
+  }
+  return count >= 3;
+}
+
+function stripNestedBlockMarkers(
+  line: string,
+  hrMaxSpaces: number,
+  hrRegex: RegExp,
+  useFastHr: boolean,
+  useFastNestedMarker: boolean,
+  rules: Rules,
+): string {
+  if (useFastHr && useFastNestedMarker) {
+    const lineLen = line.length;
+    let trimEnd = lineLen;
+    while (trimEnd > 0 && line.charCodeAt(trimEnd - 1) === 32 /* ' ' */) {
+      trimEnd--;
+    }
+    const suffixChar = trimEnd > 0 ? line.charCodeAt(trimEnd - 1) : 0;
+    let hrRegionStart = lineLen;
+    let hrRemaining = 0;
+    if (suffixChar === 45 /* - */ || suffixChar === 95 /* _ */ || suffixChar === 42 /* * */) {
+      let k = trimEnd;
+      while (k > 0) {
+        const c = line.charCodeAt(k - 1);
+        if (c === suffixChar) {
+          hrRemaining++;
+          k--;
+        } else if (c === 32 /* ' ' */) {
+          k--;
+        } else {
+          break;
+        }
+      }
+      hrRegionStart = k;
+    }
+
+    let pos = 0;
+    while (pos < lineLen) {
+      if (pos >= hrRegionStart && hrRemaining >= 3) {
+        let sp = 0;
+        while (pos + sp < trimEnd && sp < hrMaxSpaces && line.charCodeAt(pos + sp) === 32 /* ' ' */) {
+          sp++;
+        }
+        if (pos + sp < trimEnd && line.charCodeAt(pos + sp) === suffixChar) {
+          break;
+        }
+      }
+      nestedBlockMarkerSticky.lastIndex = pos;
+      const marker = nestedBlockMarkerSticky.exec(line);
+      if (!marker) {
+        break;
+      }
+      const nextPos = pos + marker[0].length;
+      if (nextPos > hrRegionStart) {
+        const countStart = pos > hrRegionStart ? pos : hrRegionStart;
+        for (let j = countStart; j < nextPos; j++) {
+          if (line.charCodeAt(j) === suffixChar) {
+            hrRemaining--;
+          }
+        }
+      }
+      pos = nextPos;
+    }
+    return pos > 0 ? line.slice(pos) : line;
+  }
+
+  let lastBlock = line;
+  let marker;
+  while (!(useFastHr ? isHrLine(lastBlock, hrMaxSpaces) : hrRegex.test(lastBlock))
+    && (marker = rules.other.nestedBlockMarker.exec(lastBlock))) {
+    lastBlock = lastBlock.slice(marker[0].length);
+  }
+  return lastBlock;
 }
 
 /**
@@ -499,6 +623,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       // Get next list item
       const itemRegex = this.rules.other.listItemRegex(bull);
+      const useFastBlockHr = this.rules.block.hr === block.normal.hr;
+      const useFastHr = this.rules.other.hrRegex === other.hrRegex;
+      const useFastNestedMarker = this.rules.other.nestedBlockMarker === other.nestedBlockMarker;
       let endsWithBlankLine = false;
       // Check if current bullet point can start a new List Item
       while (src) {
@@ -508,19 +635,19 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           break;
         }
 
-        if (this.rules.block.hr.test(src)) { // End list if bullet was actually HR (possibly move into itemRegex?)
+        if (useFastBlockHr ? isHrLine(cap[0], 3) : this.rules.block.hr.test(src)) { // End list if bullet was actually HR (possibly move into itemRegex?)
           break;
         }
 
         const itemStart = taken();
         src = src.substring(cap[0].length);
 
-        const firstLine = cap[2].split('\n', 1)[0];
+        const firstLine = firstLineOf(cap[2]);
         const bulletIndent = cap[1].length;
         let line = this.options.pedantic
           ? expandTabs(firstLine, bulletIndent)
           : firstLine.replace(this.rules.other.leadingSpaceTab, whitespace => expandTabs(whitespace, bulletIndent));
-        let nextLine = src.split('\n', 1)[0];
+        let nextLine = firstLineOf(src);
         let blankLine = !line.trim();
 
         let indent = 0;
@@ -544,6 +671,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (!endEarly) {
           const nextBulletRegex = this.rules.other.nextBulletRegex(indent);
           const hrRegex = this.rules.other.hrRegex(indent);
+          const hrMaxSpaces = Math.max(0, Math.min(3, indent - 1));
           const fencesBeginRegex = this.rules.other.fencesBeginRegex(indent);
           const headingBeginRegex = this.options.pedantic
             ? this.rules.other.pedanticHeadingBeginRegex(indent)
@@ -556,7 +684,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
           // Check if following lines should be included in List Item
           while (src) {
-            const rawLine = src.split('\n', 1)[0];
+            const rawLine = firstLineOf(src);
             let nextLineWithoutTabs;
             nextLine = rawLine;
 
@@ -594,7 +722,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             }
 
             // Horizontal rule found
-            if (hrRegex.test(nextLine)) {
+            if (useFastHr ? isHrLine(nextLine, hrMaxSpaces) : hrRegex.test(nextLine)) {
               break;
             }
 
@@ -613,10 +741,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               // their width depends on the column they start at.
               let lastBlock = line;
               if (!this.options.pedantic && !itemContents.includes('\n') && !line.includes('\t')) {
-                let marker;
-                while (!hrRegex.test(lastBlock) && (marker = this.rules.other.nestedBlockMarker.exec(lastBlock))) {
-                  lastBlock = lastBlock.slice(marker[0].length);
-                }
+                lastBlock = stripNestedBlockMarkers(lastBlock, hrMaxSpaces, hrRegex, useFastHr, useFastNestedMarker, this.rules);
                 if (!lastBlock.trim()) { // empty list item or block quote
                   break;
                 }
@@ -635,7 +760,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               if (htmlBeginRegex.test(lastBlock)) {
                 break;
               }
-              if (hrRegex.test(lastBlock)) {
+              if (useFastHr ? isHrLine(lastBlock, hrMaxSpaces) : hrRegex.test(lastBlock)) {
                 break;
               }
               if (!this.options.pedantic && !lineIsLazy) {
@@ -643,7 +768,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 // the item indent is. A nested list item or blockquote on it, as in `- # heading` or `> ---`, holds
                 // a block that a lazy line cannot continue either, so check what follows those markers too.
                 const lastBlockLine = line.replace(this.rules.other.nestedContainerMarkers, '');
-                if (this.rules.block.fences.test(lastBlockLine) || this.rules.block.heading.test(lastBlockLine) || this.rules.block.hr.test(lastBlockLine)) {
+                if (this.rules.block.fences.test(lastBlockLine) || this.rules.block.heading.test(lastBlockLine) || (useFastBlockHr ? isHrLine(lastBlockLine, 3) : this.rules.block.hr.test(lastBlockLine))) {
                   break;
                 }
               }
