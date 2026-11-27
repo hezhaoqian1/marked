@@ -3,27 +3,106 @@ import { other } from './rules.ts';
 /**
  * Helpers
  */
-const escapeReplacements: { [index: string]: string } = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-const getEscapeReplacement = (ch: string) => escapeReplacements[ch];
-
-export function escapeHtmlEntities(html: string, encode?: boolean) {
-  if (encode) {
-    if (other.escapeTest.test(html)) {
-      return html.replace(other.escapeReplace, getEscapeReplacement);
+function isValidEntityAt(str: string, ampIdx: number): boolean {
+  const len = str.length;
+  let i = ampIdx + 1;
+  if (i >= len) {
+    return false;
+  }
+  const c = str.charCodeAt(i);
+  if (c === 35 /* # */) {
+    i++;
+    if (i >= len) {
+      return false;
     }
-  } else {
-    if (other.escapeTestNoEncode.test(html)) {
-      return html.replace(other.escapeReplaceNoEncode, getEscapeReplacement);
+    const next = str.charCodeAt(i);
+    if (next === 120 /* x */ || next === 88 /* X */) {
+      i++;
+      const hexStart = i;
+      const hexLimit = len < hexStart + 6 ? len : hexStart + 6;
+      while (i < hexLimit) {
+        const h = str.charCodeAt(i);
+        if ((h >= 48 && h <= 57) || (h >= 65 && h <= 70) || (h >= 97 && h <= 102)) {
+          i++;
+        } else {
+          break;
+        }
+      }
+      return i > hexStart && i < len && str.charCodeAt(i) === 59; // ;
+    }
+    const decStart = i;
+    const decLimit = len < decStart + 7 ? len : decStart + 7;
+    while (i < decLimit) {
+      const d = str.charCodeAt(i);
+      if (d >= 48 && d <= 57) {
+        i++;
+      } else {
+        break;
+      }
+    }
+    return i > decStart && i < len && str.charCodeAt(i) === 59; // ;
+  }
+  const wordStart = i;
+  while (i < len) {
+    const w = str.charCodeAt(i);
+    if ((w >= 48 && w <= 57) || (w >= 65 && w <= 90) || (w >= 97 && w <= 122) || w === 95) {
+      i++;
+    } else {
+      break;
     }
   }
+  return i > wordStart && i < len && str.charCodeAt(i) === 59; // ;
+}
 
-  return html;
+export function escapeHtmlEntities(html: string, encode?: boolean): string {
+  // Fast V8 native regex pre-check skips clean strings without a JS per-char loop.
+  if (!other.escapeTest.test(html)) {
+    return html;
+  }
+
+  const len = html.length;
+  let out = '';
+  let lastIdx = 0;
+
+  for (let i = 0; i < len; i++) {
+    const c = html.charCodeAt(i);
+    if (c > 62 || c < 34) {
+      continue;
+    }
+    let replacement: string;
+    switch (c) {
+      case 38: // &
+        if (!encode && isValidEntityAt(html, i)) {
+          continue;
+        }
+        replacement = '&amp;';
+        break;
+      case 60: // <
+        replacement = '&lt;';
+        break;
+      case 62: // >
+        replacement = '&gt;';
+        break;
+      case 34: // "
+        replacement = '&quot;';
+        break;
+      case 39: // '
+        replacement = '&#39;';
+        break;
+      default:
+        continue;
+    }
+    if (lastIdx !== i) {
+      out += html.slice(lastIdx, i);
+    }
+    out += replacement;
+    lastIdx = i + 1;
+  }
+
+  if (lastIdx === 0) {
+    return html;
+  }
+  return lastIdx < len ? out + html.slice(lastIdx) : out;
 }
 
 /**
@@ -32,7 +111,7 @@ export function escapeHtmlEntities(html: string, encode?: boolean) {
  * replacement character.
  */
 export function decodeNumericCharacterReferences(text: string) {
-  if (!other.numericCharacterReference.test(text)) {
+  if (text.indexOf('&#') === -1 || !other.numericCharacterReference.test(text)) {
     return text;
   }
   // A decoded character must not join its neighbours into a new reference,
@@ -51,52 +130,92 @@ export function decodeNumericCharacterReferences(text: string) {
 
 export function cleanUrl(href: string) {
   try {
-    href = encodeURI(href).replace(other.percentDecode, '%');
+    const encoded = encodeURI(href);
+    return href.indexOf('%') !== -1 ? encoded.replace(other.percentDecode, '%') : encoded;
   } catch {
     return null;
   }
-  return href;
 }
 
-export function splitCells(tableRow: string, count?: number) {
-  // ensure that every cell-delimiting pipe has a space
-  // before it to distinguish it from an escaped pipe
-  const row = tableRow.replace(other.findPipe, (match, offset, str) => {
-      let escaped = false;
-      let curr = offset;
-      while (--curr >= 0 && str[curr] === '\\') escaped = !escaped;
-      if (escaped) {
-        // odd number of slashes means | is escaped
-        // so we leave it alone
-        return '|';
-      } else {
-        // add space before unescaped |
-        return ' |';
-      }
-    }),
-    cells = row.split(other.splitPipe);
-  let i = 0;
-
-  // First/last cell in a row cannot be empty if it has no leading/trailing pipe
-  if (!cells[0].trim()) {
-    cells.shift();
+function trimCellSlice(str: string, start: number, end: number): string {
+  while (start < end) {
+    const c = str.charCodeAt(start);
+    if (c === 32 || c === 9) {
+      start++;
+    } else {
+      break;
+    }
   }
-  if (cells.length > 0 && !cells.at(-1)?.trim()) {
-    cells.pop();
+  while (end > start) {
+    const c = str.charCodeAt(end - 1);
+    if (c === 32 || c === 9) {
+      end--;
+    } else {
+      break;
+    }
+  }
+  if (start >= end) {
+    return '';
+  }
+  const s = str.slice(start, end);
+  const first = str.charCodeAt(start);
+  const last = str.charCodeAt(end - 1);
+  if (first < 33 || first >= 0xa0 || last < 33 || last >= 0xa0) {
+    return s.trim();
+  }
+  return s;
+}
+
+export function splitCells(tableRow: string, count?: number): string[] {
+  const len = tableRow.length;
+  const cells: string[] = [];
+  let cellStart = 0;
+  let backslashes = 0;
+  let hasEscapedPipe = false;
+
+  for (let i = 0; i < len; i++) {
+    const c = tableRow.charCodeAt(i);
+    if (c === 92 /* \ */) {
+      backslashes++;
+      continue;
+    }
+    if (c === 124 /* | */) {
+      if ((backslashes & 1) === 1) {
+        hasEscapedPipe = true;
+      } else {
+        let cell = trimCellSlice(tableRow, cellStart, i);
+        if (hasEscapedPipe) {
+          cell = cell.replace(other.slashPipe, '|');
+          hasEscapedPipe = false;
+        }
+        // First cell in a row cannot be empty if preceded by a leading pipe
+        if (cells.length > 0 || cellStart > 0 || cell.length > 0) {
+          cells.push(cell);
+        }
+        cellStart = i + 1;
+      }
+    }
+    backslashes = 0;
+  }
+
+  let lastCell = trimCellSlice(tableRow, cellStart, len);
+  if (hasEscapedPipe) {
+    lastCell = lastCell.replace(other.slashPipe, '|');
+  }
+  if (lastCell.length > 0) {
+    cells.push(lastCell);
   }
 
   if (count) {
     if (cells.length > count) {
-      cells.splice(count);
+      cells.length = count;
     } else {
-      while (cells.length < count) cells.push('');
+      while (cells.length < count) {
+        cells.push('');
+      }
     }
   }
 
-  for (; i < cells.length; i++) {
-    // leading or trailing whitespace is ignored per the gfm spec
-    cells[i] = cells[i].trim().replace(other.slashPipe, '|');
-  }
   return cells;
 }
 
@@ -114,36 +233,55 @@ export function rtrim(str: string, c: string, invert?: boolean) {
     return '';
   }
 
+  const code = c.charCodeAt(0);
   // Length of suffix matching the invert condition.
   let suffLen = 0;
 
   // Step left until we fail to match the invert condition.
   while (suffLen < l) {
-    const currChar = str.charAt(l - suffLen - 1);
-    if (currChar === c && !invert) {
-      suffLen++;
-    } else if (currChar !== c && invert) {
+    const currCode = str.charCodeAt(l - suffLen - 1);
+    if ((currCode === code) !== !!invert) {
       suffLen++;
     } else {
       break;
     }
   }
 
-  return str.slice(0, l - suffLen);
+  return suffLen === 0 ? str : str.slice(0, l - suffLen);
 }
 
-export function trimTrailingBlankLines(str: string) {
-  const lines = str.split('\n');
-  let end = lines.length - 1;
-  while (end >= 0 && other.blankLine.test(lines[end])) {
-    end--;
+function isBlankRange(str: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    const c = str.charCodeAt(i);
+    if (c !== 32 /* ' ' */ && c !== 9 /* '\t' */) {
+      return false;
+    }
   }
-  if (lines.length - end <= 2) {
+  return true;
+}
+
+export function trimTrailingBlankLines(str: string): string {
+  let lineEnd = str.length;
+  let blankCount = 0;
+
+  while (lineEnd >= 0) {
+    const nl = lineEnd > 0 ? str.lastIndexOf('\n', lineEnd - 1) : -1;
+    if (!isBlankRange(str, nl + 1, lineEnd)) {
+      break;
+    }
+    blankCount++;
+    if (nl === -1) {
+      return blankCount <= 1 ? str : '';
+    }
+    lineEnd = nl;
+  }
+
+  if (blankCount <= 1) {
     // we want to keep single trailing blank lines
     return str;
   }
 
-  return lines.slice(0, end + 1).join('\n');
+  return str.slice(0, lineEnd);
 }
 
 /**
@@ -167,13 +305,16 @@ export function findClosingBracket(str: string, b: string) {
     return -1;
   }
 
+  const b0 = b.charCodeAt(0);
+  const b1 = b.charCodeAt(1);
   let level = 0;
   for (let i = 0; i < str.length; i++) {
-    if (str[i] === '\\') {
+    const c = str.charCodeAt(i);
+    if (c === 92 /* \ */) {
       i++;
-    } else if (str[i] === b[0]) {
+    } else if (c === b0) {
       level++;
-    } else if (str[i] === b[1]) {
+    } else if (c === b1) {
       level--;
       if (level < 0) {
         return i;

@@ -3,10 +3,11 @@ import {
   cleanUrl,
   escapeHtmlEntities,
 } from './helpers.ts';
-import { other } from './rules.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 import type { Token, Tokens } from './Tokens.ts';
 import type { _Parser } from './Parser.ts';
+
+const unicodeSpace = /\s/;
 
 // Literal code, escaped punctuation and autolinks must survive the later
 // alt-attribute escaping. Copy tokens so rendering the image cannot change
@@ -34,10 +35,13 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
           ? { ...token, text, tokens: nextChildren }
           : { ...token, text };
       }
-    } else if ('tokens' in token && token.tokens) {
-      const nextChildren = imageTextTokens(token.tokens, literal);
-      if (nextChildren !== token.tokens) {
-        next = { ...token, tokens: nextChildren };
+    } else {
+      const childTokens = (token as Tokens.Generic).tokens;
+      if (childTokens) {
+        const nextChildren = imageTextTokens(childTokens, literal);
+        if (nextChildren !== childTokens) {
+          next = { ...token, tokens: nextChildren };
+        }
       }
     }
     if (next !== token) {
@@ -67,10 +71,22 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   code({ text, lang, escaped }: Tokens.Code): RendererOutput {
-    const langString = (lang || '').match(other.notSpaceStart)?.[0];
+    let langString = '';
+    if (lang) {
+      let i = 0;
+      const len = lang.length;
+      while (i < len) {
+        const c = lang.charCodeAt(i);
+        if (c === 32 || (c >= 9 && c <= 13) || (c >= 0xa0 && unicodeSpace.test(lang[i]))) {
+          break;
+        }
+        i++;
+      }
+      langString = i === len ? lang : lang.slice(0, i);
+    }
 
     // An empty code block has no content, so it must not gain a newline.
-    const code = text ? text.replace(other.endingNewline, '') + '\n' : '';
+    const code = text ? (text.charCodeAt(text.length - 1) === 10 /* \n */ ? text : text + '\n') : '';
 
     if (!langString) {
       return '<pre><code>'
@@ -240,8 +256,9 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   text(token: Tokens.Text | Tokens.Escape): RendererOutput {
-    return 'tokens' in token && token.tokens
-      ? this.parser.parseInline(token.tokens) as unknown as RendererOutput
-      : ('escaped' in token && token.escaped ? token.text as RendererOutput : escapeHtmlEntities(token.text) as RendererOutput);
+    const textToken = token as Tokens.Text;
+    return textToken.tokens
+      ? this.parser.parseInline(textToken.tokens) as unknown as RendererOutput
+      : (textToken.escaped ? textToken.text as RendererOutput : escapeHtmlEntities(textToken.text) as RendererOutput);
   }
 }
