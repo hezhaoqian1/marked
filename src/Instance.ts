@@ -285,23 +285,22 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const parse: overloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
-      const origOpt = { ...options };
-      const opt = { ...this.defaults, ...origOpt };
-
-      const throwError = this.onError(!!opt.silent, !!opt.async);
+      const opt = options ? { ...this.defaults, ...options } : { ...this.defaults };
+      const silent = !!opt.silent;
+      const isAsync = !!opt.async;
 
       // throw error if an extension set async to true but parse was called with async: false
-      if (this.defaults.async === true && origOpt.async === false) {
-        return throwError(new Error('marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise.'));
+      if (this.defaults.async === true && opt.async === false) {
+        return this.onError(new Error('marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise.'), silent, isAsync);
       }
 
       // throw error in case of non string input
       if (typeof src === 'undefined' || src === null) {
-        return throwError(new Error('marked(): input parameter is undefined or null'));
+        return this.onError(new Error('marked(): input parameter is undefined or null'), silent, isAsync);
       }
       if (typeof src !== 'string') {
-        return throwError(new Error('marked(): input parameter is of type '
-          + Object.prototype.toString.call(src) + ', string expected'));
+        return this.onError(new Error('marked(): input parameter is of type '
+          + Object.prototype.toString.call(src) + ', string expected'), silent, isAsync);
       }
 
       if (opt.hooks) {
@@ -309,7 +308,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         opt.hooks.block = blockType;
       }
 
-      if (opt.async) {
+      if (isAsync) {
         return (async() => {
           const processedSrc = opt.hooks ? await opt.hooks.preprocess(src) : src;
           const lexer = opt.hooks ? await opt.hooks.provideLexer(blockType) : (blockType ? _Lexer.lex : _Lexer.lexInline);
@@ -321,7 +320,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           const parser = opt.hooks ? await opt.hooks.provideParser(blockType) : (blockType ? _Parser.parse : _Parser.parseInline);
           const html = await parser(processedTokens, opt);
           return opt.hooks ? await opt.hooks.postprocess(html) : html;
-        })().catch(throwError);
+        })().catch((e: Error) => this.onError(e, silent, true));
       }
 
       try {
@@ -343,31 +342,26 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         }
         return html;
       } catch(e) {
-        return throwError(e as Error);
+        return this.onError(e as Error, silent, false);
       }
     };
 
     return parse;
   }
 
-  private onError(silent: boolean, async: boolean) {
-    return (e: Error): string | Promise<string> => {
-      e.message += '\nPlease report this to https://github.com/markedjs/marked.';
+  private onError(e: Error, silent: boolean, async: boolean): string | Promise<string> {
+    e.message += '\nPlease report this to https://github.com/markedjs/marked.';
 
-      if (silent) {
-        const msg = '<p>An error occurred:</p><pre>'
-          + escapeHtmlEntities(e.message + '', true)
-          + '</pre>';
-        if (async) {
-          return Promise.resolve(msg);
-        }
-        return msg;
-      }
+    if (silent) {
+      const msg = '<p>An error occurred:</p><pre>'
+        + escapeHtmlEntities(e.message + '', true)
+        + '</pre>';
+      return async ? Promise.resolve(msg) : msg;
+    }
 
-      if (async) {
-        return Promise.reject(e);
-      }
-      throw e;
-    };
+    if (async) {
+      return Promise.reject(e);
+    }
+    throw e;
   }
 }

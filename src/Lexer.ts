@@ -562,7 +562,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const prevPedParenLine = st.pedParenLine;
     st.linkParenPossible = src.includes(')');
     st.pedParenLine = this.options.pedantic && st.linkParenPossible ? [src, 0, 0, 0] : undefined;
-    if (hasDelimiter) beginEmStrongDelCloserScan(t, maskedSrc);
+    const prevCloser = hasDelimiter ? beginEmStrongDelCloserScan(t, maskedSrc) : null;
     try {
       const fullSrc = src;
       const lastCode = fullSrc.charCodeAt(fullSrc.length - 1);
@@ -711,7 +711,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       return tokens;
     } finally {
-      if (hasDelimiter) endEmStrongDelCloserScan(t);
+      if (hasDelimiter) endEmStrongDelCloserScan(prevCloser);
       // Restore the outer run's flag for the rest of its loop.
       st.linkParenPossible = prevLinkParenPossible;
       st.pedParenLine = prevPedParenLine;

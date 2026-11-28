@@ -318,16 +318,17 @@ type DelimIndex = [number[], number[], number[], number[], (Int32Array | undefin
 
 /**
  * Lazy closer hints and delimiter indices for one inline `maskedSrc`:
- * `[maskedSrc, lastAst, lastUnd, lastDel, hasDblUnd, hasDblAst, idx?, reg?]`.
+ * `[maskedSrc, lastAst, lastUnd, lastDel, hasDblUnd, hasDblAst, tokenizer, idx?, reg?]`.
  * Held only while that pass runs (#4099, P0-5).
  */
-type EmStrongDelCloserHintFrame = [
+export type EmStrongDelCloserHintFrame = [
   string,
   number,
   number,
   number,
   number,
   number,
+  object,
   (DelimIndex | undefined)[]?,
   (RegExp | undefined)[]?,
 ];
@@ -336,12 +337,11 @@ const DELIMS = '*_~';
 const emStrongScanRegs = new WeakMap<RegExp, [RegExp, RegExp]>();
 
 /**
- * Hint stacks for inline passes currently running. Keyed by the tokenizer
- * instance so parses do not share frames. Nested `inlineTokens` calls push
- * a frame. The entry is removed when the outermost pass ends, so
- * `maskedSrc` is not retained once parsing returns (#4099).
+ * Active closer-hint frame for the synchronous inline pass currently running.
+ * Nested passes save and restore the outer frame via `begin/endEmStrongDelCloserScan`
+ * so `maskedSrc` and `tokenizer` are never retained after parsing returns (#4099).
  */
-const emStrongDelCloserHintStacks = new WeakMap<object, EmStrongDelCloserHintFrame[]>();
+let activeCloserFrame: EmStrongDelCloserHintFrame | null = null;
 
 export function isBuiltInEmStrongRDelim(reg: RegExp, isUnd?: boolean): boolean {
   return isUnd
@@ -394,8 +394,8 @@ function getOrBuildDelimIndex(
   slot: 0 | 1 | 2,
   scanReg: RegExp,
 ): DelimIndex {
-  const idxs = frame[6] ??= [];
-  const regs = frame[7] ??= [];
+  const idxs = frame[7] ??= [];
+  const regs = frame[8] ??= [];
   let index = idxs[slot];
   if (!index || regs[slot] !== scanReg) {
     const pos: number[] = [];
@@ -483,8 +483,9 @@ export function scanDelimClose(
   pedantic = false,
   state?: { emSkip?: number },
 ): [number, number] | undefined {
-  const top = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  const frame = top && top[0] === maskedSrc ? top : null;
+  const frame = activeCloserFrame && activeCloserFrame[6] === tokenizer && activeCloserFrame[0] === maskedSrc
+    ? activeCloserFrame
+    : null;
   const lastCloser = cachedLastCloser(tokenizer, maskedSrc, slot, frame);
   const windowStart = srcStart + lLength;
   if (lastCloser < windowStart) return;
@@ -510,7 +511,7 @@ export function scanDelimClose(
     }
   }
 
-  let index = scanReg && frame && frame[7]?.[slot] === scanReg ? frame[6]?.[slot] : undefined;
+  let index = scanReg && frame && frame[8]?.[slot] === scanReg ? frame[7]?.[slot] : undefined;
   let k = 0, delimTotal = lLength, midDelimTotal = 0, hops = 0, checkIndex = !!index;
   const haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart);
   const reg = scanReg ?? endReg;
@@ -599,44 +600,33 @@ export function lastCodePoint(str: string, end: number): string {
 }
 
 /**
- * Push a lazy closer-hint frame for the current inline pass's `maskedSrc`.
- * `endEmStrongDelCloserScan` drops this frame when the inline pass ends.
+ * Activate a lazy closer-hint frame for the current inline pass's `maskedSrc`,
+ * returning the outer frame so `endEmStrongDelCloserScan` restores it on exit.
  */
-export function beginEmStrongDelCloserScan(tokenizer: object, maskedSrc: string): void {
-  const frame: EmStrongDelCloserHintFrame = [maskedSrc, -2, -2, -2, -1, -1];
-  const stack = emStrongDelCloserHintStacks.get(tokenizer);
-  if (stack) {
-    stack.push(frame);
-  } else {
-    emStrongDelCloserHintStacks.set(tokenizer, [frame]);
-  }
+export function beginEmStrongDelCloserScan(tokenizer: object, maskedSrc: string): EmStrongDelCloserHintFrame | null {
+  const prev = activeCloserFrame;
+  activeCloserFrame = [maskedSrc, -2, -2, -2, -1, -1, tokenizer];
+  return prev;
 }
 
 /**
- * Drop the closer-hint frame for the inline pass that just finished.
- * Removing the last frame drops the tokenizer's `maskedSrc` reference.
+ * Restore the outer closer-hint frame when the inline pass finishes.
+ * Restoring `null` at the outermost pass drops references to `maskedSrc` and `tokenizer`.
  */
-export function endEmStrongDelCloserScan(tokenizer: object): void {
-  const stack = emStrongDelCloserHintStacks.get(tokenizer);
-  if (!stack) {
-    return;
-  }
-  stack.pop();
-  if (stack.length === 0) {
-    emStrongDelCloserHintStacks.delete(tokenizer);
-  }
+export function endEmStrongDelCloserScan(prev: EmStrongDelCloserHintFrame | null): void {
+  activeCloserFrame = prev;
 }
 
 /**
  * Index in `maskedSrc` of the last `*`, `_`, or `~` run that can close
  * emphasis, strong, or strikethrough. Uses the active inline-pass frame when
- * `maskedSrc` matches; otherwise scans backward and discards the result.
+ * `tokenizer` and `maskedSrc` match; otherwise scans backward and discards the result.
  */
 export function cachedLastCloser(
   tokenizer: object,
   maskedSrc: string,
   slot: 0 | 1 | 2,
-  frame: EmStrongDelCloserHintFrame | null = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1) ?? null,
+  frame: EmStrongDelCloserHintFrame | null = activeCloserFrame && activeCloserFrame[6] === tokenizer ? activeCloserFrame : null,
 ): number {
   if (frame && frame[0] === maskedSrc) {
     const i = (slot + 1) as 1 | 2 | 3;

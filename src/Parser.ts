@@ -16,26 +16,32 @@ function parseTokens<P, R>(
 ): P {
   parser.renderer.parser = parser;
   const rendererExt = parser.options.extensions?.renderers;
+  if (!rendererExt && tokens.length === 1 && tokens[0].type === 'text') {
+    return ('' + renderer.text(tokens[0] as Tokens.Text)) as P;
+  }
   let out = '';
 
   for (let i = 0; i < tokens.length; i++) {
     const anyToken = tokens[i];
+    const type = anyToken.type;
 
     // Run any renderer extensions
-    if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
-      const ret = rendererExt[anyToken.type].call({ parser }, anyToken as Tokens.Generic);
-      if (ret !== false || !builtins.has(anyToken.type)) {
+    if (rendererExt && Object.hasOwn(rendererExt, type) && rendererExt[type]) {
+      const ret = rendererExt[type].call({ parser }, anyToken as Tokens.Generic);
+      if (ret !== false || !builtins.has(type)) {
         out += ret === false ? '' : ret ?? '';
         continue;
       }
     }
 
     const token = anyToken as MarkedToken;
-    if (builtins.has(token.type)) {
-      const method = token.type === 'escape' ? 'text' : token.type;
+    if (type === 'text') {
+      out += renderer.text(token as Tokens.Text);
+    } else if (builtins.has(type)) {
+      const method = type === 'escape' ? 'text' : type;
       out += (renderer[method as keyof _TextRenderer] as (t: MarkedToken) => R)(token);
     } else {
-      const errMsg = 'Token with "' + token.type + '" type was not found.';
+      const errMsg = 'Token with "' + type + '" type was not found.';
       if (parser.options.silent) {
         console.error(errMsg);
         return '' as P;
