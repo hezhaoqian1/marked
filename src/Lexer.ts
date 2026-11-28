@@ -6,6 +6,7 @@ import {
   inline,
   origAnyPunctOutsideCode,
   origAutolink,
+  origBlockSkip,
   origBrBreaks,
   origBrNormal,
   origDelRDelim,
@@ -17,6 +18,8 @@ import {
   origInlineTextBreaks,
   origInlineTextGfm,
   origInlineTextNormal,
+  origLheading,
+  origLheadingGfm,
   origNoopTest,
   origTag,
 } from './rules.ts';
@@ -36,6 +39,20 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
 const NOT_EMAIL_LOCAL_RE = /[^A-Za-z0-9._+-]/;
 const ESC_OR_TICKS_RE = /\\[\p{P}\p{S}]|`+/gu;
+const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
+const lhSep: (RegExp | undefined)[] = [];
+function nextMatch(re: RegExp, s: string, p: number, c: number): number {
+  if (c >= p) return c;
+  re.lastIndex = p;
+  return re.exec(s)?.index ?? Infinity;
+}
+function getLhSep(r: RegExp): RegExp {
+  const k = r === origLheadingGfm ? 1 : 0;
+  return lhSep[k] || (lhSep[k] = new RegExp(
+    '[\\r\\u2028\\u2029]|\\n(?=' + r.source.slice(r.source.indexOf('\\n(?!') + 5, r.source.indexOf('))+?)')) + ')',
+    'g',
+  ));
+}
 
 function appendToBlockText(
   lastToken: Tokens.Paragraph | Tokens.Text,
@@ -247,11 +264,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
 
+    const fullSrc = src;
+    let nextSetext = -1;
+    let nextBlank = -1;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
     const t = this.tokenizer;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
       && t.paragraph === _Tokenizer.prototype.paragraph;
+    const stockLheading = t.lheading === _Tokenizer.prototype.lheading
+      && (t.rules.block.lheading === origLheading || t.rules.block.lheading === origLheadingGfm);
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -328,7 +350,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // table (gfm), lheading
-      if (token = t.table(src) || t.lheading(src)) {
+      const pos = fullSrc.length - src.length;
+      if (token = t.table(src)
+        || ((!stockLheading
+          || ((nextSetext = nextMatch(SETEXT_RE, fullSrc, pos, nextSetext)) < Infinity
+            && (nextBlank = nextMatch(getLhSep(t.rules.block.lheading), fullSrc, pos, nextBlank)) >= nextSetext))
+          ? t.lheading(src)
+          : undefined)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
@@ -663,6 +691,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   #maskBlocks(src: string): string {
     const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
+    if (blockSkip === origBlockSkip && !/[`<\[]/.test(src)) {
+      return src;
+    }
     const stockTag = tag === origTag;
     let htmlHints: HtmlCloserHints | null = null;
     let masked = '';

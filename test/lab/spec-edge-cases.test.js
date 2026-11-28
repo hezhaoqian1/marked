@@ -501,3 +501,120 @@ describe('D17 Surprise Audit #3 regression guards', () => {
     assert.strictEqual(gfm.lexer(md)[0]?.type, 'paragraph');
   });
 });
+
+describe('D19 Commit #18 block lheading guard & #maskBlocks fast-skip regression guards', () => {
+  it('honors live in-place rules.block.lheading and custom tokenizer.lheading overrides without setext underlines', () => {
+    const customLheadingRe = /^::H1::([^\n]+)(\n|$)/;
+    const md = '::H1::Custom Title\n';
+
+    // 1. Live in-place mutation of rules.block.lheading (GFM and CommonMark)
+    for (const [label, opts] of [['gfm', DEFAULT_GFM], ['commonmark', COMMONMARK]]) {
+      const lx = new Lexer({ ...opts });
+      const blockRules = lx.options.tokenizer.rules.block;
+      const origLheading = blockRules.lheading;
+      try {
+        blockRules.lheading = customLheadingRe;
+        const toks = lx.lex(md);
+        assert.strictEqual(toks[0]?.type, 'heading', label + ': live mutated rules.block.lheading must not be skipped');
+        assert.strictEqual(toks[0]?.text, 'Custom Title');
+        assert.strictEqual(new Parser({ ...opts }).parse(toks), '<h2>Custom Title</h2>\n');
+      } finally {
+        blockRules.lheading = origLheading;
+      }
+    }
+
+    // 2. Custom tokenizer.lheading override via marked.use
+    const mCustom = new Marked(DEFAULT_GFM);
+    mCustom.use({
+      tokenizer: {
+        lheading(src) {
+          const cap = /^::H1::([^\n]+)(?:\n|$)/.exec(src);
+          if (cap) {
+            return {
+              type: 'heading',
+              raw: cap[0],
+              depth: 1,
+              text: cap[1],
+              tokens: this.lexer.inline(cap[1]),
+            };
+          }
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(mCustom.parse(md), '<h1>Custom Title</h1>\n');
+
+    // Fresh baseline instance remains unpolluted
+    assert.strictEqual(new Marked(DEFAULT_GFM).parse(md), '<p>::H1::Custom Title</p>\n');
+  });
+
+  it('honors live in-place rules.inline.blockSkip mutation when input lacks `, <, or [', () => {
+    const lx = new Lexer({ ...DEFAULT_GFM });
+    const inlineRules = lx.options.tokenizer.rules.inline;
+    const origBlockSkip = inlineRules.blockSkip;
+    try {
+      inlineRules.blockSkip = /\{[^{}]*\}/g;
+      const toks = lx.lex('*a {b*} c*');
+      assert.strictEqual(
+        new Parser({ ...DEFAULT_GFM }).parse(toks),
+        '<p><em>a {b*} c</em></p>\n',
+      );
+    } finally {
+      inlineRules.blockSkip = origBlockSkip;
+    }
+
+    // Fresh baseline instance remains unpolluted (without brace masking, inner * closes early)
+    assert.strictEqual(
+      new Marked(DEFAULT_GFM).parse('*a {b*} c*'),
+      '<p><em>a {b</em>} c*</p>\n',
+    );
+  });
+
+  it('preserves setext heading edge cases across GFM, CommonMark, and Pedantic', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const cm = new Marked(COMMONMARK);
+    const ped = new Marked(PEDANTIC);
+
+    // Trailing spaces before underline
+    assert.strictEqual(gfm.parse('a   \n---'), '<h2>a</h2>\n');
+    assert.strictEqual(cm.parse('a   \n---'), '<h2>a</h2>\n');
+
+    // HR after space-only line (must not become setext heading)
+    assert.strictEqual(gfm.parse('a\n   \n---'), '<p>a</p>\n<hr>\n');
+    assert.strictEqual(cm.parse('a\n   \n---'), '<p>a</p>\n<hr>\n');
+
+    // NBSP-only line matches \s*?\n inside lheadingCore and becomes its own empty setext heading
+    assert.strictEqual(gfm.parse('a\n\u00a0\n---'), '<p>a</p>\n<h2></h2>\n');
+
+    // Leading bull rejected on line 1 inside list item; following line still becomes setext heading
+    assert.strictEqual(
+      gfm.parse('- x\n  2. a\n  b\n  ---'),
+      '<ul>\n<li>x\n2. a<h2>b</h2>\n</li>\n</ul>\n',
+    );
+    assert.strictEqual(
+      cm.parse('- x\n  2. a\n  b\n  ---'),
+      '<ul>\n<li>x\n2. a<h2>b</h2>\n</li>\n</ul>\n',
+    );
+
+    // Setext underline `- ` overlaps `bull ` pattern and must still form a heading
+    assert.strictEqual(gfm.parse('a\n- \n'), '<h2>a</h2>\n');
+    assert.strictEqual(cm.parse('a\n- \n'), '<h2>a</h2>\n');
+
+    // Setext headings after interrupting ATX heading / fence and non-interrupting `#tag`, 7 hashes, 4-space `#`
+    assert.strictEqual(gfm.parse('a\n# h\nb1\nb2\n---'), '<p>a</p>\n<h1>h</h1>\n<h2>b1\nb2</h2>\n');
+    assert.strictEqual(gfm.parse('a\n#tag\nb\n---'), '<h2>a\n#tag\nb</h2>\n');
+    assert.strictEqual(gfm.parse('a\n####### 7\nb\n---'), '<h2>a\n####### 7\nb</h2>\n');
+    assert.strictEqual(gfm.parse('a\n    # h\nb\n---'), '<h2>a\n    # h\nb</h2>\n');
+    assert.strictEqual(
+      gfm.parse('a\n```\ncode\n```\nb\n---'),
+      '<p>a</p>\n<pre><code>code\n</code></pre>\n<h2>b</h2>\n',
+    );
+
+    // Pedantic setext paragraph interruption, blank-line isolation, and U+2028 non-dot boundary
+    assert.strictEqual(ped.parse('a\nb\n---'), '<p>a</p>\n<h2>b</h2>\n');
+    assert.strictEqual(ped.parse('a\nb\n==='), '<p>a</p>\n<h1>b</h1>\n');
+    assert.strictEqual(ped.parse('a\nb\n#tag\n==='), '<p>a</p>\n<p>b</p>\n<h1>tag</h1>\n<p>===</p>\n');
+    assert.strictEqual(ped.parse('a\na\n\nb\n---'), '<p>a\na</p>\n<h2>b</h2>\n');
+    assert.strictEqual(ped.parse('a\n\u2028\n---'), '<p>a\n\u2028</p>\n<hr>\n');
+  });
+});

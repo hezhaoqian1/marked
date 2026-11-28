@@ -14,52 +14,29 @@ import {
 function isValidEntityAt(str: string, ampIdx: number): boolean {
   const len = str.length;
   let i = ampIdx + 1;
-  if (i >= len) {
-    return false;
-  }
-  const c = str.charCodeAt(i);
+  if (i >= len) return false;
+  let c = str.charCodeAt(i);
   if (c === 35 /* # */) {
-    i++;
-    if (i >= len) {
-      return false;
+    if (++i >= len) return false;
+    c = str.charCodeAt(i);
+    const hex = c === 120 || c === 88;
+    if (hex) i++;
+    const start = i;
+    const lim = Math.min(len, start + (hex ? 6 : 7));
+    while (i < lim) {
+      c = str.charCodeAt(i);
+      if ((c >= 48 && c <= 57) || (hex && ((c >= 65 && c <= 70) || (c >= 97 && c <= 102)))) i++;
+      else break;
     }
-    const next = str.charCodeAt(i);
-    if (next === 120 /* x */ || next === 88 /* X */) {
-      i++;
-      const hexStart = i;
-      const hexLimit = len < hexStart + 6 ? len : hexStart + 6;
-      while (i < hexLimit) {
-        const h = str.charCodeAt(i);
-        if ((h >= 48 && h <= 57) || (h >= 65 && h <= 70) || (h >= 97 && h <= 102)) {
-          i++;
-        } else {
-          break;
-        }
-      }
-      return i > hexStart && i < len && str.charCodeAt(i) === 59; // ;
-    }
-    const decStart = i;
-    const decLimit = len < decStart + 7 ? len : decStart + 7;
-    while (i < decLimit) {
-      const d = str.charCodeAt(i);
-      if (d >= 48 && d <= 57) {
-        i++;
-      } else {
-        break;
-      }
-    }
-    return i > decStart && i < len && str.charCodeAt(i) === 59; // ;
+    return i > start && i < len && str.charCodeAt(i) === 59;
   }
-  const wordStart = i;
+  const start = i;
   while (i < len) {
-    const w = str.charCodeAt(i);
-    if ((w >= 48 && w <= 57) || (w >= 65 && w <= 90) || (w >= 97 && w <= 122) || w === 95) {
-      i++;
-    } else {
-      break;
-    }
+    c = str.charCodeAt(i);
+    if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95) i++;
+    else break;
   }
-  return i > wordStart && i < len && str.charCodeAt(i) === 59; // ;
+  return i > start && i < len && str.charCodeAt(i) === 59;
 }
 
 export function escapeHtmlEntities(html: string, encode?: boolean): string {

@@ -831,8 +831,97 @@ describe('ReDoS time-complexity regression suite', () => {
         { sizes: [4000, 8000], options: PEDANTIC, maxMs: 40, maxRatio: 2.9 },
       );
     });
-  });
+    it('Commit #18 P1-3 / P1-6: keeps block lheading setext scans and all non-pedantic closer-bypasses strictly O(n)', () => {
+      // P1-3: GFM rejected table header -> lheadingGfm full-doc scan + closer-bypass variants
+      assertLinearScaling(
+        'p1-3-table-rejected-lheading',
+        (n) => 'a | b\n:-:\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-3-closer-bypass',
+        (n) => 'a | b\n:-:\n'.repeat(n) + '\nc\n---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-3-noblank-hash-closer-bypass',
+        (n) => 'a | b\n:-:\n'.repeat(n) + '# h\nc\n---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-3-noblank-hr-closer-bypass',
+        (n) => 'a | b\n:-:\n'.repeat(n) + '***\nc\n---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-3-noblank-html-closer-bypass',
+        (n) => 'a | b\n:-:\n'.repeat(n) + '<div>\nc\n---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-3-noblank-table-closer-bypass',
+        (n) => 'a | b\n:-:\n'.repeat(n) + '|---|\nc\n---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-3-u2028-underline-closer-bypass',
+        (n) => 'a | b\n:-:\n'.repeat(n) + '\u2028\n---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
 
-  // Strict O(n) regression tests for P1-3, P1-4, and P1-6 will be appended
-  // here as each remaining core fix lands in src/.
+      // P1-6: tight-list lazy & multiline continuation + closer-bypass variants
+      assertLinearScaling(
+        'p1-6-list-lazy',
+        (n) => '- a\n' + 'b\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-6-list-multiline',
+        (n) => '- a\n' + '  b\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-6-list-blank-closer-bypass',
+        (n) => '- a\n' + '  b\n'.repeat(n) + '\n  c\n  ---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-6-list-hash-closer-bypass',
+        (n) => '- a\n' + '  b\n'.repeat(n) + '  # h\n  c\n  ---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-6-list-hr-closer-bypass',
+        (n) => '- a\n' + '  b\n'.repeat(n) + '  ***\n  c\n  ---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-6-list-html-closer-bypass',
+        (n) => '- a\n' + '  b\n'.repeat(n) + '  <div>\n  c\n  ---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-6-list-table-closer-bypass',
+        (n) => '- a\n' + '  b\n'.repeat(n) + '  |---|\n  c\n  ---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-6-list-u2028-closer-bypass',
+        (n) => '- a\n' + '  b\n'.repeat(n) + '  x\u2028\n  c\n  ---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-6-list-u2028-underline-closer-bypass',
+        (n) => '- a\n' + '  b\n'.repeat(n) + '  \u2028\n  ---\n',
+        { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
+      );
+
+      // P1-4 base: pedantic multiline paragraph without setext underlines
+      assertLinearScaling(
+        'p1-4-pedantic-para-lheading',
+        (n) => 'a\n'.repeat(n),
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+    });
+  });
 });
