@@ -1,10 +1,17 @@
-# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · Theme #2 端到端速度冲刺中)
+# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · 用户可感知边缘场景专题 Round 1 已落地)
 
-> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护，正式切换至 Theme #2。
+> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **Theme #2 进展（端到端吞吐、官方 `test/bench.js` 追超 `commonmark.js` 与 GC 内存优化）**：已连落 2 笔干净提交 `f2b298c`（#22）+ `d6e6ac6`（#23），官方 `node test/bench.js` 已从基线 `+62% slower` 猛降至 **`+9% slower than commonmark`**（`2005 ms` vs `1837 ms`，且比 `markdown-it` `4178 ms` 快 **`2.08×`**）；1 MB 与 1/5/20 KB + 冷启动 **17/17 基准全胜**；下一步（Batch C / Commit #24）配对压缩余量后攻关逐段 `URL_CUE` 解放 `FAST_TEXT_RE`、`inlineTokens` 直达分派与 `table` 无闭包构表，冲刺官方 `test/bench.js` 反超 `commonmark.js` 并输出最终 Node + Headless Chromium 多引擎记分卡。
-- **Updated**: `2026-11-29 04:02 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `d6e6ac6` + docs sync; **0 dirty/untracked files**; 8 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2053/2053 specs · 6/6 oracle (0/2,028 diffs) · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2825`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
+- **新专题：用户可感知边缘场景（一轮一个）— Round 1 已干净落地（`8a9ea36`，#25）**：
+  - **场景（CommonMark §6.3/§6.4/§6.6/§6.7）**：行内 HTML 标签 / 注释 / CDATA / 处理指令 / 声明 / 自动链接在链接与图片文本中优先于 `[`、`]`、`` ` `` 及 `\[`/`\]` 转义。
+  - **用户可感知修复**：
+    - `[<span title="a]b">hi</span>](/url)`、![<span title="a]b">hi</span>](/img.png)、`[<span title="a]b">hi</span>][r]`：修复前被属性内 `]` 提前截断并裸露原始 Markdown；现正确渲染完整链接/图片。
+    - `[<!-- ] -->hi](/url)`、`[<![CDATA[a]b]]>](/url)`、`[<?pi ] ?>hi](/url)`、`[<!DOCTYPE a]b>hi](/url)`、`![<https://example.com/a]b>](/img.png)`：全部正确闭合。
+    - `[<span title="a\]b">hi</span>](/url)` 与 `![<https://example.com/a\]b>](/img.png)`：保留 HTML/自动链接内的字面量 `\`，同时保持普通 `\[`/`\]` 与 `[\<span title="a\]b">](/url)` 反转义语义，并正确处理 `#maskSrc` 强调与快捷/完整引用链接边界（如 `*[<span title="a]b">hi*</span>](/url)*`、`*foo [[b*ar][r]][r]*`、`*foo [f*o][<span title="a[b">]*`）。
+  - **体积与门禁**：`lib/marked.esm.js` = **`64,753 B` raw（`-6,340 B` vs 基线） / `23,595 B` gz（`+9.99%`，比上笔代码提交 `d6e6ac6` 再小 `-1 B`，严守 `<= 23,596 B` 硬上限）**；只读审计 `880cf4fd` **`VERDICT: APPROVE`**；Specs **2054/2054**（新增 44 条精确用例）· Unit **275/276** · Lab **82/82**（含 6/6 oracle、20/20 extensions、25/25 edge-cases、26/26 redos-regression、5/5 fuzz）· `redos-inline-check` **24/24 LINEAR + 12/12** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）** · 8/8 golden SHA-256 一致；1 MB 交替吞吐 **10/10 全胜**（`1.10×–3.55×`），小文档 **6/6 全胜**（`1.30×–1.82×`），5 进程冷启动 `33.27 → 28.18 ms`（**`0.85×`**）。
+  - **下一轮候选（Round 2，待单轮推进）**：链接 href / title / 引用定义及围栏代码语言标识（info string）中的数字字符引用（`&#...;` / `&#x...;`，CommonMark §2.5/§4.5/§4.7/§6.3，如 `[a](/foo&#32;bar)`、```` ```&#106;s ````）。
+- **Updated**: `2026-11-29 06:21 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `8a9ea36` + docs sync; **0 dirty/untracked files**; 9 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2054/2054 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2825`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -83,7 +90,7 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；Theme #2 已落地 `f2b298c`（#22）与 `d6e6ac6`（#23），文档同步后工作区清零；15 分钟静默心跳已重建为 `task-2825`。
+  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；用户可感知边缘场景 Round 1（`8a9ea36`，行内 HTML/自动链接在链接与图片文本中的括号与转义优先级）已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-2825`。
 - **推送本地已验证提交到 `github`**（`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
