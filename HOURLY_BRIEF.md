@@ -1,17 +1,18 @@
-# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · 用户可感知边缘场景专题 Round 1 已落地)
+# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · 用户可感知边缘场景专题 Round 2 已落地)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **新专题：用户可感知边缘场景（一轮一个）— Round 1 已干净落地（`8a9ea36`，#25）**：
-  - **场景（CommonMark §6.3/§6.4/§6.6/§6.7）**：行内 HTML 标签 / 注释 / CDATA / 处理指令 / 声明 / 自动链接在链接与图片文本中优先于 `[`、`]`、`` ` `` 及 `\[`/`\]` 转义。
+- **新专题：用户可感知边缘场景（一轮一个）— Round 2 已干净落地（`598b09f`，#27）**：
+  - **场景（CommonMark §2.4/§2.5/§4.5/§4.7/§6.3）**：行内链接/图片 `href` 与 `title`、链接引用定义（`def`）、围栏代码块语言标识（info string）中的反斜杠转义与数字字符引用（`&#...;` / `&#x...;`）单遍从左到右解析。
   - **用户可感知修复**：
-    - `[<span title="a]b">hi</span>](/url)`、![<span title="a]b">hi</span>](/img.png)、`[<span title="a]b">hi</span>][r]`：修复前被属性内 `]` 提前截断并裸露原始 Markdown；现正确渲染完整链接/图片。
-    - `[<!-- ] -->hi](/url)`、`[<![CDATA[a]b]]>](/url)`、`[<?pi ] ?>hi](/url)`、`[<!DOCTYPE a]b>hi](/url)`、`![<https://example.com/a]b>](/img.png)`：全部正确闭合。
-    - `[<span title="a\]b">hi</span>](/url)` 与 `![<https://example.com/a\]b>](/img.png)`：保留 HTML/自动链接内的字面量 `\`，同时保持普通 `\[`/`\]` 与 `[\<span title="a\]b">](/url)` 反转义语义，并正确处理 `#maskSrc` 强调与快捷/完整引用链接边界（如 `*[<span title="a]b">hi*</span>](/url)*`、`*foo [[b*ar][r]][r]*`、`*foo [f*o][<span title="a[b">]*`）。
-  - **体积与门禁**：`lib/marked.esm.js` = **`64,753 B` raw（`-6,340 B` vs 基线） / `23,595 B` gz（`+9.99%`，比上笔代码提交 `d6e6ac6` 再小 `-1 B`，严守 `<= 23,596 B` 硬上限）**；只读审计 `880cf4fd` **`VERDICT: APPROVE`**；Specs **2054/2054**（新增 44 条精确用例）· Unit **275/276** · Lab **82/82**（含 6/6 oracle、20/20 extensions、25/25 edge-cases、26/26 redos-regression、5/5 fuzz）· `redos-inline-check` **24/24 LINEAR + 12/12** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）** · 8/8 golden SHA-256 一致；1 MB 交替吞吐 **10/10 全胜**（`1.10×–3.55×`），小文档 **6/6 全胜**（`1.30×–1.82×`），5 进程冷启动 `33.27 → 28.18 ms`（**`0.85×`**）。
-  - **下一轮候选（Round 2，待单轮推进）**：链接 href / title / 引用定义及围栏代码语言标识（info string）中的数字字符引用（`&#...;` / `&#x...;`，CommonMark §2.5/§4.5/§4.7/§6.3，如 `[a](/foo&#32;bar)`、```` ```&#106;s ````）。
-- **Updated**: `2026-11-29 06:21 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `8a9ea36` + docs sync; **0 dirty/untracked files**; 9 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2054/2054 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2825`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
+    - `[a](/foo&#32;bar)`、`[a](/foo&#x20;bar)`、`[a](/foo&#41;bar)`、`[a](/foo&#0;bar)`：修复前把原始 `&#32;`/`&#41;`/`&#0;` 直接吐进 `href`，现正确解码为 `/foo%20bar`、`/foo)bar`、`/foo%EF%BF%BDbar`（对 `0`、代理项与越界码点输出 U+FFFD）。
+    - ```` ```&#106;s ````、```` ```js&#32;extra ````、```` ```&#32;js ````：正确解码围栏语言标识并按解码后首个空白截断（分别渲染 `class="language-js"`、`class="language-js"`、无 class）。
+    - `[a](/foo\&#35;bar)`、`[a](/foo\\&#35;bar)`、`[a](/foo\&amp;bar)`、`[a](/foo&#38;amp;bar)`、`[a](/u "a&#34;b &#0; &#x1F600;")`：单遍保持反斜杠转义与实体解码优先级，防止解码字符或转义 `&` 与邻接字符拼成伪实体；`<https://example.com/&#35;>` 自动链接按规范保持原样不解码。
+  - **体积与门禁**：`lib/marked.esm.js` = **`64,477 B` raw（`-6,616 B` vs 基线） / `23,592 B` gz（`+9.98%`，比 Round 1 `8a9ea36` 再小 `-3 B`，距离 `23,596 B` 硬上限留出 `4 B` 余量）**；只读审计 `880cf4fd` **`VERDICT: APPROVE`**；Specs **2057/2057**（新增 52 条精确用例）· Unit **275/276** · Lab **84/84**（含 6/6 oracle — 仅 Fuzz Doc #419 围栏 `&#65;`→`A` 修正 `-4 B`、20/20 extensions、27/27 edge-cases、26/26 redos-regression、5/5 fuzz）· `redos-inline-check` **24/24 LINEAR + 12/12** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）** · 8/8 golden SHA-256 一致；1 MB 交替吞吐 **10/10 全胜**（`1.04×–4.20×`，realistic GFM `1.52×` / prose GFM `4.20×`），小文档 `chat-1kb` `1.31×/1.59×`、`comment-5kb` CM `1.15×`（快于 `commonmark.js`），5 进程冷启动 `27.98 ms`（快于 `commonmark.js` `36.73 ms` 与 `markdown-it` `63.65 ms`）。
+  - **已落地 Round 1（`8a9ea36`，#25）**：行内 HTML 标签/注释/CDATA/PI/声明与自动链接在链接/图片文本中优先于 `[`、`]`、`` ` `` 与 `\[`/`\]` 转义（CommonMark §6.3/§6.4/§6.6/§6.7，44 条精确用例，`23,595 B` gz）。
+  - **下一轮候选（Round 3，待单轮推进）**：GFM §6.9 `www.` 扩展自动链接在非法前导文本边界（如 `[www.example.com]`、`![www.example.com]`、`\[www.example.com]`、`foo[www.example.com]bar` — 当前会错吐 `<a href="http://www.example.com%5D">www.example.com]</a>`）。
+- **Updated**: `2026-11-29 07:29 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `598b09f` + docs sync; **0 dirty/untracked files**; 11 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2057/2057 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2825`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -90,7 +91,7 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；用户可感知边缘场景 Round 1（`8a9ea36`，行内 HTML/自动链接在链接与图片文本中的括号与转义优先级）已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-2825`。
+  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；用户可感知边缘场景 Round 1（`8a9ea36`，行内 HTML/自动链接括号与转义优先级）与 Round 2（`598b09f`，链接 `href`/`title`、引用定义与围栏代码 info string 数字字符引用单遍解码）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-2825`。
 - **推送本地已验证提交到 `github`**（`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com

@@ -9,7 +9,7 @@
   - **Active Long-Lived Role Sessions**:
     - **Pre-Commit Auditor (`research`, read-only)**: `880cf4fd-56f8-4c1e-a43b-214d8b6a7f29` (deep context on `src/Lexer.ts`, `src/Tokenizer.ts`, `src/Parser.ts`, `src/Renderer.ts`, `src/Instance.ts`, `src/rules.ts`, `src/helpers.ts`; just issued first-pass `VERDICT: APPROVE` on Commit #20 `8cbc5ac`). Reuse via `send_message` for subsequent pre-commit diff audits!
 - **Pre-Commit & Push Gate (D7 / D10 / D11 / D13 / D18)**:
-  - Hard D10/D15 bundle ceiling: `lib/marked.esm.js` gzipped MUST NOT exceed **`23,596 B`** (`<= +10.0%` over `21,451 B` baseline at `20e15f0`). Current HEAD `8a9ea36` sits at **`23,595 B` gz (`+1 B` headroom)**, raw **`64,753 B`** (`-6,340 B` vs baseline).
+  - Hard D10/D15 bundle ceiling: `lib/marked.esm.js` gzipped MUST NOT exceed **`23,596 B`** (`<= +10.0%` over `21,451 B` baseline at `20e15f0`). Current HEAD `598b09f` sits at **`23,592 B` gz (`+4 B` headroom)**, raw **`64,477 B`** (`-6,616 B` vs baseline).
   - Every `src/` commit requires: (1) full serialized gate (`npm.cmd run build` + specs 2053/2053 + unit 275/276 + all lab suites + umd/cjs/types/lint), (2) D13 3-metric benchmark (`realistic-1mb` interleaved + `small-doc-bench.js` 1/5/20 KB + 5-proc cold-start vs `scratch\baseline-20e15f0`), (3) read-only auditor explicit `VERDICT: APPROVE`.
   - Commit WITHOUT `--no-verify`, then push to `github` (`ai-lab/marked-perf-security`). **NEVER force push** and **NEVER push to `origin` (`markedjs/marked`)**.
 - **Windows & D1 Resource Rules**:
@@ -43,13 +43,13 @@
 
 ## Next Checklist (Post-ReDoS Closure)
 
-**Current Status (`2026-11-29 06:21 +08:00`)**:
+**Current Status (`2026-11-29 07:29 +08:00`)**:
 - **Theme #1 (ReDoS) 100% CLOSED** (`P0-1..P0-6` + `P1-1..P1-6` incl. all 18 Pedantic `P1-4` closer-bypasses; `redos-inline-check` 24/24 LINEAR, `redos-scan` 62/62 = `0 SEVERE, 0 QUADRATIC`, `redos-regression` 26/26 PASS).
 - **User-Perceptible Edge-Case Theme (One Per Round)**:
   - **Round 1 COMMITTED (`8a9ea36`, #25)**: Inline HTML tags/comments/CDATA/PIs/declarations and autolinks take precedence over link/image label brackets (`[`, `]`, `` ` ``) and `\[`/`\]` escapes (CommonMark §6.3/§6.4/§6.6/§6.7). Auditor `880cf4fd` `VERDICT: APPROVE`; `64,753 B` raw / `23,595 B` gz (`+1 B` headroom); specs 2054/2054 (+44 exact cases), unit 275/276, lab 82/82, 8/8 golden SHA-256, 10/10 1 MB interleaved wins, 7/7 small-doc + cold-start wins.
-  - **Queued Round 2 Candidate**: Numeric character references (`&#...;` / `&#x...;`) in link hrefs, link titles, link reference definitions, and fenced code info strings (`lang`) per CommonMark §2.5/§4.5/§4.7/§6.3.
-  - **Queued Round 3 Candidate**: GFM `www.` extended autolink boundary after invalid preceding tokens like `[www.example.com]`, `![www.example.com]`, `` `code`www.example.com `` (GFM §6.9).
-- **Gzip headroom**: **`+1 B`** (`23,595 B` vs `23,596 B` hard cap; raw `64,753 B` = `-6,340 B` vs baseline). Pair clean compaction before adding any bytes in Round 2!
+  - **Round 2 COMMITTED (`598b09f`, #27)**: Single-pass backslash-escape + numeric character reference (`&#...;` / `&#x...;`) decoding in link/image `href`/`title`, link reference definitions (`def`), and fenced code info strings (`fences`) per CommonMark §2.4/§2.5/§4.5/§4.7/§6.3, leaving autolinks literal. Auditor `880cf4fd` `VERDICT: APPROVE`; `64,477 B` raw (`-6,616 B` vs baseline) / **`23,592 B` gz** (`+9.98%`, `+4 B` headroom, `-3 B` vs `8a9ea36`); specs 2057/2057 (+52 exact cases), unit 275/276, lab 84/84 (oracle synced ONLY for Fuzz Doc #419 `-4 B`), 24/24 LINEAR, 62/62 scan `0 SEVERE/0 QUADRATIC`, 8/8 golden SHA-256, 10/10 1 MB interleaved wins (`1.04×–4.20×`).
+  - **Queued Round 3 Candidate**: GFM §6.9 `www.` extended autolink boundary after invalid preceding tokens like `[www.example.com]`, `![www.example.com]`, `\[www.example.com]`, `foo[www.example.com]bar` (currently emits broken `<a href="http://www.example.com%5D">www.example.com]</a>`).
+- **Gzip headroom**: **`+4 B`** (`23,592 B` vs `23,596 B` hard cap; raw `64,477 B` = `-6,616 B` vs baseline). Pair clean compaction before adding bytes in Round 3!
 - **Working tree**: 100% clean (0 dirty/untracked files after docs commit).
 
 ### Pending Items
@@ -89,3 +89,5 @@
 23. `d6e6ac6` — `perf(block): add IS_BLK first-char skip, O(1) table fast-reject, and compact Tokenizer/helpers` (**local, pending push**; `65,647 B` raw `-5,446 B` / **`23,596 B` gz** `+10.00%`, `0 B` headroom; official `test/bench.js` **`+9%` vs `commonmark.js`** & `2.08×` faster than `markdown-it`, 17/17 1 MB + small-doc + cold-start wins; `880cf4fd` APPROVE)
 24. `8d4924c` — `docs(lab): update HOURLY_BRIEF and MEMORY for Commit #23 and ReDoS closure summary` (**local, pending push**)
 25. `8a9ea36` — `fix(inline): respect HTML and autolink bracket/escape precedence in links` (**local, pending push**; Edge-Case Theme Round 1; `64,753 B` raw `-6,340 B` / **`23,595 B` gz** `+9.99%`, `+1 B` headroom, `-1 B` vs `d6e6ac6`; specs 2054/2054 +44 exact cases, lab 82/82, 8/8 golden SHA-256, 24/24 LINEAR, 62/62 scan `0 SEVERE/0 QUADRATIC`, 10/10 1 MB interleaved wins, 7/7 small-doc + cold-start wins; `880cf4fd` APPROVE)
+26. `ea63538` — `docs(lab): update HOURLY_BRIEF and MEMORY for Round 1 commit 8a9ea36` (**local, pending push**)
+27. `598b09f` — `fix(inline): decode numeric character references in link href/title, defs, and fence info` (**local, pending push**; Edge-Case Theme Round 2; `64,477 B` raw `-6,616 B` / **`23,592 B` gz** `+9.98%`, `+4 B` headroom, `-3 B` vs `8a9ea36`; specs 2057/2057 +52 exact cases, unit 275/276, lab 84/84, oracle updated ONLY for Fuzz Doc #419 `-4 B`, 24/24 LINEAR, 62/62 scan `0 SEVERE/0 QUADRATIC`, 8/8 golden SHA-256, 10/10 1 MB interleaved wins `1.04×–4.20×`; `880cf4fd` APPROVE)
