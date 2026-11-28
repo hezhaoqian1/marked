@@ -1,0 +1,85 @@
+# Hourly Brief — Marked Perf & Security Lab (Commit `8cbc5ac`: 100% ReDoS Closure incl. Pedantic P1-4 + `1.29×–1.63×` Speedup)
+
+- **Updated**: `2026-11-29 02:30 +08:00` | **Branch**: `ai-lab/marked-perf-security` (latest code commit `8cbc5ac` + docs/oracle commit #21; **0 dirty/untracked files**; 6 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2053/2053 specs · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2221`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
+
+---
+
+## 1. D19 预算与 ROI 结论（决策摘要）
+
+- **最终交付结果**：在严格守住 **`<= 23,596 B`** gzip 硬上限（当前 **`23,583 B` gz / `+9.94%`，余量 `13 B`**；Raw 体积 **`66,891 B` 比基线反而大幅缩小 `-4,202 B`**）的前提下，实现了 **ReDoS 全线（含默认 GFM/CM 及非默认 Pedantic `P1-4` 全部闭合绕过）100% 收尾** + **1 MB 真实/压力语料 `1.29×–1.63×`、小文档最高 `1.33×` 的用户可感知提速**。
+- **采用的高 ROI 组合（4 笔小而干净的提交）**：
+  1. `5cb8631`（#17）：规则/closer-hint/helper 零行为变化压缩（`-263 B` gz，省去 `28,804` 次数组分配/MB）。
+  2. `6c3826c`（#18）：非 Pedantic `lheading` 线性化（`P1-3`/`P1-6` 全闭合绕过）+ `#maskBlocks` 55.5% 快跳。
+  3. `a776449`（#19）：`Lexer.lex` `\r` 快跳、`inlineTokens` 纯文本整段快退 + `FAST_TEXT_RE` + `IS_TOK` 查表分派、`expandLeadingTabs` `\t` 快跳。
+  4. **`8cbc5ac`（#20）**：用单调 `pedEnd` + 复用 `hasSetext` + sticky `lhLead` 闭合最后 18 条 **Pedantic `P1-4` 闭合绕过变体**（严格 `O(n)`），同时合并 `Parser.parse`/`parseInline` 与精简 `Renderer`/`Instance`/`Tokenizer`，**体积反而再缩小 `-4 B` gzip**。
+- **拒绝（低 ROI / 高风险）**：`URI_UNSAFE_RE`（`+32 B` gz 仅换 `0.34 ms`）、全量 `d10-p3-lazy-mask-uri.patch`（`+230 B` gz）。
+
+---
+
+## 2. 最新提交 `8cbc5ac`（#20）三组基准 + 体积对比
+
+- **Commit**: `8cbc5ac` — `fix(pedantic): linearize all P1-4 lheading closer-bypasses and compact Parser/Renderer/Instance (-4 B gz)`（7 files `+295/-316`，净删 21 行；只读审计 `880cf4fd` **VERDICT: APPROVE**）
+- **打包体积 (`lib/marked.esm.js` vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz)**：
+  - Raw：**`66,891 B`**（比基线 **`-4,202 B`**）
+  - Gzip：**`23,583 B`**（gz9 `23,563 B`；`+9.94%`，比 `a776449` **`-4 B`**，距离 `23,596 B` 硬上限余量 **`13 B`**）
+- **大文档 1 MB（5 轮交替 vs `baseline-20e15f0`，10/10 全胜，SHA-256 PASS）**：
+  - `realistic-1mb`：GFM **`11.16 → 14.44 MB/s` (`1.29×`)** · CM **`15.06 → 20.75 MB/s` (`1.38×`)**
+  - `stress-prose-1mb`：GFM **`31.58 → 49.42 MB/s` (`1.57×`)** · CM **`45.39 → 73.95 MB/s` (`1.63×`)**
+  - `stress-list-1mb`：GFM **`8.59 → 13.46 MB/s` (`1.57×`)** · CM **`9.70 → 13.88 MB/s` (`1.43×`)**
+  - `stress-table-1mb`：GFM **`7.67 → 8.93 MB/s` (`1.16×`)** · CM **`12.64 → 17.03 MB/s` (`1.35×`)**
+  - `stress-inline-1mb`：GFM **`8.08 → 8.52 MB/s` (`1.05×`)** · CM **`10.57 → 13.15 MB/s` (`1.24×`)**
+- **小文档热态（`small-doc-bench.js`, `rounds=3`, SHA-256 PASS）**：
+  - `chat-1kb` (1,008 B)：GFM **`86.9 → 82.6 µs` (`1.05×`, p95 `151.9 → 91.6 µs`)** · CM **`62.3 → 56.2 µs` (`1.11×`, p95 `102.7 → 70.8 µs`)**
+  - `comment-5kb` (5,031 B)：GFM **`577.2 → 435.6 µs` (`1.33×`, p95 `714.5 → 567.7 µs`)** · CM **`399.8 → 309.5 µs` (`1.29×`, p95 `787.8 → 459.8 µs`)**
+  - `readme-20kb` (20,516 B)：GFM `1954.2 → 1999.9 µs` (`0.98×`, p95 **`2637.4 → 2394.2 µs`**) · CM **`1626.1 → 1473.6 µs` (`1.10×`, p95 `2209.3 → 2032.9 µs`)**
+- **冷启动 1 KB（5 个独立全新 Node 进程）**：
+  - Total：**`38.21 → 36.64 ms` (`0.96×`)**（Import `18.16 → 16.69 ms`）
+- **全量门禁**：Specs **2053/2053** · Unit **275/276**（0 fail, 1 win32 skip）· Lab PASS（**6/6 `differential-oracle` 0/2,028 diffs**，`AGENTS.md` 哈希已按 `baseline-20e15f0` 同步；20/20 extensions，23/23 spec-edge-cases，26/26 redos-regression，5/5 fuzz）· UMD/CJS/Types/Lint **全部 PASS**。
+
+---
+
+## 3. ReDoS 专题最终收尾盘点：已覆盖 vs 仍未覆盖边界
+
+### 已 100% 覆盖并线性化（ReDoS 专题全部收尾）
+- **`redos-inline-check.js`**：**24/24 `LINEAR`** + **12/12 Semantic PASS**
+- **`redos-scan.js`（62 条全量向量）**：**`0 SEVERE/TIMEOUT` · `0 QUADRATIC/SUPERLINEAR` · `3 BORDERLINE/WATCH` · `59 LINEAR`**
+- **`test/lab/redos-regression.test.js`**：**26/26 严格 `O(n)` 回归测试 PASS**
+- **全部已闭合向量（默认 GFM/CM + Breaks + Pedantic 全预设）**：
+  - `P0-1`（`blockquote` 指数级 / 懒续行 / 嵌套 / 不可续行头与分割线）
+  - `P0-2`（`list` 三次方 HR 重扫与正则缓存）
+  - `P0-3`（`gfmBackpedal` URL 回溯，含实体/括号/标点与克隆规则）
+  - `P0-4`（GFM email 与 `inline.gfm.text` 下划线/`!@`）
+  - `P0-5`（`emStrong`/`del` 闭合绕过与词内运行，全 4 套预设）
+  - `P0-6`（`link` 括号标题与 pedantic 缺 `)` 扫描）
+  - `P1-1`（未闭合内联 HTML comment/PI/decl/CDATA、`#maskBlocks`、`isLabelEndInsideToken`）
+  - `P1-2`（`br` 与 `breaks: true` 尾随空白）
+  - `P1-3`（GFM 拒绝表头 `lheadingGfm` 及全部 8 类打断符 + `\u2028`/`\u2029`/`\r` 闭合绕过）
+  - **`P1-4`（Pedantic 基础型 + 全部 17 类闭合绕过变体：`blank`/`multipara`/`#`/`***`/`>`/`<div>`/`2. x`/` ``` `/` - x`/`\u00a0`/`\u2028`/`0\n`/` a\n`/`*a\n`/`plain tail`/`repeated #`/`repeated ***`，均 `0.04–5.40 ms @ n=2000`）**
+  - `P1-5`（`codespan` 互异未闭合反引号串）
+  - `P1-6`（`list` 懒续行/多行 `lheading` 及全部 8 类打断符 + `\u2028`/`\u2029`/`\r` 闭合绕过）
+  - D12 突击审计 #2 **7/7 CLOSED**；D17 突击审计 #3 **7/7 CLOSED**。
+
+### 明确仍未覆盖的边界（透明记录，不再隐瞒）
+1. **3 条 `BORDERLINE/WATCH` 轻微亚二次增长项（均 `<10 ms @ n=4000`，非正则回溯）**：
+   - `p0-2-list-deep-lazy-cubic`（嵌套列表逐层去缩进的固有 `O(d·n)` 容器结构开销，约 `5.9 ms @ d=320`）；
+   - `list-lazy-continuation`（逐行拼接与续行检查开销，约 `9.2 ms @ n=4000`）；
+   - `link-nested-open-parens` / `table-many-columns`（多层括号前瞻与数千单元格分配的 GC 波动，`<5 ms @ n=4000`）。
+2. **任意深度嵌套容器递归（`O(d·n)`）**：深度嵌套列表/引用块（如 `> > > ...`、`- - - ...`）逐层剥离前缀本质与深度成正比，未引入硬深度截断以保持 CommonMark 规格兼容。
+3. **用户自定义 / 原地热改正则及非常规手工混搭规则**：
+   - 按扩展兼容不变式，一旦用户通过 `marked.use({ tokenizer })` 或原地改写 `rules.*` 替换内置规则，对应 `stock*` 快路径主动退回用户正则，复杂度由调用方正则决定；
+   - 理论边角：如果手工同时开启 `pedantic: true` 且原地把 `rules.block.lheading` 改写为 `origLheadingGfm`（非标准预设组合），`nextBlank` 会在 `lhSep[0]` 与 `lhSep[1]` 之间共享缓存（不影响任何内置预设）。
+4. **未改动历史遗留正则的静态 `recheck` 证明**：已对本次新增/改动的关键规则验证 `recheck` safe，历史未改动的 `block.pedantic.html`、`block.def`、`inline.reflink` 保持原样以维持规格兼容与体积预算（实测在 62 条扫描向量下均为 `LINEAR`）。
+
+---
+
+## 4. 工作区状态与待用户操作
+
+- **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
+  - 此前挂起的 6 个文档文件（`AGENTS.md` + `BASELINE.md`、`DECISIONS.md`、`HOURLY_BRIEF.md`、`MEMORY.md`、`ROADMAP.md`）连同按 `baseline-20e15f0` 同步后的 `test/lab/oracle-hashes.json` 已独立提交（Commit #21，零 `src/` 改动，打包体积保持 `23,583 B` gz / `13 B` 余量）。
+  - **ReDoS 专题今日已 100% 收尾且未再扩范围**，所有已知未覆盖边界已透明列于上方第 3 节。
+- **推送本地 6 笔已验证提交到 `github`**（`7d7facd`、`5cb8631`、`6c3826c`、`a776449`、`8cbc5ac` + docs/oracle #21）：
+  ```powershell
+  gh auth refresh -h github.com
+  git push github ai-lab/marked-perf-security
+  ```

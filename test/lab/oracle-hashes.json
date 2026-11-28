@@ -35,12 +35,12 @@
     },
     "AGENTS.md": {
       "gfm": {
-        "outputBytes": 12962,
-        "sha256": "e5d7329158955bf237570d41387b7dd4a9ca8f545f2724c8aabbce70558704ca"
+        "outputBytes": 13261,
+        "sha256": "eea8d4975c5d250df13471cc8c2ed0cb427aea228d373f9fe797a7a00fb50d1e"
       },
       "commonmark": {
-        "outputBytes": 12962,
-        "sha256": "e5d7329158955bf237570d41387b7dd4a9ca8f545f2724c8aabbce70558704ca"
+        "outputBytes": 13261,
+        "sha256": "eea8d4975c5d250df13471cc8c2ed0cb427aea228d373f9fe797a7a00fb50d1e"
       }
     },
     "docs/AUTHORS.md": {

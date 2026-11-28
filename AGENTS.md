@@ -167,3 +167,5 @@ To run a single test during development:
      - `options`: JSON object string of Marked options (e.g. `{"gfm":true}`).
      - `version`: Any Marked version, typically set to the latest release (e.g., `18.1.2`), or `master`. To compare with reference parsers, set to `commonmark` or `gfm`.
      - `outputType`: Display format on the demo page; use `html` to show the output HTML source text or `preview` to show the rendered HTML.
+
+**Subagent Policy (2026-11-29)**: 每个角色一个长期会话，**不按时间轮换**；只有上下文吃紧、连续两轮零产出、角色换赛道这三种情况才换，换之前在 MEMORY.md 写交接。详见 `D:oss-labsSUBAGENT_POLICY.md`。

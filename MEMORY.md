@@ -1,0 +1,84 @@
+# Marked Lab — Agent Architecture, Handoff Archive & Working Memory
+
+## Branch & Operating Rules (D1–D19 + `SUBAGENT_POLICY.md`)
+- **Branch**: `ai-lab/marked-perf-security` (branched off `master` @ `393e1dc`, synced to `github` = `https://github.com/hezhaoqian1/marked.git`).
+- **Heartbeat Task (D18)**: `bd209d96-b6c4-4587-a6a5-46e0c5c5541a/task-2221` (`*/15 * * * *`, `IsDaemon: true`; rebuilt post-restart). Keep long-lived; if nothing requires action on heartbeat, end the turn immediately with ZERO tool calls and NO progress recap (`HEARTBEAT_OK`). Update `HOURLY_BRIEF.md` ONLY on new commits, milestones, or decisions.
+- **Subagent Policy (`D:\oss-labs\SUBAGENT_POLICY.md`, Effective 2026-11-29)**:
+  - **One long-lived session per role, reused across commits — DO NOT rotate by time or per milestone!**
+  - Only rotate a role session in 3 cases: (1) context pressure/compaction/forgetting prior interfaces, (2) stuck for 2 consecutive rounds with zero verifiable output, (3) role completely switches track. Before rotating, write a concise handoff note in `MEMORY.md` (done w/ commit hashes, undone w/ paths, pitfalls, next steps, repro commands).
+  - **Active Long-Lived Role Sessions**:
+    - **Pre-Commit Auditor (`research`, read-only)**: `880cf4fd-56f8-4c1e-a43b-214d8b6a7f29` (deep context on `src/Lexer.ts`, `src/Tokenizer.ts`, `src/Parser.ts`, `src/Renderer.ts`, `src/Instance.ts`, `src/rules.ts`, `src/helpers.ts`; just issued first-pass `VERDICT: APPROVE` on Commit #20 `8cbc5ac`). Reuse via `send_message` for subsequent pre-commit diff audits!
+- **Pre-Commit & Push Gate (D7 / D10 / D11 / D13 / D18)**:
+  - Hard D10/D15 bundle ceiling: `lib/marked.esm.js` gzipped MUST NOT exceed **`23,596 B`** (`<= +10.0%` over `21,451 B` baseline at `20e15f0`). Current HEAD `8cbc5ac` sits at **`23,583 B` gz (`13 B` headroom)**, raw **`66,891 B`** (`-4,202 B` vs baseline).
+  - Every `src/` commit requires: (1) full serialized gate (`npm.cmd run build` + specs 2053/2053 + unit 275/276 + all lab suites + umd/cjs/types/lint), (2) D13 3-metric benchmark (`realistic-1mb` interleaved + `small-doc-bench.js` 1/5/20 KB + 5-proc cold-start vs `scratch\baseline-20e15f0`), (3) read-only auditor explicit `VERDICT: APPROVE`.
+  - Commit WITHOUT `--no-verify`, then push to `github` (`ai-lab/marked-perf-security`). **NEVER force push** and **NEVER push to `origin` (`markedjs/marked`)**.
+- **Windows & D1 Resource Rules**:
+  - PowerShell 5.1 blocks `npm.ps1` -> always use `npm.cmd`, `npx.cmd`, `node`; use `;` + `$LASTEXITCODE` (not `&&`).
+  - Cap Node test runner concurrency at `--test-concurrency=1` or `2`; serialize heavy builds/tests/benchmarks.
+
+---
+
+## Retired Legacy Subagents (Final Handoff Archive — Do NOT Reuse)
+
+| Legacy Slot | Agent Type | Conversation ID | Final State & Work Handed Off |
+| :--- | :--- | :--- | :--- |
+| Slot 1 | `marked-core-agent` | `ac081a2f-b0aa-4480-b5a8-d850e840d222` | Completed Commits #1–#15 (`cf7c314`); stopped on HTTP 429. Retired. |
+| Slot 2 | `marked-fuzz-bench-agent` | `a0231064-27eb-429c-aa46-38e5dc91669d` | Completed all lab test & benchmark harnesses through Commit #15. Idle, retired. |
+| Slot 3 | `reviewer-agent` | `4af1a646-0ad2-4637-b715-b5137bc3119c` | Audited Commits #1–#15 (D12 & D17 audits). Idle, retired. |
+| Exp A/B/C | `marked-core-agent` (`share`) | `f735f464`, `0e33a691`, `8399f446` | Completed D6/D7 bake-offs; killed & worktrees cleaned up. |
+| Ephemeral #16–#19 | `DeepCoder` / `research` | `fee33959`, `e2d546c9`, `ec65ac38`, `5bb6c4e4`, `6fde96e5`, `1d3c0d4d` | Pre-`SUBAGENT_POLICY.md` single-commit workers/auditors through Commit #19 (`a776449`). Superseded by long-lived Auditor `880cf4fd`. |
+
+---
+
+## Architecture Notes & Key Invariants
+- `lib/`, `public/`, `man/marked.1`, `vuln.js` are in `.gitignore`. Never edit `lib/` directly; always run `npm.cmd run build:esbuild` (or `npm.cmd run build`) before running tests.
+- Permanent baseline bundle for D11/D13 comparisons: `C:\Users\hezha\.gemini\antigravity-cli\brain\bd209d96-b6c4-4587-a6a5-46e0c5c5541a\scratch\baseline-20e15f0\lib\marked.esm.js` (`71,093 B` raw / `21,451 B` gz).
+- `esbuild.config.js` banner + sourcemap adds `~+307 B` raw / `~+290 B` gz over bare `esbuild.build()`; always verify final gzip directly on `lib/marked.esm.js` built by `npm.cmd run build`.
+- Immutable `orig*` rule snapshots in `src/rules.ts` allow esbuild identifier minification and guarantee live in-place `rules.*` mutations never get bypassed.
+- `SETEXT_RE` in `src/Lexer.ts` MUST use `.` (`/.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g`, NOT `[^\n]`) so its first char is disjoint from `getLhSep(r)` (`[\r\u2028\u2029]|\n(?=...)`), making `nextBlank === nextSetext` impossible on `\r`/`\u2028`/`\u2029`.
+- In `src/Lexer.ts` `inlineTokens`, `st.emSkip = 0` MUST run right before `t.emStrong` inside `IS_TOK` AND `emSkip` consumption MUST guard `(firstCode === 42 || firstCode === 95)` so nested `outputLink` bailouts and `t.url` matches never leak `st.emSkip`.
+- `differential-oracle.test.js` note: `AGENTS.md` (`Subagent Policy 2026-11-29`, +2 lines) oracle hash in `test/lab/oracle-hashes.json` was synced directly against `baseline-20e15f0` (`13261 B`, `eea8d4975c5d250df13471cc8c2ed0cb427aea228d373f9fe797a7a00fb50d1e`, verified 0-byte diff vs current `lib/marked.esm.js`); `differential-oracle.test.js` passes **6/6 (0/2,028 oracle diffs)**.
+
+---
+
+## Next Checklist (Post-ReDoS Closure)
+
+**Current Status (`2026-11-29 02:30 +08:00`)**:
+- **ReDoS track 100% CLOSED** (`P0-1..P0-6` + `P1-1..P1-6` including all 18 Pedantic `P1-4` closer-bypass variants; `redos-inline-check` 24/24 LINEAR, `redos-scan` 62/62 = `0 SEVERE, 0 QUADRATIC`, `redos-regression` 26/26 PASS, `differential-oracle` 6/6 PASS / 0/2,028 diffs).
+- **Theme #2 (User-Visible Speed)** already landed `1.29×–1.63×` 1 MB & `1.05×–1.33×` small-doc gains (`a776449` + `8cbc5ac`).
+- **Gzip headroom**: **`13 B`** (`23,583 B` vs `23,596 B` hard cap; raw `66,891 B` = `-4,202 B` vs baseline).
+- **Working tree**: 100% clean (0 dirty/untracked files after Commit #21).
+
+### Pending Items
+1. **GitHub Push Sync (User Action)**: 6 local verified commits (`7d7facd`, `5cb8631`, `6c3826c`, `a776449`, `8cbc5ac` + docs/oracle #21) awaiting `gh auth refresh -h github.com && git push github ai-lab/marked-perf-security`.
+2. **Next Main Theme (Pending User Direction)**:
+   - Controlled end-to-end multi-engine scorecard (Node 1/5/10 MB + Headless Chromium + Small-doc vs `commonmark.js` & `markdown-it`) and next user-visible optimization/feature track (with clean gzip compaction paired whenever >13 B needed).
+3. **Low-Priority Minor Polish Notes**:
+   - `src/helpers.ts`: `emStrongMask` length-shrinking `Math.max(0, windowStart)` clamp (contract requires length preservation); `builtIn[1]` `'y'` vs `'yu'` (equivalent for ASCII `*`/`_`).
+   - `src/Tokenizer.ts`: cold-path `[oldTable.header, ...oldTable.rows]` spread in trailing table re-lex.
+   - `src/Lexer.ts`: contrived manual mix of `pedantic: true` + manually mutating `rules.block.lheading = origLheadingGfm` would share `nextBlank` between `lhSep[0]` and `lhSep[1]` (impossible in standard presets).
+
+---
+
+## Commit Log (`ai-lab/marked-perf-security`)
+1. `61f021a` — `fix: linearize GFM URL autolink and backpedal to O(n)` (pushed)
+2. `d61313f` — `test(lab): add ReDoS scanner, throughput bench, fuzzer, and differential oracle` (pushed)
+3. `9e92d8c` — `fix: match cloned _backpedal rules and guard empty backpedal result` (pushed)
+4. `93fc9fa` — `fix: eliminate cubic HR rescanning and cache list item regexes in Tokenizer.list` (pushed)
+5. `31585c2` — `fix: eliminate exponential backtracking in Tokenizer.blockquote` (pushed)
+6. `308bd2b` — `test(lab): add hotpath profiler, commonmark comparison, and D3 6-hazard regressions` (pushed)
+7. `914eac5` — `test(lab): add ecosystem extension compatibility suite` (pushed)
+8. `ceb12c2` — `perf: optimize escapeHtmlEntities, splitCells, trimTrailingBlankLines, and Parser/Renderer hot paths` (pushed)
+9. `af14ba6` — `test(lab): add D6/D7 bake-off runner, inline ReDoS check, and extension hardening` (pushed)
+10. `d9a40b9` — `test(lab): add headless Chromium 1-10 MB browser benchmark` (pushed)
+11. `dd017fe` — `test(lab): fix proto ref assertion and CLI guards in redos-inline-check` (pushed)
+12. `20e15f0` — `test(lab): add spec edge-case and live-rules mutation regression guards` (`71,093 B` raw / `21,451 B` gz permanent baseline; pushed)
+13. `d42db0a` — `test(lab): add 1/5/20 KB small-document and cold-start benchmark` (pushed)
+14. `0c5a244` — `fix(inline): linearize P0-4/P0-6/P1-1/P1-2/P1-5 ReDoS and close D12 hazards #1-#4, #7` (`73,932 B` raw / `22,992 B` gz `+7.18%`, `604 B` headroom; pushed)
+15. `cf7c314` — `fix(blockquote): linearize blockquote scanning via lazy line puller and close D17 audit hazards` (`73,422 B` raw / `23,084 B` gz `+7.61%`, `512 B` headroom; pushed)
+16. `7d7facd` — `fix(inline): linearize emStrong/del ReDoS (P0-5) and compact delimiter scanners` (**local, pending push**; `70,892 B` raw / `23,575 B` gz `+9.90%`, `21 B` headroom; 20/20 inline ReDoS LINEAR, 7/7 D12 hazards CLOSED)
+17. `5cb8631` — `refactor: compact rules, closer hints, and tokenizer helpers (-263 B gzip)` (**local, pending push**; `67,813 B` raw `-3,280 B` / `23,312 B` gz `+8.68%`, `284 B` headroom; `ec65ac38` APPROVE)
+18. `6c3826c` — `fix(block): linearize P1-3/P1-6 lheading ReDoS and add #maskBlocks fast skip` (**local, pending push**; `68,226 B` raw `-2,867 B` / `23,473 B` gz `+9.43%`, `123 B` headroom; `6fde96e5` APPROVE)
+19. `a776449` — `perf: fast-path plain inline spans, inlineText, tab expansion, and Parser.parse` (**local, pending push**; `67,807 B` raw `-3,286 B` / `23,587 B` gz `+9.96%`, `9 B` headroom; 1 MB GFM `1.28×` / CM `1.39×`, bakeoff GFM `1.16×` / CM `1.25×`, cold-start `0.66×`; `1d3c0d4d` APPROVE)
+20. `8cbc5ac` — `fix(pedantic): linearize all P1-4 lheading closer-bypasses and compact Parser/Renderer/Instance (-4 B gz)` (**local, pending push**; `66,891 B` raw `-4,202 B` / **`23,583 B` gz** `+9.94%`, `-4 B` vs `a776449`, **`13 B` headroom**; 100% ReDoS closure incl. all 18 Pedantic P1-4 closer-bypasses; `redos-scan` 62/62 = `0 SEVERE, 0 QUADRATIC`, 24/24 LINEAR; 1 MB interleaved GFM `1.29×` / CM `1.38×` / prose `1.57×`/`1.63×` / list `1.57×`/`1.43×`, small-doc `comment-5kb` `1.33×`/`1.29×`, `chat-1kb` `1.05×`/`1.11×`, cold-start `0.96×`; `880cf4fd` APPROVE)
+21. *(HEAD)* — `docs(lab): track lab briefs, subagent policy, and refresh AGENTS.md oracle hash` (**local, pending push**; docs + `test/lab/oracle-hashes.json` `AGENTS.md` entry synced to `baseline-20e15f0`, restoring `differential-oracle` 6/6 PASS / 0/2,028 diffs; 0 `src/` changes, working tree 100% clean)
