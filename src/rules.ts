@@ -2,16 +2,12 @@ const noopTest = { exec: () => null } as unknown as RegExp;
 const listItemRegexCache: Record<string, RegExp> = Object.create(null);
 let listItemRegexCacheSize = 0;
 
-function cachedIndentRegex(createRegex: (indent: number) => RegExp) {
+function cachedIndentRegex(fn: (indent: number) => RegExp) {
   const cache: RegExp[] = [];
   return (indent: number) => {
-    const cacheIndex = Math.max(0, Math.min(3, indent - 1));
-    let regex = cache[cacheIndex];
-    if (!regex) {
-      regex = createRegex(cacheIndex);
-      cache[cacheIndex] = regex;
-    }
-    return regex;
+    const i = Math.max(0, Math.min(3, indent - 1));
+    cache[i] ??= fn(i);
+    return cache[i];
   };
 }
 
@@ -19,14 +15,10 @@ function edit(regex: string | RegExp, opt = '') {
   let source = typeof regex === 'string' ? regex : regex.source;
   const obj = {
     replace: (name: string | RegExp, val: string | RegExp) => {
-      let valSource = typeof val === 'string' ? val : val.source;
-      valSource = valSource.replace(other.caret, '$1');
-      source = source.replace(name, valSource);
+      source = source.replace(name, (typeof val === 'string' ? val : val.source).replace(other.caret, '$1'));
       return obj;
     },
-    getRegex: () => {
-      return new RegExp(source, opt);
-    },
+    getRegex: () => new RegExp(source, opt),
   };
   return obj;
 }
@@ -618,6 +610,12 @@ const inlineBreaks: Record<InlineKeys, RegExp> = {
  * guards cannot be bypassed by in-place mutations on `rules.*`.
  */
 export const origBlockNormal = { ...blockNormal };
+export const origInlineSets = [
+  { ...inlineGfm },
+  { ...inlineNormal },
+  { ...inlineBreaks },
+  { ...inlinePedantic },
+];
 export {
   blockquote as origBlockquote,
   hr as origHr,
@@ -632,28 +630,9 @@ export {
   hrRegex as origHrRegex,
   nestedBlockMarker as origNestedBlockMarker,
   anyPunctuationOutsideCode as origAnyPunctOutsideCode,
-  autolink as origAutolink,
   blockSkip as origBlockSkip,
   gfmBackpedal as origBackpedal,
-  inlineCode as origInlineCode,
   pedanticLink as origPedanticLink,
-  tag as origTag,
-  gfmUrl as origGfmUrl,
-  br as origBrNormal,
-  brBreaks as origBrBreaks,
-  inlineText as origInlineTextNormal,
-  inlineTextGfm as origInlineTextGfm,
-  inlineTextBreaks as origInlineTextBreaks,
-  emStrongLDelim as origEmStrongLDelim,
-  emStrongLDelimGfm as origEmStrongLDelimGfm,
-  emStrongLDelimPedantic as origEmStrongLDelimPedantic,
-  emStrongRDelimAst as origEmStrongRDelimAst,
-  emStrongRDelimAstGfm as origEmStrongRDelimAstGfm,
-  emStrongRDelimAstPedantic as origEmStrongRDelimAstPedantic,
-  emStrongRDelimUnd as origEmStrongRDelimUnd,
-  emStrongRDelimUndPedantic as origEmStrongRDelimUndPedantic,
-  delRDelim as origDelRDelim,
-  noopTest as origNoopTest,
 };
 
 /**

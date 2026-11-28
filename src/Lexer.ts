@@ -1,29 +1,16 @@
-import { _Tokenizer } from './Tokenizer.ts';
+import { _Tokenizer, execMaskedLink } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import {
   other,
   block,
   inline,
   origAnyPunctOutsideCode,
-  origAutolink,
+  origBlockNormal,
   origBlockSkip,
-  origBrBreaks,
-  origBrNormal,
-  origDelRDelim,
-  origEmStrongLDelim,
-  origEmStrongLDelimGfm,
-  origEmStrongLDelimPedantic,
-  origGfmUrl,
-  origInlineCode,
-  origInlineTextBreaks,
-  origInlineTextGfm,
-  origInlineTextNormal,
+  origInlineSets,
   origLheading,
   origLheadingGfm,
-  origBlockNormal,
-  origNoopTest,
   origPedanticParagraph,
-  origTag,
 } from './rules.ts';
 import {
   beginEmStrongDelCloserScan,
@@ -32,12 +19,31 @@ import {
   decodeNumericCharacterReferences,
   endEmStrongDelCloserScan,
   findClosingBackticks,
-  isBuiltInEmStrongRDelim,
+  matchHtmlOrAutolinkLen,
   normalizeLabel,
+  scanLinkSpans,
 } from './helpers.ts';
 import type { BacktickState, HtmlCloserHints } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
+
+const BLK_KEYS = 'code,fences,heading,hr,blockquote,list,html,def'.split(',');
+const INL_KEYS = 'escape,link,reflink,tag,codespan,br,inlineText,emStrong,del,autolink,url'.split(',');
+const IR_KEYS = 'tag,code,autolink,br,text,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
+const [origInGfm, origInNorm, origInBreaks, origInPed] = origInlineSets;
+function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]): boolean {
+  for (let i = 0; i < keys.length; i++) if (a[keys[i]] !== b[keys[i]]) return false;
+  return true;
+}
+function isStockInline(t: { rules: _Tokenizer['rules'] }, ext?: { inline?: unknown; startInline?: unknown } | null): boolean {
+  if (ext?.inline || ext?.startInline || !sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)) return false;
+  const ri = t.rules.inline as unknown as Record<string, unknown>;
+  for (let i = 0; i < IR_KEYS.length; i++) {
+    const k = IR_KEYS[i] as keyof typeof origInGfm, v = ri[k];
+    if (v !== origInGfm[k] && v !== origInNorm[k] && v !== origInBreaks[k] && v !== origInPed[k]) return false;
+  }
+  return true;
+}
 
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
 const NOT_EMAIL_LOCAL_RE = /[^A-Za-z0-9._+-]/;
@@ -120,12 +126,12 @@ function clipToExtensionStart<P, R>(
   if (!starts) return src;
   let startIndex = Infinity;
   const tempSrc = src.slice(1);
-  starts.forEach((getStartIndex) => {
-    const tempStart = getStartIndex.call({ lexer }, tempSrc);
-    if (typeof tempStart === 'number' && tempStart >= 0) {
-      startIndex = Math.min(startIndex, tempStart);
+  for (let i = 0; i < starts.length; i++) {
+    const tempStart = starts[i].call({ lexer }, tempSrc);
+    if (typeof tempStart === 'number' && tempStart >= 0 && tempStart < startIndex) {
+      startIndex = tempStart;
     }
-  });
+  }
   return startIndex < Infinity ? src.substring(0, startIndex + 1) : src;
 }
 
@@ -186,8 +192,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     linkParenPossible: boolean;
     /** Pedantic per-line `)` bounds `[fullSrc, nextParen, lineStart, lineEnd]` for O(n) link scanning. */
     pedParenLine?: [string, number, number, number];
+    /** Pre-masked `[fullSrc, maskedSrc, activeSrc]` neutralizing link brackets inside HTML/autolinks for O(n) scanning. */
+    htmlMasked?: [string, string, string];
     /** Unmatched `*`/`_` prefix length safe to emit as literal text on the stock inline path (P0-5). */
     emSkip?: number;
+    /** Cached `true` across `lex()` inline queue drain when all inline tokenizers/rules are stock and no hooks/extensions can mutate them. */
+    stockInline?: boolean;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -203,11 +213,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // TokenList cannot be created in one go
     this.tokens = [] as unknown as TokensList;
     this.tokens.links = Object.create(null);
-    this.options = options || _defaults;
-    this.options.tokenizer = this.options.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>();
-    this.tokenizer = this.options.tokenizer;
-    this.tokenizer.options = this.options;
-    this.tokenizer.lexer = this;
+    const o = this.options = options || _defaults;
+    const t = this.tokenizer = o.tokenizer ||= new _Tokenizer<ParserOutput, RendererOutput>();
+    t.options = o;
+    t.lexer = this;
     this.inlineQueue = [];
     this.state = {
       inLink: false,
@@ -218,24 +227,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       inBlockquote: false,
     };
 
-    const rules = {
+    t.rules = {
       other,
-      block: block.normal,
-      inline: inline.normal,
+      block: o.pedantic ? block.pedantic : o.gfm ? block.gfm : block.normal,
+      inline: o.pedantic ? inline.pedantic : o.gfm ? (o.breaks ? inline.breaks : inline.gfm) : inline.normal,
     };
-
-    if (this.options.pedantic) {
-      rules.block = block.pedantic;
-      rules.inline = inline.pedantic;
-    } else if (this.options.gfm) {
-      rules.block = block.gfm;
-      if (this.options.breaks) {
-        rules.inline = inline.breaks;
-      } else {
-        rules.inline = inline.gfm;
-      }
-    }
-    this.tokenizer.rules = rules;
   }
 
   /**
@@ -274,13 +270,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
     this.blockTokens(src, this.tokens);
 
-    for (let i = 0; i < this.inlineQueue.length; i++) {
-      const next = this.inlineQueue[i];
-      // an inline <pre>, <code>, <kbd> or <script> left open ends with the block
-      // holding it; carried over, it would stop every later block's text from
-      // being escaped
-      this.state.inRawBlock = false;
-      this.inlineTokens(next.src, next.tokens);
+    const st = this.state, q = this.inlineQueue, o = this.options;
+    st.stockInline = (!o.hooks?.emStrongMask && isStockInline(this.tokenizer, o.extensions)) || undefined;
+    try {
+      for (let i = 0; i < q.length; i++) {
+        const next = q[i];
+        // an inline <pre>, <code>, <kbd> or <script> left open ends with the block
+        // holding it; carried over, it would stop every later block's text from
+        // being escaped
+        st.inRawBlock = false;
+        this.inlineTokens(next.src, next.tokens);
+      }
+    } finally {
+      st.stockInline = undefined;
     }
     this.inlineQueue = [];
 
@@ -315,16 +317,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const b0 = origBlockNormal;
     const stockPara = t.paragraph === p.paragraph;
     const mergeAdjacentParagraphs = this.options.gfm && !ped && stockPara;
-    const stockBlock = !ped
-      && t.space === p.space && rb.newline === b0.newline
-      && t.code === p.code && rb.code === b0.code
-      && t.fences === p.fences && rb.fences === b0.fences
-      && t.heading === p.heading && rb.heading === b0.heading
-      && t.hr === p.hr && rb.hr === b0.hr
-      && t.blockquote === p.blockquote && rb.blockquote === b0.blockquote
-      && t.list === p.list && rb.list === b0.list
-      && t.html === p.html && rb.html === b0.html
-      && t.def === p.def && rb.def === b0.def;
+    const stockBlock = !ped && t.space === p.space && rb.newline === b0.newline
+      && sameProps(t as unknown as Record<string, unknown>, p as unknown as Record<string, unknown>, BLK_KEYS)
+      && sameProps(rb as unknown as Record<string, unknown>, b0 as unknown as Record<string, unknown>, BLK_KEYS);
     const stockLheading = t.lheading === p.lheading
       && (rb.lheading === origLheading || rb.lheading === origLheadingGfm);
     const hasSetext = (p: number, r: RegExp): boolean =>
@@ -393,12 +388,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.raw, this.inlineQueue);
           } else {
             // The first definition of a label wins, but a later one still consumes its text
-            if (!this.tokens.links[token.tag]) {
-              this.tokens.links[token.tag] = {
-                href: token.href,
-                title: token.title,
-              };
-            }
+            this.tokens.links[token.tag] ||= { href: token.href, title: token.title };
             tokens.push(token);
           }
           continue;
@@ -493,6 +483,18 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     return tokens;
   }
 
+  #resolveRef(orig: string, scan: string, off: number, match0: string): [number, number] | null {
+    let end = match0.length, refStart = match0.lastIndexOf('['), label = orig.slice(off + refStart + 1, off + end - 1);
+    if (scan !== orig && (match0 !== orig.slice(off, off + end) || orig.charCodeAt(off + end) === 91)) {
+      const cap = execMaskedLink(orig.slice(off), {}, this.tokenizer.rules, false, true, scan.slice(off));
+      if (!cap || cap[0].length > end) return null;
+      end = cap[0].length;
+      refStart = cap[2] ? end - cap[2].length - 2 : 0;
+      label = cap[2] || cap[1];
+    }
+    return Object.hasOwn(this.tokens.links, normalizeLabel(label)) ? [end, refStart] : null;
+  }
+
   /**
    * Does this link text hold a link already? An image does not count: an image
    * may hold a link, a link may not.
@@ -502,25 +504,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       return false;
     }
 
-    const linkRule = this.tokenizer.rules.inline.link;
-    for (const match of text.matchAll(this.tokenizer.rules.inline.blockSkip)) {
+    const ri = this.tokenizer.rules.inline;
+    const scan = this.options.pedantic ? text : scanLinkSpans(text, ri, 1);
+    for (const match of scan.matchAll(ri.blockSkip)) {
       // blockSkip also matches code spans and html, and the `!` of an image is
       // left out of the match, so read the character before it.
-      if (linkRule.test(match[0]) && text.charAt(match.index - 1) !== '!') {
+      if (ri.link.test(match[0]) && scan.charAt(match.index - 1) !== '!') {
         return true;
       }
     }
 
-    for (const match of text.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
+    for (const match of scan.matchAll(ri.reflinkSearch)) {
       const match0 = match[0];
-      const refStart = match0.lastIndexOf('[');
-      if (match0.charAt(0) === '!' || !Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1)))) {
-        continue;
-      }
+      if (match0.charAt(0) === '!') continue;
+      const res = this.#resolveRef(text, scan, match.index, match0);
+      if (!res) continue;
       // a candidate holding a link is not a link either, so it does not count
-      if (refStart > 1 && this.linkInText(match0.slice(1, refStart - 1))) {
-        continue;
-      }
+      if (res[1] > 1 && this.linkInText(text.slice(match.index + 1, match.index + res[1] - 1))) continue;
       return true;
     }
 
@@ -537,30 +537,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const p = _Tokenizer.prototype;
     const ri = t.rules.inline;
     const ext = this.options.extensions;
-    const rBr = ri.br;
-    const rTxt = ri.text;
-    const rDel = ri.delRDelim;
-    const rLDelim = ri.emStrongLDelim;
-    const stockInline = !ext?.inline
-      && !ext?.startInline
-      && t.escape === p.escape && t.link === p.link && t.reflink === p.reflink
-      && t.tag === p.tag && ri.tag === origTag
-      && t.codespan === p.codespan && ri.code === origInlineCode
-      && t.br === p.br && (rBr === origBrNormal || rBr === origBrBreaks)
-      && t.inlineText === p.inlineText && (rTxt === origInlineTextNormal || rTxt === origInlineTextGfm || rTxt === origInlineTextBreaks)
-      && t.emStrong === p.emStrong && t.del === p.del
-      && (rLDelim === origEmStrongLDelim || rLDelim === origEmStrongLDelimGfm || rLDelim === origEmStrongLDelimPedantic)
-      && t.autolink === p.autolink && ri.autolink === origAutolink
-      && t.url === p.url && (ri.url === origGfmUrl || ri.url === origNoopTest)
-      && isBuiltInEmStrongRDelim(ri.emStrongRDelimAst)
-      && isBuiltInEmStrongRDelim(ri.emStrongRDelimUnd, true)
-      && (rDel === origDelRDelim || rDel === origNoopTest);
+    const stockInline = st.stockInline ?? isStockInline(t, ext);
     const maskHook = this.options.hooks?.emStrongMask;
-    const stockUrlGfm = stockInline && ri.url === origGfmUrl;
-    const hasHardBr = rBr === origBrNormal && rTxt !== origInlineTextBreaks
+    const stockUrlGfm = stockInline && ri.url === origInGfm.url;
+    const hasHardBr = ri.br === origInNorm.br && ri.text !== origInBreaks.text
       ? src.includes('  \n')
       : src.includes('\n');
-    const hasUrlCue = stockInline && (stockUrlGfm || rTxt !== origInlineTextNormal) && URL_CUE_RE.test(src);
+    const hasUrlCue = stockInline && (stockUrlGfm || ri.text !== origInNorm.text) && URL_CUE_RE.test(src);
     const useFastText = stockInline && !hasHardBr && !hasUrlCue;
     const hasEntity = useFastText && src.includes('&#');
     if (useFastText && !maskHook && src && !IS_TOK[src.charCodeAt(0)] && FAST_TEXT_RE.exec(src)![0].length === src.length) {
@@ -581,8 +564,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       : src;
     const prevLinkParenPossible = st.linkParenPossible;
     const prevPedParenLine = st.pedParenLine;
+    const prevHtmlMasked = st.htmlMasked;
     st.linkParenPossible = src.includes(')');
     st.pedParenLine = this.options.pedantic && st.linkParenPossible ? [src, 0, 0, 0] : undefined;
+    st.htmlMasked = src.includes('[')
+      ? [src, !this.options.pedantic && src.includes('<') ? scanLinkSpans(src, ri, 0) : src, src]
+      : undefined;
     const prevCloser = hasDelimiter ? beginEmStrongDelCloserScan(t, maskedSrc) : null;
     try {
       const fullSrc = src;
@@ -625,6 +612,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
         const firstCode = src.charCodeAt(0);
         if (!stockInline || IS_TOK[firstCode] || (hasHardBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
+          if (st.htmlMasked) st.htmlMasked[2] = src;
           // escape, tag, link
           if (token = t.escape(src)
             || ((!stockInline || (firstCode === 60 && canMatchTagAt(fullSrc, pos, htmlHints ??= [-2, -2, -2, -2]))) ? t.tag(src) : undefined)
@@ -736,6 +724,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // Restore the outer run's flag for the rest of its loop.
       st.linkParenPossible = prevLinkParenPossible;
       st.pedParenLine = prevPedParenLine;
+      st.htmlMasked = prevHtmlMasked;
     }
   }
 
@@ -747,29 +736,26 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * as in `<a title=">">`, so mask the whole tag.
    */
   #maskBlocks(src: string): string {
-    const { blockSkip, tag, autolink } = this.tokenizer.rules.inline;
+    const ri = this.tokenizer.rules.inline;
+    const { blockSkip } = ri;
     if (blockSkip === origBlockSkip && !/[`<\[]/.test(src)) {
       return src;
     }
-    const stockTag = tag === origTag;
     let htmlHints: HtmlCloserHints | null = null;
     let masked = '';
     let last = 0;
     let match: RegExpExecArray | null;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
-      const start = match.index + (match[2] ? match[2].length : 0);
+      const start = match.index + (match[2]?.length ?? 0);
       let end = match.index + match[0].length;
       if (src.charAt(start) === '<') {
-        const rest = src.slice(start);
-        const html = ((!stockTag || canMatchTagAt(src, start, htmlHints ??= [-2, -2, -2, -2]))
-          ? tag.exec(rest)
-          : null) || autolink.exec(rest);
-        if (!html) {
+        const htmlLen = matchHtmlOrAutolinkLen(src, start, ri, htmlHints ??= [-2, -2, -2, -2]);
+        if (!htmlLen) {
           blockSkip.lastIndex = start + 1;
           continue;
         }
-        end = start + html[0].length;
+        end = start + htmlLen;
         blockSkip.lastIndex = end;
       }
       masked += src.slice(last, start) + '[' + 'a'.repeat(end - start - 2) + ']';
@@ -784,31 +770,31 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   #maskSrc(src: string): string {
     // String with links masked to avoid interference with em and strong
-    let maskedSrc = src;
+    const ri = this.tokenizer.rules.inline;
+    let maskedSrc = this.options.pedantic ? src : scanLinkSpans(src, ri, 1);
 
     // Mask out reflinks
     if (this.tokens.links && src.includes('[')) {
-      const reflinkSearch = this.tokenizer.rules.inline.reflinkSearch;
-      const maskReflink = (match0: string): string => {
-        const refStart = match0.lastIndexOf('[');
-        if (!Object.hasOwn(this.tokens.links, normalizeLabel(match0.slice(refStart + 1, -1)))) {
-          return match0;
-        }
+      const reflinkSearch = ri.reflinkSearch;
+      const maskRefs = (s: string, base: number): string => s.replace(reflinkSearch, (match0: string, ...args: unknown[]): string => {
+        const off = base + (args[args.length - 2] as number);
+        const res = this.#resolveRef(src, maskedSrc, off, match0);
+        if (!res) return match0;
+        const [end, refStart] = res;
         // CommonMark: "Links may not contain other links, at any level of
         // nesting." A candidate whose text already holds one never becomes a
         // link, so flattening the whole span would hide the emphasis that
         // does still apply inside it. Mask the links it holds instead.
         // Images are exempt: their text is flattened into an alt attribute.
         if (refStart > 1 && match0.charAt(0) !== '!') {
-          const text = match0.slice(1, refStart - 1);
-          if (this.linkInText(text)) {
-            return '[' + text.replace(reflinkSearch, maskReflink)
-              + '][' + 'a'.repeat(match0.length - refStart - 2) + ']';
+          if (this.linkInText(src.slice(off + 1, off + refStart - 1))) {
+            return '[' + maskRefs(match0.slice(1, refStart - 1), off + 1)
+              + '][' + 'a'.repeat(end - refStart - 2) + ']' + match0.slice(end);
           }
         }
-        return '[' + 'a'.repeat(match0.length - 2) + ']';
-      };
-      maskedSrc = maskedSrc.replace(reflinkSearch, maskReflink);
+        return '[' + 'a'.repeat(end - 2) + ']' + match0.slice(end);
+      });
+      maskedSrc = maskRefs(maskedSrc, 0);
     }
 
     // Mask out escaped characters.
@@ -817,18 +803,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // unicode punctuation, so an escaped astral character is 3 code units.
     // A backslash inside a code span is literal, not an escape. Mask the
     // backticks inside the span instead, so blockSkip still skips all of it.
-    if (this.tokenizer.rules.inline.anyPunctuationOutsideCode === origAnyPunctOutsideCode) {
+    if (ri.anyPunctuationOutsideCode === origAnyPunctOutsideCode) {
       maskedSrc = maskEscapesAndCodeSpans(maskedSrc);
     } else {
-      maskedSrc = maskedSrc.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (match0, code, punct) => {
-        if (punct) {
-          return '+'.repeat(match0.length);
-        }
-        if (code) {
-          return code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code;
-        }
-        return match0;
-      });
+      maskedSrc = maskedSrc.replace(ri.anyPunctuationOutsideCode, (match0, code, punct) =>
+        punct ? '+'.repeat(match0.length) : code ? code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code : match0);
     }
 
     // Mask out other blocks
@@ -842,10 +821,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
   private infiniteLoopError(byte: number) {
     const errMsg = 'Infinite loop on byte: ' + byte;
-    if (this.options.silent) {
-      console.error(errMsg);
-    } else {
-      throw new Error(errMsg);
-    }
+    if (this.options.silent) console.error(errMsg);
+    else throw new Error(errMsg);
   }
 }

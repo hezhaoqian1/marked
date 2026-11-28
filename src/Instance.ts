@@ -17,13 +17,8 @@ type UnknownFunction = (...args: unknown[]) => unknown;
  * Append value(s) to values in place, flattening one level like concat
  */
 function pushValues(values: MaybePromise[], value: MaybePromise | MaybePromise[]) {
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      values.push(value[i]);
-    }
-  } else {
-    values.push(value);
-  }
+  if (Array.isArray(value)) for (let i = 0; i < value.length; i++) values.push(value[i]);
+  else values.push(value);
 }
 
 function applyOverrides(
@@ -92,36 +87,19 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     const values: MaybePromise[] = [];
     for (const token of tokens) {
       pushValues(values, callback.call(this, token));
-      switch (token.type) {
-        case 'table': {
-          const tableToken = token as Tokens.Table;
-          for (const cell of tableToken.header) {
-            pushValues(values, this.walkTokens(cell.tokens, callback));
-          }
-          for (const row of tableToken.rows) {
-            for (const cell of row) {
-              pushValues(values, this.walkTokens(cell.tokens, callback));
-            }
-          }
-          break;
-        }
-        case 'list': {
-          const listToken = token as Tokens.List;
-          pushValues(values, this.walkTokens(listToken.items, callback));
-          break;
-        }
-        default: {
-          const genericToken = token as Tokens.Generic;
-          if (this.defaults.extensions?.childTokens?.[genericToken.type]) {
-            this.defaults.extensions.childTokens[genericToken.type].forEach((childTokens) => {
-              if (genericToken[childTokens]) {
-                const tokens = genericToken[childTokens].flat(Infinity) as Token[] | TokensList;
-                pushValues(values, this.walkTokens(tokens, callback));
-              }
-            });
-          } else if (genericToken.tokens) {
-            pushValues(values, this.walkTokens(genericToken.tokens, callback));
-          }
+      if (token.type === 'table') {
+        const t = token as Tokens.Table;
+        for (const c of t.header) pushValues(values, this.walkTokens(c.tokens, callback));
+        for (const r of t.rows) for (const c of r) pushValues(values, this.walkTokens(c.tokens, callback));
+      } else if (token.type === 'list') {
+        pushValues(values, this.walkTokens((token as Tokens.List).items, callback));
+      } else {
+        const g = token as Tokens.Generic;
+        const cts = this.defaults.extensions?.childTokens?.[g.type];
+        if (cts) {
+          for (const k of cts) if (g[k]) pushValues(values, this.walkTokens(g[k].flat(Infinity) as Token[], callback));
+        } else if (g.tokens) {
+          pushValues(values, this.walkTokens(g.tokens, callback));
         }
       }
     }
@@ -140,36 +118,25 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
   use(...args: MarkedExtension<ParserOutput, RendererOutput>[]) {
     const extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions'] = this.defaults.extensions || { renderers: Object.create(null), childTokens: Object.create(null) };
 
-    args.forEach((pack) => {
-      // copy options to new object
-      const opts = { ...pack } as MarkedOptions<ParserOutput, RendererOutput>;
-
-      // set async to true if it was set to true before
-      opts.async = this.defaults.async || opts.async || false;
+    for (const pack of args) {
+      // copy options to new object and keep async if set earlier
+      const opts = { ...pack, async: this.defaults.async || pack.async || false } as MarkedOptions<ParserOutput, RendererOutput>;
 
       // ==-- Parse "addon" extensions --== //
       if (pack.extensions) {
-        pack.extensions.forEach((ext) => {
-          if (!ext.name) {
-            throw new Error('extension name required');
-          }
+        for (const ext of pack.extensions) {
+          if (!ext.name) throw new Error('extension name required');
           if ('renderer' in ext) { // Renderer extensions
-            const prevRenderer = extensions.renderers[ext.name];
-            if (prevRenderer) {
-              // Replace extension with func to run new extension but fall back if false
-              extensions.renderers[ext.name] = function(...args) {
-                let ret = ext.renderer.apply(this, args);
-                if (ret === false) {
-                  ret = prevRenderer.apply(this, args);
-                }
-                return ret;
-              };
-            } else {
-              extensions.renderers[ext.name] = ext.renderer;
-            }
+            const prev = extensions.renderers[ext.name];
+            extensions.renderers[ext.name] = prev
+              ? function(...a) {
+                const ret = ext.renderer.apply(this, a);
+                return ret === false ? prev.apply(this, a) : ret;
+              }
+              : ext.renderer;
           }
           if ('tokenizer' in ext) { // Tokenizer Extensions
-            if (!ext.level || (ext.level !== 'block' && ext.level !== 'inline')) {
+            if (ext.level !== 'block' && ext.level !== 'inline') {
               throw new Error("extension level must be 'block' or 'inline'");
             }
             (extensions[ext.level] ??= []).unshift(ext.tokenizer);
@@ -180,67 +147,40 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           if ('childTokens' in ext && ext.childTokens) { // Child tokens to be visited by walkTokens
             extensions.childTokens[ext.name] = ext.childTokens;
           }
-        });
+        }
         opts.extensions = extensions;
       }
 
       // ==-- Parse "overwrite" extensions --== //
       if (pack.renderer) {
-        const renderer = this.defaults.renderer || new _Renderer<ParserOutput, RendererOutput>(this.defaults);
-        applyOverrides(
-          renderer as unknown as Record<string, unknown>,
-          pack.renderer as Record<string, unknown>,
-          'renderer',
-          ['options', 'parser'],
-          (_prop, fn, prev) => wrapFallback(renderer, fn, prev, true),
-        );
-        opts.renderer = renderer;
+        const r = this.defaults.renderer || new _Renderer<ParserOutput, RendererOutput>(this.defaults);
+        applyOverrides(r as unknown as Record<string, unknown>, pack.renderer as Record<string, unknown>, 'renderer', ['options', 'parser'], (_p, fn, prev) => wrapFallback(r, fn, prev, true));
+        opts.renderer = r;
       }
       if (pack.tokenizer) {
-        const tokenizer = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
-        applyOverrides(
-          tokenizer as unknown as Record<string, unknown>,
-          pack.tokenizer as Record<string, unknown>,
-          'tokenizer',
-          ['options', 'rules', 'lexer'],
-          (_prop, fn, prev) => wrapFallback(tokenizer, fn, prev),
-        );
-        opts.tokenizer = tokenizer;
+        const t = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
+        applyOverrides(t as unknown as Record<string, unknown>, pack.tokenizer as Record<string, unknown>, 'tokenizer', ['options', 'rules', 'lexer'], (_p, fn, prev) => wrapFallback(t, fn, prev));
+        opts.tokenizer = t;
       }
 
       // ==-- Parse Hooks extensions --== //
       if (pack.hooks) {
-        const hooks = this.defaults.hooks || new _Hooks<ParserOutput, RendererOutput>();
-        applyOverrides(
-          hooks as unknown as Record<string, unknown>,
-          pack.hooks as Record<string, unknown>,
-          'hook',
-          ['options', 'block'],
-          (prop, hooksFunc, prevHook) => {
-            if (_Hooks.passThroughHooks.has(prop)) {
-              return (arg: unknown) => {
-                if (hooks.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)) {
-                  return (async() => prevHook.call(hooks, await hooksFunc.call(hooks, arg)))();
-                }
-                return prevHook.call(hooks, hooksFunc.call(hooks, arg));
-              };
-            }
-            const syncHook = wrapFallback(hooks, hooksFunc, prevHook);
-            return (...args: unknown[]) => {
-              if (hooks.options.async) {
-                return (async() => {
-                  let ret = await hooksFunc.apply(hooks, args);
-                  if (ret === false) {
-                    ret = await prevHook.apply(hooks, args);
-                  }
-                  return ret;
-                })();
-              }
-              return syncHook(...args);
-            };
-          },
-        );
-        opts.hooks = hooks;
+        const h = this.defaults.hooks || new _Hooks<ParserOutput, RendererOutput>();
+        applyOverrides(h as unknown as Record<string, unknown>, pack.hooks as Record<string, unknown>, 'hook', ['options', 'block'], (prop, fn, prev) => {
+          if (_Hooks.passThroughHooks.has(prop)) {
+            return (arg: unknown) => h.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)
+              ? (async() => prev.call(h, await fn.call(h, arg)))()
+              : prev.call(h, fn.call(h, arg));
+          }
+          const sync = wrapFallback(h, fn, prev);
+          return (...a: unknown[]) => h.options.async
+            ? (async() => {
+              const r = await fn.apply(h, a);
+              return r === false ? prev.apply(h, a) : r;
+            })()
+            : sync(...a);
+        });
+        opts.hooks = h;
       }
 
       // ==-- Parse WalkTokens extensions --== //
@@ -250,15 +190,13 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         opts.walkTokens = function(token) {
           const values: MaybePromise[] = [];
           pushValues(values, packWalktokens.call(this, token));
-          if (walkTokens) {
-            pushValues(values, walkTokens.call(this, token));
-          }
+          if (walkTokens) pushValues(values, walkTokens.call(this, token));
           return values;
         };
       }
 
       this.defaults = { ...this.defaults, ...opts };
-    });
+    }
 
     return this;
   }
@@ -295,7 +233,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       }
 
       // throw error in case of non string input
-      if (typeof src === 'undefined' || src === null) {
+      if (src == null) {
         return this.onError(new Error('marked(): input parameter is undefined or null'), silent, isAsync);
       }
       if (typeof src !== 'string') {
@@ -303,44 +241,32 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           + Object.prototype.toString.call(src) + ', string expected'), silent, isAsync);
       }
 
-      if (opt.hooks) {
-        opt.hooks.options = opt;
-        opt.hooks.block = blockType;
+      const h = opt.hooks;
+      if (h) {
+        h.options = opt;
+        h.block = blockType;
       }
+      const defLex = blockType ? _Lexer.lex : _Lexer.lexInline;
+      const defParse = blockType ? _Parser.parse : _Parser.parseInline;
 
       if (isAsync) {
         return (async() => {
-          const processedSrc = opt.hooks ? await opt.hooks.preprocess(src) : src;
-          const lexer = opt.hooks ? await opt.hooks.provideLexer(blockType) : (blockType ? _Lexer.lex : _Lexer.lexInline);
-          const tokens = await lexer(processedSrc, opt);
-          const processedTokens = opt.hooks ? await opt.hooks.processAllTokens(tokens) : tokens;
-          if (opt.walkTokens) {
-            await Promise.all(this.walkTokens(processedTokens, opt.walkTokens));
-          }
-          const parser = opt.hooks ? await opt.hooks.provideParser(blockType) : (blockType ? _Parser.parse : _Parser.parseInline);
-          const html = await parser(processedTokens, opt);
-          return opt.hooks ? await opt.hooks.postprocess(html) : html;
+          if (h) src = await h.preprocess(src);
+          let tokens = await (h ? await h.provideLexer(blockType) : defLex)(src, opt);
+          if (h) tokens = await h.processAllTokens(tokens);
+          if (opt.walkTokens) await Promise.all(this.walkTokens(tokens, opt.walkTokens));
+          const html = await (h ? await h.provideParser(blockType) : defParse)(tokens, opt);
+          return h ? h.postprocess(html) : html;
         })().catch((e: Error) => this.onError(e, silent, true));
       }
 
       try {
-        if (opt.hooks) {
-          src = opt.hooks.preprocess(src) as string;
-        }
-        const lexer = opt.hooks ? opt.hooks.provideLexer(blockType) : (blockType ? _Lexer.lex : _Lexer.lexInline);
-        let tokens = lexer(src, opt);
-        if (opt.hooks) {
-          tokens = opt.hooks.processAllTokens(tokens);
-        }
-        if (opt.walkTokens) {
-          this.walkTokens(tokens, opt.walkTokens);
-        }
-        const parser = opt.hooks ? opt.hooks.provideParser(blockType) : (blockType ? _Parser.parse : _Parser.parseInline);
-        let html = parser(tokens, opt);
-        if (opt.hooks) {
-          html = opt.hooks.postprocess(html);
-        }
-        return html;
+        if (h) src = h.preprocess(src) as string;
+        let tokens = (h ? h.provideLexer(blockType) : defLex)(src, opt);
+        if (h) tokens = h.processAllTokens(tokens);
+        if (opt.walkTokens) this.walkTokens(tokens, opt.walkTokens);
+        const html = (h ? h.provideParser(blockType) : defParse)(tokens, opt);
+        return h ? h.postprocess(html) : html;
       } catch(e) {
         return this.onError(e as Error, silent, false);
       }
@@ -353,15 +279,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     e.message += '\nPlease report this to https://github.com/markedjs/marked.';
 
     if (silent) {
-      const msg = '<p>An error occurred:</p><pre>'
-        + escapeHtmlEntities(e.message + '', true)
-        + '</pre>';
+      const msg = `<p>An error occurred:</p><pre>${escapeHtmlEntities(e.message + '', true)}</pre>`;
       return async ? Promise.resolve(msg) : msg;
     }
 
-    if (async) {
-      return Promise.reject(e);
-    }
+    if (async) return Promise.reject(e);
     throw e;
   }
 }

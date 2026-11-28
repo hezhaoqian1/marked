@@ -748,3 +748,82 @@ describe('Commit #19 inline plain-span, FAST_TEXT_RE, tab-skip, and Parser guard
     }
   });
 });
+
+describe('HTML/autolink bracket & escape precedence in links/images/reflinks', () => {
+  it('handles standalone tokenizer.link/reflink calls and custom tag/autolink rules', () => {
+    const lx = new Lexer(COMMONMARK);
+    const tok = lx.options.tokenizer;
+    const linkTok = tok.link('[<span title="a]b">hi</span>](/url)');
+    assert.strictEqual(linkTok?.type, 'link');
+    assert.strictEqual(linkTok?.href, '/url');
+    assert.strictEqual(linkTok?.text, '<span title="a]b">hi</span>');
+
+    const refTok = tok.reflink('[<span title="a]b">hi</span>][r]', { r: { href: '/ref', title: null } });
+    assert.strictEqual(refTok?.type, 'link');
+    assert.strictEqual(refTok?.href, '/ref');
+    assert.strictEqual(refTok?.text, '<span title="a]b">hi</span>');
+
+    // Escaped '<' prevents HTML tag precedence so '\]' is unescaped in token.text while '\<' stays intact
+    const escLtTok = tok.link('[\\<span title="a\\]b">](/url)');
+    assert.strictEqual(escLtTok?.type, 'link');
+    assert.strictEqual(escLtTok?.text, '\\<span title="a]b">');
+
+    // Extension calling tokenizer.link() on synthetic source during active inlineTokens must not collide with st.htmlMasked
+    const mSynth = new Marked(COMMONMARK);
+    mSynth.use({
+      extensions: [{
+        name: 'synthLink',
+        level: 'inline',
+        start(src) { return src.indexOf('@@'); },
+        tokenizer(src) {
+          if (src.startsWith('@@')) {
+            const inner = this.lexer.options.tokenizer.link('[<span title="x]y">ok</span>](/synth)');
+            return { type: 'synthLink', raw: '@@', tokens: inner ? [inner] : [] };
+          }
+        },
+        renderer(token) {
+          return this.parser.parseInline(token.tokens);
+        },
+      }],
+    });
+    assert.strictEqual(
+      mSynth.parse('[<span title="a]b">hi</span>](/u) @@'),
+      '<p><a href="/u"><span title="a]b">hi</span></a> <a href="/synth"><span title="x]y">ok</span></a></p>\n',
+    );
+
+    // Pedantic mode stays unaffected
+    const ped = new Marked(PEDANTIC);
+    assert.strictEqual(ped.parse('[<span title="a]b">hi</span>](/url)'), '<p>[<span title="a]b">hi</span>](/url)</p>\n');
+
+    // Custom rules.inline.tag override is honored by scanLinkSpans
+    const lxCustom = new Lexer(COMMONMARK);
+    const inRules = lxCustom.options.tokenizer.rules.inline;
+    const origTag = inRules.tag;
+    try {
+      inRules.tag = /^<CUSTOM[^\n>]*>/;
+      const toks = lxCustom.lex('[<CUSTOM ]>hi](/url)');
+      assert.strictEqual(toks[0].tokens[0].type, 'link');
+      assert.strictEqual(toks[0].tokens[0].href, '/url');
+    } finally {
+      inRules.tag = origTag;
+    }
+  });
+
+  it('stays strictly linear O(n) on adversarial HTML-in-link and unclosed-bracket inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['nested [ <span title="]"> + ](x)', n => '[a <span title="]">'.repeat(n) + '](x)'],
+      ['unclosed [ <span title="x">', n => '[a <span title="x">'.repeat(n)],
+      ['unclosed [ without <', n => '[a '.repeat(n)],
+      ['em + [ <span title="]">a*', n => '*[<span title="]">a*'.repeat(n)],
+      ['em + [a][x + trailing html', n => '*[a][x'.repeat(n) + '<span title="]">\n\n[a]: /a'],
+    ];
+    for (const [name, gen] of payloads) {
+      gfm.parse(gen(500));
+      const t0 = performance.now();
+      gfm.parse(gen(15000));
+      const dt = performance.now() - t0;
+      assert.ok(dt < 400, `${name} took ${dt.toFixed(1)}ms at N=15000 (expected linear < 400ms)`);
+    }
+  });
+});

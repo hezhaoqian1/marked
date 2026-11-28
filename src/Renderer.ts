@@ -19,39 +19,25 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
     let next: Token = token;
     if (token.type === 'codespan' || token.type === 'escape' || (literal && token.type === 'text')) {
       const text = escapeHtmlEntities(token.text, true);
-      if (text !== token.text) {
-        next = { ...token, text };
-      }
+      if (text !== token.text) next = { ...token, text };
     } else if (token.type === 'link' && token.autolink) {
       const text = escapeHtmlEntities(token.text, true);
-      const children = token.tokens;
-      const nextChildren = children
-        ? (children.length === 1 && children[0].type === 'text' && children[0].text === token.text
-          ? (text !== token.text ? [{ ...children[0], text }] : children)
-          : imageTextTokens(children, true))
-        : children;
-      if (text !== token.text || nextChildren !== children) {
-        next = nextChildren !== children
-          ? { ...token, text, tokens: nextChildren }
-          : { ...token, text };
-      }
+      const ch = token.tokens;
+      const nCh = ch
+        ? (ch.length === 1 && ch[0].type === 'text' && ch[0].text === token.text
+          ? (text !== token.text ? [{ ...ch[0], text }] : ch)
+          : imageTextTokens(ch, true))
+        : ch;
+      if (text !== token.text || nCh !== ch) next = nCh !== ch ? { ...token, text, tokens: nCh } : { ...token, text };
     } else {
-      const childTokens = (token as Tokens.Generic).tokens;
-      if (childTokens) {
-        const nextChildren = imageTextTokens(childTokens, literal);
-        if (nextChildren !== childTokens) {
-          next = { ...token, tokens: nextChildren };
-        }
+      const ch = (token as Tokens.Generic).tokens;
+      if (ch) {
+        const nCh = imageTextTokens(ch, literal);
+        if (nCh !== ch) next = { ...token, tokens: nCh };
       }
     }
-    if (next !== token) {
-      if (!copy) {
-        copy = tokens.slice(0, i);
-      }
-      copy.push(next);
-    } else if (copy) {
-      copy.push(token);
-    }
+    if (next !== token) copy ??= tokens.slice(0, i);
+    copy?.push(next);
   }
   return copy || tokens;
 }
@@ -71,19 +57,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   code({ text, lang, escaped }: Tokens.Code): RendererOutput {
-    let langString = '';
-    if (lang) {
-      let i = 0;
-      const len = lang.length;
-      while (i < len) {
-        const c = lang.charCodeAt(i);
-        if (c === 32 || (c >= 9 && c <= 13) || (c >= 0xa0 && unicodeSpace.test(lang[i]))) {
-          break;
-        }
-        i++;
-      }
-      langString = i === len ? lang : lang.slice(0, i);
-    }
+    const langString = lang ? lang.split(unicodeSpace, 1)[0] : '';
 
     // An empty code block has no content, so it must not gain a newline.
     const code = text ? (text.charCodeAt(text.length - 1) === 10 /* \n */ ? text : text + '\n') : '';
@@ -92,8 +66,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   blockquote({ tokens }: Tokens.Blockquote): RendererOutput {
-    const body = this.parser.parse(tokens);
-    return `<blockquote>\n${body}</blockquote>\n` as RendererOutput;
+    return `<blockquote>\n${this.parser.parse(tokens)}</blockquote>\n` as RendererOutput;
   }
 
   html({ text }: Tokens.HTML | Tokens.Tag): RendererOutput {
@@ -114,9 +87,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
 
   list(token: Tokens.List): RendererOutput {
     let body = '';
-    for (let j = 0; j < token.items.length; j++) {
-      body += this.listitem(token.items[j]);
-    }
+    for (const item of token.items) body += this.listitem(item);
     const type = token.ordered ? 'ol' : 'ul';
     return `<${type}${token.ordered && token.start !== 1 ? ` start="${token.start}"` : ''}>\n${body}</${type}>\n` as RendererOutput;
   }
@@ -134,21 +105,14 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   table(token: Tokens.Table): RendererOutput {
-    let cell = '';
-    for (let j = 0; j < token.header.length; j++) {
-      cell += this.tablecell(token.header[j]);
-    }
-    const header = this.tablerow({ text: cell as ParserOutput });
-
+    const row = (cells: Tokens.TableCell[]) => {
+      let s = '';
+      for (const c of cells) s += this.tablecell(c);
+      return this.tablerow({ text: s as ParserOutput });
+    };
+    const header = row(token.header);
     let body = '';
-    for (let j = 0; j < token.rows.length; j++) {
-      const row = token.rows[j];
-      cell = '';
-      for (let k = 0; k < row.length; k++) {
-        cell += this.tablecell(row[k]);
-      }
-      body += this.tablerow({ text: cell as ParserOutput });
-    }
+    for (const r of token.rows) body += row(r);
     return `<table>\n<thead>\n${header}</thead>\n${body ? `<tbody>${body}</tbody>` : ''}</table>\n` as RendererOutput;
   }
 
@@ -187,25 +151,16 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   link({ href, title, text, tokens, autolink }: Tokens.Link): RendererOutput {
     // References are not resolved inside an autolink, so every `&` there is
     // literal. Elsewhere only an `&` that cannot start one needs escaping.
-    const parsedText = autolink
-      ? escapeHtmlEntities(text, true)
-      : this.parser.parseInline(tokens) as string;
+    const parsedText = autolink ? escapeHtmlEntities(text, true) : this.parser.parseInline(tokens) as string;
     const cleanHref = cleanUrl(href);
-    if (cleanHref === null) {
-      return parsedText as RendererOutput;
-    }
-    href = escapeHtmlEntities(cleanHref, autolink);
-    return `<a href="${href}"${title ? ` title="${escapeHtmlEntities(title)}"` : ''}>${parsedText}</a>` as RendererOutput;
+    if (cleanHref === null) return parsedText as RendererOutput;
+    return `<a href="${escapeHtmlEntities(cleanHref, autolink)}"${title ? ` title="${escapeHtmlEntities(title)}"` : ''}>${parsedText}</a>` as RendererOutput;
   }
 
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
-    if (tokens) {
-      text = this.parser.parseInline(imageTextTokens(tokens), this.parser.textRenderer) as string;
-    }
+    if (tokens) text = this.parser.parseInline(imageTextTokens(tokens), this.parser.textRenderer) as string;
     const cleanHref = cleanUrl(href);
-    if (cleanHref === null) {
-      return escapeHtmlEntities(text) as RendererOutput;
-    }
+    if (cleanHref === null) return escapeHtmlEntities(text) as RendererOutput;
     return `<img src="${escapeHtmlEntities(cleanHref)}" alt="${escapeHtmlEntities(text)}"${title ? ` title="${escapeHtmlEntities(title)}"` : ''}>` as RendererOutput;
   }
 

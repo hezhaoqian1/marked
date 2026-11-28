@@ -1,93 +1,31 @@
 import {
   other,
-  origDelRDelim,
-  origEmStrongRDelimAst,
-  origEmStrongRDelimAstGfm,
-  origEmStrongRDelimAstPedantic,
-  origEmStrongRDelimUnd,
-  origEmStrongRDelimUndPedantic,
+  origInlineSets,
 } from './rules.ts';
+
+const [origInGfm, origInNorm, , origInPed] = origInlineSets;
 
 /**
  * Helpers
  */
-function isValidEntityAt(str: string, ampIdx: number): boolean {
-  const len = str.length;
-  let i = ampIdx + 1;
-  if (i >= len) return false;
-  let c = str.charCodeAt(i);
-  if (c === 35 /* # */) {
-    if (++i >= len) return false;
-    c = str.charCodeAt(i);
-    const hex = c === 120 || c === 88;
-    if (hex) i++;
-    const start = i;
-    const lim = Math.min(len, start + (hex ? 6 : 7));
-    while (i < lim) {
-      c = str.charCodeAt(i);
-      if ((c >= 48 && c <= 57) || (hex && ((c >= 65 && c <= 70) || (c >= 97 && c <= 102)))) i++;
-      else break;
-    }
-    return i > start && i < len && str.charCodeAt(i) === 59;
-  }
-  const start = i;
-  while (i < len) {
-    c = str.charCodeAt(i);
-    if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95) i++;
-    else break;
-  }
-  return i > start && i < len && str.charCodeAt(i) === 59;
-}
+const ENTITY_BODY_RE = /(?:#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);/y;
+const HTML_LABEL_SPECIAL_RE = /[\[\]`]/g;
+const ESC_MAP: Record<number, string> = { 38: '&amp;', 60: '&lt;', 62: '&gt;', 34: '&quot;', 39: '&#39;' };
 
 export function escapeHtmlEntities(html: string, encode?: boolean): string {
   // Fast V8 native regex pre-check skips clean strings without a JS per-char loop.
-  if (!other.escapeTest.test(html)) {
-    return html;
+  if (!other.escapeTest.test(html)) return html;
+
+  let out = '', last = 0;
+
+  for (let i = 0; i < html.length; i++) {
+    const c = html.charCodeAt(i), rep = ESC_MAP[c];
+    if (!rep || (c === 38 && !encode && ((ENTITY_BODY_RE.lastIndex = i + 1), ENTITY_BODY_RE.test(html)))) continue;
+    out += html.slice(last, i) + rep;
+    last = i + 1;
   }
 
-  const len = html.length;
-  let out = '';
-  let lastIdx = 0;
-
-  for (let i = 0; i < len; i++) {
-    const c = html.charCodeAt(i);
-    if (c > 62 || c < 34) {
-      continue;
-    }
-    let replacement: string;
-    switch (c) {
-      case 38: // &
-        if (!encode && isValidEntityAt(html, i)) {
-          continue;
-        }
-        replacement = '&amp;';
-        break;
-      case 60: // <
-        replacement = '&lt;';
-        break;
-      case 62: // >
-        replacement = '&gt;';
-        break;
-      case 34: // "
-        replacement = '&quot;';
-        break;
-      case 39: // '
-        replacement = '&#39;';
-        break;
-      default:
-        continue;
-    }
-    if (lastIdx !== i) {
-      out += html.slice(lastIdx, i);
-    }
-    out += replacement;
-    lastIdx = i + 1;
-  }
-
-  if (lastIdx === 0) {
-    return html;
-  }
-  return lastIdx < len ? out + html.slice(lastIdx) : out;
+  return last ? out + html.slice(last) : html;
 }
 
 /**
@@ -96,17 +34,13 @@ export function escapeHtmlEntities(html: string, encode?: boolean): string {
  * replacement character.
  */
 export function decodeNumericCharacterReferences(text: string) {
-  if (text.indexOf('&#') === -1 || !other.numericCharacterReference.test(text)) {
-    return text;
-  }
+  if (!text.includes('&#') || !other.numericCharacterReference.test(text)) return text;
   // A decoded character must not join its neighbours into a new reference,
   // so every `&` that is not already one is escaped here.
-  return text.replace(other.numericCharacterReferenceOrAmpersand, (ref: string, dec?: string, hex?: string) => {
-    if (dec === undefined && hex === undefined) {
-      return '&amp;';
-    }
-    const code = dec === undefined ? Number.parseInt(hex!, 16) : Number.parseInt(dec, 10);
-    if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+  return text.replace(other.numericCharacterReferenceOrAmpersand, (_: string, dec?: string, hex?: string) => {
+    if (dec === undefined && hex === undefined) return '&amp;';
+    const code = Number.parseInt((dec ?? hex)!, dec === undefined ? 16 : 10);
+    if (!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
       return '�';
     }
     return code === 38 ? '&amp;' : String.fromCodePoint(code);
@@ -116,89 +50,53 @@ export function decodeNumericCharacterReferences(text: string) {
 export function cleanUrl(href: string) {
   try {
     const encoded = encodeURI(href);
-    return href.indexOf('%') !== -1 ? encoded.replace(other.percentDecode, '%') : encoded;
+    return href.includes('%') ? encoded.replace(other.percentDecode, '%') : encoded;
   } catch {
     return null;
   }
 }
 
-function trimCellSlice(str: string, start: number, end: number): string {
-  while (start < end) {
-    const c = str.charCodeAt(start);
-    if (c === 32 || c === 9) {
-      start++;
-    } else {
-      break;
-    }
-  }
-  while (end > start) {
-    const c = str.charCodeAt(end - 1);
-    if (c === 32 || c === 9) {
-      end--;
-    } else {
-      break;
-    }
-  }
-  if (start >= end) {
-    return '';
-  }
-  const s = str.slice(start, end);
-  const first = str.charCodeAt(start);
-  const last = str.charCodeAt(end - 1);
-  if (first < 33 || first >= 0xa0 || last < 33 || last >= 0xa0) {
-    return s.trim();
-  }
-  return s;
+function trimCell(str: string, start: number, end: number, unesc: boolean): string {
+  while (start < end && (str.charCodeAt(start) === 32 || str.charCodeAt(start) === 9)) start++;
+  while (end > start && (str.charCodeAt(end - 1) === 32 || str.charCodeAt(end - 1) === 9)) end--;
+  if (start >= end) return '';
+  let s = str.slice(start, end);
+  const f = str.charCodeAt(start), l = str.charCodeAt(end - 1);
+  if (f < 33 || f >= 0xa0 || l < 33 || l >= 0xa0) s = s.trim();
+  return unesc ? s.replace(other.slashPipe, '|') : s;
 }
 
 export function splitCells(tableRow: string, count?: number): string[] {
   const len = tableRow.length;
   const cells: string[] = [];
-  let cellStart = 0;
-  let backslashes = 0;
-  let hasEscapedPipe = false;
+  let cellStart = 0, bs = 0, escPipe = false;
 
   for (let i = 0; i < len; i++) {
     const c = tableRow.charCodeAt(i);
     if (c === 92 /* \ */) {
-      backslashes++;
+      bs++;
       continue;
     }
     if (c === 124 /* | */) {
-      if ((backslashes & 1) === 1) {
-        hasEscapedPipe = true;
+      if (bs & 1) {
+        escPipe = true;
       } else {
-        let cell = trimCellSlice(tableRow, cellStart, i);
-        if (hasEscapedPipe) {
-          cell = cell.replace(other.slashPipe, '|');
-          hasEscapedPipe = false;
-        }
+        const cell = trimCell(tableRow, cellStart, i, escPipe);
+        escPipe = false;
         // First cell in a row cannot be empty if preceded by a leading pipe
-        if (cells.length > 0 || cellStart > 0 || cell.length > 0) {
-          cells.push(cell);
-        }
+        if (cells.length || cellStart || cell) cells.push(cell);
         cellStart = i + 1;
       }
     }
-    backslashes = 0;
+    bs = 0;
   }
 
-  let lastCell = trimCellSlice(tableRow, cellStart, len);
-  if (hasEscapedPipe) {
-    lastCell = lastCell.replace(other.slashPipe, '|');
-  }
-  if (lastCell.length > 0) {
-    cells.push(lastCell);
-  }
+  const last = trimCell(tableRow, cellStart, len, escPipe);
+  if (last) cells.push(last);
 
   if (count) {
-    if (cells.length > count) {
-      cells.length = count;
-    } else {
-      while (cells.length < count) {
-        cells.push('');
-      }
-    }
+    if (cells.length > count) cells.length = count;
+    else while (cells.length < count) cells.push('');
   }
 
   return cells;
@@ -213,60 +111,26 @@ export function splitCells(tableRow: string, count?: number): string[] {
  * @param invert Remove suffix of non-c chars instead. Default falsey.
  */
 export function rtrim(str: string, c: string, invert?: boolean) {
-  const l = str.length;
-  if (l === 0) {
-    return '';
-  }
-
+  let end = str.length;
   const code = c.charCodeAt(0);
-  // Length of suffix matching the invert condition.
-  let suffLen = 0;
-
-  // Step left until we fail to match the invert condition.
-  while (suffLen < l) {
-    const currCode = str.charCodeAt(l - suffLen - 1);
-    if ((currCode === code) !== !!invert) {
-      suffLen++;
-    } else {
-      break;
-    }
-  }
-
-  return suffLen === 0 ? str : str.slice(0, l - suffLen);
-}
-
-function isBlankRange(str: string, start: number, end: number): boolean {
-  for (let i = start; i < end; i++) {
-    const c = str.charCodeAt(i);
-    if (c !== 32 /* ' ' */ && c !== 9 /* '\t' */) {
-      return false;
-    }
-  }
-  return true;
+  while (end > 0 && (str.charCodeAt(end - 1) === code) !== !!invert) end--;
+  return end === str.length ? str : str.slice(0, end);
 }
 
 export function trimTrailingBlankLines(str: string): string {
-  let lineEnd = str.length;
-  let blankCount = 0;
+  let end = str.length, blanks = 0;
 
-  while (lineEnd >= 0) {
-    const nl = lineEnd > 0 ? str.lastIndexOf('\n', lineEnd - 1) : -1;
-    if (!isBlankRange(str, nl + 1, lineEnd)) {
-      break;
-    }
-    blankCount++;
-    if (nl === -1) {
-      return blankCount <= 1 ? str : '';
-    }
-    lineEnd = nl;
+  while (end >= 0) {
+    const nl = end > 0 ? str.lastIndexOf('\n', end - 1) : -1;
+    let i = nl + 1;
+    while (i < end && (str.charCodeAt(i) === 32 || str.charCodeAt(i) === 9)) i++;
+    if (i < end) break;
+    blanks++;
+    if (nl < 0) return blanks <= 1 ? str : '';
+    end = nl;
   }
 
-  if (blankCount <= 1) {
-    // we want to keep single trailing blank lines
-    return str;
-  }
-
-  return str.slice(0, lineEnd);
+  return blanks <= 1 ? str : str.slice(0, end);
 }
 
 /**
@@ -286,31 +150,18 @@ export function normalizeLabel(label: string) {
 
 export function findClosingBracket(str: string, b: string) {
   // an opening bracket on its own is still unbalanced, so both have to be absent
-  if (str.indexOf(b[0]) === -1 && str.indexOf(b[1]) === -1) {
-    return -1;
-  }
+  if (!str.includes(b[0]) && !str.includes(b[1])) return -1;
 
-  const b0 = b.charCodeAt(0);
-  const b1 = b.charCodeAt(1);
+  const b0 = b.charCodeAt(0), b1 = b.charCodeAt(1);
   let level = 0;
   for (let i = 0; i < str.length; i++) {
     const c = str.charCodeAt(i);
-    if (c === 92 /* \ */) {
-      i++;
-    } else if (c === b0) {
-      level++;
-    } else if (c === b1) {
-      level--;
-      if (level < 0) {
-        return i;
-      }
-    }
-  }
-  if (level > 0) {
-    return -2;
+    if (c === 92 /* \ */) i++;
+    else if (c === b0) level++;
+    else if (c === b1 && --level < 0) return i;
   }
 
-  return -1;
+  return level > 0 ? -2 : -1;
 }
 
 /** Tuple `[pos, rStart, len, kind, mc]` for cached per-slot delimiter events. */
@@ -343,14 +194,11 @@ const emStrongScanRegs = new WeakMap<RegExp, [RegExp, RegExp]>();
  */
 let activeCloserFrame: EmStrongDelCloserHintFrame | null = null;
 
-export function isBuiltInEmStrongRDelim(reg: RegExp, isUnd?: boolean): boolean {
-  return isUnd
-    ? (reg === origEmStrongRDelimUnd || reg === origEmStrongRDelimUndPedantic)
-    : (reg === origEmStrongRDelimAst || reg === origEmStrongRDelimAstGfm || reg === origEmStrongRDelimAstPedantic);
-}
-
 function getBuiltInEmStrongRegs(endReg: RegExp, slot: 0 | 1): [RegExp, RegExp] | undefined {
-  if (!isBuiltInEmStrongRDelim(endReg, slot === 1)) return;
+  const ok = slot
+    ? (endReg === origInGfm.emStrongRDelimUnd || endReg === origInPed.emStrongRDelimUnd)
+    : (endReg === origInGfm.emStrongRDelimAst || endReg === origInNorm.emStrongRDelimAst || endReg === origInPed.emStrongRDelimAst);
+  if (!ok) return;
   let pair = emStrongScanRegs.get(endReg);
   if (!pair) {
     const src = endReg.source;
@@ -366,14 +214,11 @@ function getBuiltInEmStrongRegs(endReg: RegExp, slot: 0 | 1): [RegExp, RegExp] |
  * by ASCII whitespace or the start of the string (#4099).
  */
 function findLastPossibleCloserBackward(src: string, slot: 0 | 1 | 2): number {
-  const ch = DELIMS[slot];
-  const code = DELIMS.charCodeAt(slot);
+  const ch = DELIMS[slot], code = DELIMS.charCodeAt(slot);
   let i = src.length - 1;
-  while (i > 0) {
-    i = src.lastIndexOf(ch, i);
-    if (i <= 0) return -1;
+  while (i > 0 && (i = src.lastIndexOf(ch, i)) > 0) {
     while (i > 0 && src.charCodeAt(i - 1) === code) i--;
-    if (i === 0) return -1;
+    if (!i) return -1;
     const prev = src.charCodeAt(i - 1);
     if (prev !== 32 && prev !== 9 && prev !== 10 && prev !== 13 && prev !== 12) return i;
     i--;
@@ -394,27 +239,22 @@ function getOrBuildDelimIndex(
   slot: 0 | 1 | 2,
   scanReg: RegExp,
 ): DelimIndex {
-  const idxs = frame[7] ??= [];
-  const regs = frame[8] ??= [];
+  const idxs = frame[7] ??= [], regs = frame[8] ??= [];
   let index = idxs[slot];
   if (!index || regs[slot] !== scanReg) {
-    const pos: number[] = [];
-    const rStart: number[] = [];
-    const len: number[] = [];
-    const kind: number[] = [];
+    const pos: number[] = [], rStart: number[] = [], len: number[] = [], kind: number[] = [];
     const maskedSrc = frame[0];
     scanReg.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = scanReg.exec(maskedSrc)) !== null) {
-      const rDelim = readDelimMatch(match);
-      if (!rDelim) continue;
-      pos.push(match.index);
-      rStart.push(match.index + match[0].length - rDelim.length);
-      len.push(rDelim.length);
-      kind.push(readDelimKind(match));
+    let m: RegExpExecArray | null;
+    while ((m = scanReg.exec(maskedSrc))) {
+      const r = readDelimMatch(m);
+      if (!r) continue;
+      pos.push(m.index);
+      rStart.push(m.index + m[0].length - r.length);
+      len.push(r.length);
+      kind.push(readDelimKind(m));
     }
-    index = [pos, rStart, len, kind, []];
-    idxs[slot] = index;
+    idxs[slot] = index = [pos, rStart, len, kind, []];
     regs[slot] = scanReg;
   }
   return index;
@@ -423,27 +263,18 @@ function getOrBuildDelimIndex(
 function getMaxCloseable(index: DelimIndex, classId: number, isDel?: boolean): Int32Array {
   let arr = index[4][classId];
   if (arr) return arr;
-  const len = index[2];
-  const kind = index[3];
-  const m = len.length;
+  const [, , len, kind] = index, m = len.length;
   arr = new Int32Array(m + 1);
-  const skipMod = isDel || !classId ? -1 : 3 - (classId >> 2);
-  const openerCanClose = (classId & 2) !== 0;
-  const midRun = (classId & 1) !== 0;
-  const target = classId + 1;
+  const skipMod = isDel || !classId ? -1 : 3 - (classId >> 2), canClose = (classId & 2) !== 0, midRun = (classId & 1) !== 0;
   let mc = 0;
   for (let i = m - 1; i >= 0; i--) {
-    const rLen = len[i];
-    const k = kind[i];
-    if (isDel && rLen !== target) {
+    const rLen = len[i], k = kind[i];
+    if (isDel && rLen !== classId + 1) {
       // ignore non-matching tilde run length
-    } else if (k === 0) {
-      mc = mc > rLen ? mc - rLen : 0;
-    } else if (skipMod !== -1 && (k === 2 || openerCanClose) && rLen % 3 === skipMod) {
+    } else if (!k) mc = mc > rLen ? mc - rLen : 0;
+    else if (skipMod !== -1 && (k === 2 || canClose) && rLen % 3 === skipMod) {
       if (midRun && k === 2) mc = 0;
-    } else {
-      mc += rLen;
-    }
+    } else mc += rLen;
     arr[i] = mc;
   }
   index[4][classId] = arr;
@@ -493,7 +324,7 @@ export function scanDelimClose(
   const isDel = slot === 2;
   const builtIn = isDel || srcStart < 0 ? undefined : getBuiltInEmStrongRegs(endReg, slot);
   const scanReg = isDel
-    ? (srcStart >= 0 && endReg === origDelRDelim && lLength <= 2 ? endReg : undefined)
+    ? (srcStart >= 0 && endReg === origInGfm.delRDelim && lLength <= 2 ? endReg : undefined)
     : builtIn?.[0];
 
   let scanStart = windowStart;
@@ -636,20 +467,13 @@ export function cachedLastCloser(
 }
 
 export function expandTabs(line: string, indent = 0) {
-  let col = indent;
-  let expanded = '';
-  for (const char of line) {
-    if (char === '\t') {
-      const added = 4 - (col % 4);
-      expanded += ' '.repeat(added);
-      col += added;
-    } else {
-      expanded += char;
-      col++;
-    }
+  let col = indent, out = '';
+  for (const ch of line) {
+    const n = ch === '\t' ? 4 - (col % 4) : 1;
+    out += ch === '\t' ? ' '.repeat(n) : ch;
+    col += n;
   }
-
-  return expanded;
+  return out;
 }
 
 /**
@@ -659,23 +483,14 @@ export function expandTabs(line: string, indent = 0) {
  * the item's columns and the fences inside it are not tracked here.
  */
 export function expandBlockquoteTabs(lines: string[]) {
-  let fence: [string, number] | undefined;
-  let inList = false;
+  let fence: [string, number] | undefined, inList = false;
   return lines.map((line) => {
     if (inList) return line;
-    let i = 0;
-    let col = 0;
-    let depth = 0;
-    let contentCol = 0;
-    let prefix = '';
+    let i = 0, col = 0, depth = 0, contentCol = 0, prefix = '';
     const maxDepth = fence ? fence[1] : Infinity;
     while (depth < maxDepth) {
-      let j = i;
-      let markerCol = col;
-      while (line[j] === ' ' || line[j] === '\t') {
-        markerCol += line[j] === '\t' ? 4 - (markerCol % 4) : 1;
-        j++;
-      }
+      let j = i, markerCol = col;
+      while (line[j] === ' ' || line[j] === '\t') markerCol += line[j++] === '\t' ? 4 - (markerCol % 4) : 1;
       if (line[j] !== '>' || markerCol - contentCol > 3) break;
       prefix += ' '.repeat(markerCol - col) + '>';
       depth++;
@@ -683,12 +498,9 @@ export function expandBlockquoteTabs(lines: string[]) {
       col = markerCol + 1;
       contentCol = line[i] === ' ' || line[i] === '\t' ? col + 1 : col;
     }
-    let expanded = line;
-    let keptIndent = line;
-    let content = line;
+    let expanded = line, keptIndent = line, content = line;
     if (depth) {
-      let indent = '';
-      let kIndent = '';
+      let indent = '', kIndent = '';
       while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
         const added = line[i] === '\t' ? 4 - (col % 4) : 1;
         indent += ' '.repeat(added);
@@ -727,16 +539,8 @@ export type HtmlCloserHints = [number, number, number, number];
  */
 export function canMatchTagAt(src: string, pos: number, hints: HtmlCloserHints): boolean {
   const c1 = src.charCodeAt(pos + 1);
-  const c2 = src.charCodeAt(pos + 2);
-  let k = 3;
-  if (c1 === 63) {
-    k = 1;
-  } else if (c1 === 33) {
-    if (c2 === 45 && src.charCodeAt(pos + 3) === 45) k = 0;
-    else if (c2 === 91) k = 2;
-  }
-  if (hints[k] === -2) hints[k] = src.lastIndexOf(TAG_CLOSERS[k]);
-  return hints[k] >= pos + 2;
+  const k = c1 === 63 ? 1 : c1 === 33 ? (src.charCodeAt(pos + 2) === 45 && src.charCodeAt(pos + 3) === 45 ? 0 : src.charCodeAt(pos + 2) === 91 ? 2 : 3) : 3;
+  return (hints[k] === -2 ? (hints[k] = src.lastIndexOf(TAG_CLOSERS[k])) : hints[k]) >= pos + 2;
 }
 
 /** Tuple `[lastPosByLen, builtFrom]` for lazy backtick run-length indexing. */
@@ -744,26 +548,18 @@ export type BacktickState = [Map<number, number> | null, number];
 
 /**
  * Find the exclusive end of the matching closing backtick run for the run
- * starting at `openPos`, or `-1` on miss (or `openEnd - maxK` when
- * `fallbackAdvance` is true, preserving interior-run label matching in O(1)).
- * On the first miss, indexes the last position of every run length in the same
- * single pass so distinct unmatched runs stay O(n).
+ * starting at `openPos`, or `-1` on miss. On the first miss, indexes the last
+ * position of every run length in the same single pass so distinct unmatched
+ * runs stay O(n).
  */
-export function findClosingBackticks(
-  src: string,
-  openPos: number,
-  state: BacktickState,
-  fallbackAdvance?: boolean,
-): number {
+export function findClosingBackticks(src: string, openPos: number, state: BacktickState): number {
   const len = src.length;
   let openEnd = openPos + 1;
   while (openEnd < len && src.charCodeAt(openEnd) === 96) openEnd++;
   const openLen = openEnd - openPos;
-  let cached = state[0];
+  const cached = state[0];
   if (!cached || openPos < state[1] || (cached.get(openLen) ?? 0) > openPos) {
-    const build = !cached;
-    let map: Map<number, number> | null = null;
-    let scan = openEnd;
+    let map: Map<number, number> | null = null, scan = openEnd;
     while (scan < len) {
       const tick = src.indexOf('`', scan);
       if (tick === -1) break;
@@ -771,18 +567,82 @@ export function findClosingBackticks(
       while (end < len && src.charCodeAt(end) === 96) end++;
       const runLen = end - tick;
       if (runLen === openLen) return end;
-      if (build) (map ??= new Map()).set(runLen, tick);
+      if (!cached) (map ??= new Map()).set(runLen, tick);
       scan = end;
     }
-    if (build) {
-      cached = state[0] = map ?? new Map();
+    if (!cached) {
+      state[0] = map ?? new Map();
       state[1] = openEnd;
     }
   }
-  if (!fallbackAdvance) return -1;
-  let maxK = 0;
-  for (const [k, p] of cached!) {
-    if (k < openLen && k > maxK && p >= openEnd) maxK = k;
+  return -1;
+}
+
+/**
+ * Match an inline HTML tag/comment/CDATA/PI/declaration or autolink at `pos`
+ * in `src`, returning its matched length (`0` on miss).
+ */
+export function matchHtmlOrAutolinkLen(
+  src: string,
+  pos: number,
+  ri: { tag: RegExp; autolink: RegExp },
+  hints: HtmlCloserHints,
+): number {
+  const ct = ri.tag !== origInGfm.tag || canMatchTagAt(src, pos, hints);
+  const ca = ri.autolink !== origInGfm.autolink || (hints[3] < -1 ? (hints[3] = src.lastIndexOf('>')) : hints[3]) >= pos + 2;
+  const s = (ct || ca) ? src.slice(pos) : '';
+  return s ? (((ct ? ri.tag.exec(s) : null) || (ca ? ri.autolink.exec(s) : null))?.[0].length ?? 0) : 0;
+}
+
+/**
+ * Single-pass O(n) inline span scanner respecting CommonMark §6.3 precedence
+ * (code spans, inline HTML tags/comments/CDATA/PIs/declarations, and autolinks
+ * take precedence over link brackets `[`/`]` and `\[`/`\]` escapes):
+ * - mode 0: neutralize `[`, `]`, and `` ` `` inside HTML/autolinks for link matching
+ * - mode 1: replace HTML/autolinks containing `[` or `]` with same-length `<a...a>` for `#maskSrc` / `linkInText`
+ * - mode 2: unescape `\[` and `\]` outside code spans and (when `skipHtml`) HTML/autolinks
+ */
+export function scanLinkSpans(
+  src: string,
+  ri: { code: RegExp; tag: RegExp; autolink: RegExp },
+  mode: 0 | 1 | 2,
+  skipHtml = true,
+): string {
+  if (mode === 2 ? !src.includes('\\') : (!src.includes('<') || !src.includes('['))) return src;
+  const stockCode = ri.code === origInGfm.code, doHtml = skipHtml && (mode < 2 || src.includes('<'));
+  let bt: BacktickState | null = null, hints: HtmlCloserHints | null = null, out = '', last = 0;
+  for (let i = 0; i < src.length; i++) {
+    const c = src.charCodeAt(i);
+    if (c === 92) {
+      const n = src[i + 1];
+      if (mode === 2 && (n === '[' || n === ']')) {
+        out += src.slice(last, i) + n;
+        last = ++i + 1;
+      } else if (mode < 2 || n === '\\' || n === '<') {
+        i++;
+      }
+    } else if (c === 96) {
+      const end = stockCode
+        ? findClosingBackticks(src, i, bt ??= [null, 0])
+        : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i;
+      if (end > i) i = end - 1;
+      else while (src.charCodeAt(i + 1) === 96) i++;
+    } else if (doHtml && c === 60) {
+      const len = matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]);
+      if (len) {
+        if (mode < 2) {
+          const seg = src.slice(i, i + len);
+          const rep = mode
+            ? (seg.includes('[') || seg.includes(']') ? '<' + 'a'.repeat(len - 2) + '>' : seg)
+            : seg.replace(HTML_LABEL_SPECIAL_RE, 'a');
+          if (rep !== seg) {
+            out += src.slice(last, i) + rep;
+            last = i + len;
+          }
+        }
+        i += len - 1;
+      }
+    }
   }
-  return openEnd - maxK;
+  return last ? out + src.slice(last) : src;
 }
