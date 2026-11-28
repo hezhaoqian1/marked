@@ -9,11 +9,9 @@ import {
   origBrBreaks,
   origBrNormal,
   origDelRDelim,
-  origEmStrongRDelimAst,
-  origEmStrongRDelimAstGfm,
-  origEmStrongRDelimAstPedantic,
-  origEmStrongRDelimUnd,
-  origEmStrongRDelimUndPedantic,
+  origEmStrongLDelim,
+  origEmStrongLDelimGfm,
+  origEmStrongLDelimPedantic,
   origGfmUrl,
   origInlineCode,
   origInlineTextBreaks,
@@ -29,6 +27,7 @@ import {
   canMatchTagAt,
   endEmStrongDelCloserScan,
   findClosingBackticks,
+  isBuiltInEmStrongRDelim,
   normalizeLabel,
 } from './helpers.ts';
 import type { BacktickState, HtmlCloserHints } from './helpers.ts';
@@ -39,14 +38,44 @@ const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
 const NOT_EMAIL_LOCAL_RE = /[^A-Za-z0-9._+-]/;
 const ESC_OR_TICKS_RE = /\\[\p{P}\p{S}]|`+/gu;
 
+function appendToBlockText(
+  lastToken: Tokens.Paragraph | Tokens.Text,
+  raw: string,
+  text: string,
+  inlineQueue: { src: string, tokens: Token[] }[],
+  popQueue?: boolean,
+): void {
+  lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + raw;
+  lastToken.text += '\n' + text;
+  if (popQueue) inlineQueue.pop();
+  inlineQueue.at(-1)!.src = lastToken.text;
+}
+
 function pushRawText(tokens: Token[], raw: string, escaped: boolean): void {
   const lastToken = tokens.at(-1);
-  if (lastToken?.type === 'text' && lastToken.escaped === escaped) {
+  if (lastToken?.type === 'text') {
     lastToken.raw += raw;
     lastToken.text += raw;
   } else {
     tokens.push({ type: 'text', raw, text: raw, escaped } as Tokens.Text);
   }
+}
+
+function clipToExtensionStart<P, R>(
+  lexer: _Lexer<P, R>,
+  src: string,
+  starts: ((this: { lexer: _Lexer<P, R> }, src: string) => number | void)[] | undefined,
+): string {
+  if (!starts) return src;
+  let startIndex = Infinity;
+  const tempSrc = src.slice(1);
+  starts.forEach((getStartIndex) => {
+    const tempStart = getStartIndex.call({ lexer }, tempSrc);
+    if (typeof tempStart === 'number' && tempStart >= 0) {
+      startIndex = Math.min(startIndex, tempStart);
+    }
+  });
+  return startIndex < Infinity ? src.substring(0, startIndex + 1) : src;
 }
 
 /**
@@ -106,6 +135,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     linkParenPossible: boolean;
     /** Pedantic per-line `)` bounds `[fullSrc, nextParen, lineStart, lineEnd]` for O(n) link scanning. */
     pedParenLine?: [string, number, number, number];
+    /** Unmatched `*`/`_` prefix length safe to emit as literal text on the stock inline path (P0-5). */
+    emSkip?: number;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -219,8 +250,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
+    const t = this.tokenizer;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
-      && this.tokenizer.paragraph === _Tokenizer.prototype.paragraph;
+      && t.paragraph === _Tokenizer.prototype.paragraph;
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -244,7 +276,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // newline
-      if (token = this.tokenizer.space(src)) {
+      if (token = t.space(src)) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (token.raw.length === 1 && lastToken !== undefined) {
@@ -258,70 +290,31 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // code
-      if (token = this.tokenizer.code(src)) {
+      if (token = t.code(src)) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         // An indented code block cannot interrupt a paragraph.
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
-          lastToken.text += '\n' + token.text;
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.text, this.inlineQueue);
         } else {
           tokens.push(token);
         }
         continue;
       }
 
-      // fences
-      if (token = this.tokenizer.fences(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // heading
-      if (token = this.tokenizer.heading(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // hr
-      if (token = this.tokenizer.hr(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // blockquote
-      if (token = this.tokenizer.blockquote(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // list
-      if (token = this.tokenizer.list(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // html
-      if (token = this.tokenizer.html(src)) {
+      // fences, heading, hr, blockquote, list, html
+      if (token = t.fences(src) || t.heading(src) || t.hr(src) || t.blockquote(src) || t.list(src) || t.html(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // def
-      if (token = this.tokenizer.def(src)) {
+      if (token = t.def(src)) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
-          lastToken.text += '\n' + token.raw;
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.raw, this.inlineQueue);
         } else {
           // The first definition of a label wins, but a later one still consumes its text
           if (!this.tokens.links[token.tag]) {
@@ -335,15 +328,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         continue;
       }
 
-      // table (gfm)
-      if (token = this.tokenizer.table(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // lheading
-      if (token = this.tokenizer.lheading(src)) {
+      // table (gfm), lheading
+      if (token = t.table(src) || t.lheading(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
@@ -351,31 +337,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       // top-level paragraph
       // prevent paragraph consuming extensions by clipping 'src' to extension start
-      let cutSrc = src;
-      if (this.options.extensions?.startBlock) {
-        let startIndex = Infinity;
-        const tempSrc = src.slice(1);
-        let tempStart;
-        this.options.extensions.startBlock.forEach((getStartIndex) => {
-          tempStart = getStartIndex.call({ lexer: this }, tempSrc);
-          if (typeof tempStart === 'number' && tempStart >= 0) {
-            startIndex = Math.min(startIndex, tempStart);
-          }
-        });
-        if (startIndex < Infinity && startIndex >= 0) {
-          cutSrc = src.substring(0, startIndex + 1);
-        }
-      }
-      if (this.state.top && (token = this.tokenizer.paragraph(cutSrc))) {
+      const cutSrc = clipToExtensionStart(this, src, this.options.extensions?.startBlock);
+      if (this.state.top && (token = t.paragraph(cutSrc))) {
         const lastToken = tokens.at(-1);
         // A table-shaped header rejected by the table tokenizer is still
         // paragraph continuation, not a new block. Keep custom paragraph
         // tokenizers' choice to emit separate paragraphs unchanged.
         if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
-          lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
-          lastToken.text += '\n' + token.text;
-          this.inlineQueue.pop();
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          appendToBlockText(lastToken as Tokens.Paragraph, token.raw, token.text, this.inlineQueue, true);
           lastParagraph = lastToken;
         } else {
           tokens.push(token);
@@ -387,14 +356,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // text
-      if (token = this.tokenizer.text(src)) {
+      if (token = t.text(src)) {
         src = src.substring(token.raw.length);
         const lastToken = tokens.at(-1);
         if (lastToken?.type === 'text') {
-          lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + token.raw;
-          lastToken.text += '\n' + token.text;
-          this.inlineQueue.pop();
-          this.inlineQueue.at(-1)!.src = lastToken.text;
+          appendToBlockText(lastToken as Tokens.Text, token.raw, token.text, this.inlineQueue, true);
         } else {
           tokens.push(token);
         }
@@ -505,14 +471,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
     const fullSrc = src;
     const t = this.tokenizer;
+    const st = this.state;
     const p = _Tokenizer.prototype;
     const ri = t.rules.inline;
     const ext = this.options.extensions;
     const rBr = ri.br;
     const rTxt = ri.text;
-    const rAst = ri.emStrongRDelimAst;
-    const rUnd = ri.emStrongRDelimUnd;
     const rDel = ri.delRDelim;
+    const rLDelim = ri.emStrongLDelim;
     const stockInline = !ext?.inline
       && !ext?.startInline
       && t.tag === p.tag && ri.tag === origTag
@@ -520,10 +486,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && t.br === p.br && (rBr === origBrNormal || rBr === origBrBreaks)
       && t.inlineText === p.inlineText && (rTxt === origInlineTextNormal || rTxt === origInlineTextGfm || rTxt === origInlineTextBreaks)
       && t.emStrong === p.emStrong && t.del === p.del
+      && (rLDelim === origEmStrongLDelim || rLDelim === origEmStrongLDelimGfm || rLDelim === origEmStrongLDelimPedantic)
       && t.autolink === p.autolink && ri.autolink === origAutolink
       && t.url === p.url && (ri.url === origGfmUrl || ri.url === origNoopTest)
-      && (rAst === origEmStrongRDelimAst || rAst === origEmStrongRDelimAstGfm || rAst === origEmStrongRDelimAstPedantic)
-      && (rUnd === origEmStrongRDelimUnd || rUnd === origEmStrongRDelimUndPedantic)
+      && isBuiltInEmStrongRDelim(ri.emStrongRDelimAst)
+      && isBuiltInEmStrongRDelim(ri.emStrongRDelimUnd, true)
       && (rDel === origDelRDelim || rDel === origNoopTest);
     const stockUrlGfm = stockInline && ri.url === origGfmUrl;
     const lastCode = fullSrc.charCodeAt(fullSrc.length - 1);
@@ -568,23 +535,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         continue;
       }
 
-      // escape
-      if (token = t.escape(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // tag
-      if ((!stockInline || (src.charCodeAt(0) === 60 && canMatchTagAt(fullSrc, pos, htmlHints ??= [-2, -2, -2, -2])))
-        && (token = t.tag(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // link
-      if (token = t.link(src)) {
+      // escape, tag, link
+      const firstCode = src.charCodeAt(0);
+      if (token = t.escape(src)
+        || ((!stockInline || (firstCode === 60 && canMatchTagAt(fullSrc, pos, htmlHints ??= [-2, -2, -2, -2]))) ? t.tag(src) : undefined)
+        || t.link(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
@@ -606,7 +561,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // #4099 follow-up: for a run of `*`, `_`, or `~` with no possible closer
       // anywhere ahead in maskedSrc, consume the whole run as literal text in
       // one step while preserving raw-block escaping state.
-      const firstCode = src.charCodeAt(0);
       if (stockInline && (firstCode === 42 || firstCode === 95 || firstCode === 126)) {
         const ch = firstCode === 42 ? '*' : (firstCode === 95 ? '_' : '~');
         const maskPos = maskedSrc.length - src.length;
@@ -616,7 +570,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (lastCloser <= maskPos) {
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstCode) runEnd++;
-          pushRawText(tokens, src.substring(0, runEnd), this.state.inRawBlock);
+          pushRawText(tokens, src.substring(0, runEnd), st.inRawBlock);
           src = src.substring(runEnd);
           prevChar = ch;
           keepPrevChar = true;
@@ -624,44 +578,20 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
       }
 
-      // em & strong
-      if (token = t.emStrong(src, maskedSrc, prevChar)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // code
-      if ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1))
-        && (token = t.codespan(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // br
-      if ((!stockInline || pos < trailingWsStart) && (token = t.br(src))) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // del (gfm)
-      if (token = t.del(src, maskedSrc, prevChar)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // autolink
-      if (token = t.autolink(src)) {
+      // em & strong, code, br, del (gfm), autolink
+      st.emSkip = 0;
+      if (token = t.emStrong(src, maskedSrc, prevChar)
+        || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) ? t.codespan(src) : undefined)
+        || ((!stockInline || pos < trailingWsStart) ? t.br(src) : undefined)
+        || t.del(src, maskedSrc, prevChar)
+        || t.autolink(src)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
       }
 
       // url (gfm)
-      if (!this.state.inLink) {
+      if (!st.inLink) {
         let canUrl = !stockUrlGfm;
         if (!canUrl) {
           const c0 = firstCode | 32;
@@ -686,26 +616,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       // text
+      if (stockInline && st.emSkip > 1) {
+        const skip = st.emSkip;
+        st.emSkip = 0;
+        pushRawText(tokens, src.substring(0, skip), st.inRawBlock);
+        src = src.substring(skip);
+        if (firstCode !== 95) {
+          prevChar = '*';
+        }
+        keepPrevChar = true;
+        continue;
+      }
       if (stockInline && pos >= trailingWsStart) {
-        pushRawText(tokens, src, this.state.inRawBlock);
+        pushRawText(tokens, src, st.inRawBlock);
         break;
       }
       // prevent inlineText consuming extensions by clipping 'src' to extension start
-      let cutSrc = src;
-      if (ext?.startInline) {
-        let startIndex = Infinity;
-        const tempSrc = src.slice(1);
-        let tempStart;
-        ext.startInline.forEach((getStartIndex) => {
-          tempStart = getStartIndex.call({ lexer: this }, tempSrc);
-          if (typeof tempStart === 'number' && tempStart >= 0) {
-            startIndex = Math.min(startIndex, tempStart);
-          }
-        });
-        if (startIndex < Infinity && startIndex >= 0) {
-          cutSrc = src.substring(0, startIndex + 1);
-        }
-      }
+      const cutSrc = clipToExtensionStart(this, src, ext?.startInline);
       if (token = t.inlineText(cutSrc)) {
         src = src.substring(token.raw.length);
         if (token.raw.slice(-1) !== '_') { // Track prevChar before string of ____ started

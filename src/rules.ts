@@ -465,7 +465,7 @@ const delLDelim = edit(/^~~?(?:((?!~)punct)|[^\s~])/, 'u')
 
 // Tilde delimiter patterns for strikethrough (similar to asterisk)
 const delRDelimCore =
-  '^[^~]+(?=[^~])' // Consume to delim
+  '[^~]+(?=[^~])' // Consume to delim
 + '|(?!~)punct(~~?)(?=[\\s]|$)' // (1) #~~ can only be a Right Delimiter
 + '|notPunctSpace(~~?)(?!~)(?=punctSpace|$)' // (2) a~~#, a~~ can only be a Right Delimiter
 + '|(?!~)punctSpace(~~?)(?=notPunctSpace)' // (3) #~~a, ~~a can only be Left Delimiter
@@ -712,6 +712,9 @@ export {
   inlineText as origInlineTextNormal,
   inlineTextGfm as origInlineTextGfm,
   inlineTextBreaks as origInlineTextBreaks,
+  emStrongLDelim as origEmStrongLDelim,
+  emStrongLDelimGfm as origEmStrongLDelimGfm,
+  emStrongLDelimPedantic as origEmStrongLDelimPedantic,
   emStrongRDelimAst as origEmStrongRDelimAst,
   emStrongRDelimAstGfm as origEmStrongRDelimAstGfm,
   emStrongRDelimAstPedantic as origEmStrongRDelimAstPedantic,

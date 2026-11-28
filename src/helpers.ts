@@ -1,4 +1,12 @@
-import { other } from './rules.ts';
+import {
+  other,
+  origDelRDelim,
+  origEmStrongRDelimAst,
+  origEmStrongRDelimAstGfm,
+  origEmStrongRDelimAstPedantic,
+  origEmStrongRDelimUnd,
+  origEmStrongRDelimUndPedantic,
+} from './rules.ts';
 
 /**
  * Helpers
@@ -328,22 +336,24 @@ export function findClosingBracket(str: string, b: string) {
   return -1;
 }
 
-interface LastPossibleEmStrongCloserIndex {
-  /** Last `*` run that can close emphasis or strong. `-1` if none. */
-  '*': number;
-  /** Last `_` run that can close emphasis or strong. `-1` if none. */
-  _: number;
-}
+/** Tuple `[pos, rStart, len, kind, mc]` for cached per-slot delimiter events. */
+type DelimIndex = [number[], number[], number[], number[], (Int32Array | undefined)[]];
 
 /**
- * Closer hints for one inline `maskedSrc`. Held only while that pass runs.
+ * Lazy closer hints and delimiter indices for one inline `maskedSrc`:
+ * `[maskedSrc, lastCloser[3], hasDbl[2], idx[3], reg[3]]`.
+ * Held only while that pass runs (#4099, P0-5).
  */
-interface EmStrongDelCloserHintFrame {
-  maskedSrc: string;
-  lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex;
-  /** Last `~` run that can close strikethrough. `-1` if none. */
-  lastPossibleDelCloserIndex: number;
-}
+type EmStrongDelCloserHintFrame = [
+  string,
+  [number, number, number],
+  number[],
+  (DelimIndex | undefined)[],
+  (RegExp | undefined)[],
+];
+
+const DELIMS = '*_~';
+const emStrongScanRegs = new WeakMap<RegExp, [RegExp, RegExp]>();
 
 /**
  * Hint stacks for inline passes currently running. Keyed by the tokenizer
@@ -353,55 +363,262 @@ interface EmStrongDelCloserHintFrame {
  */
 const emStrongDelCloserHintStacks = new WeakMap<object, EmStrongDelCloserHintFrame[]>();
 
-/**
- * Last indexes of `*` / `_` runs that can close emphasis or strong, and of
- * a `~` run that can close strikethrough.
- *
- * A run can close only when it is not preceded by ASCII whitespace or the
- * start of the string. The right-delim regexes accept a closer only in
- * groups 1, 2, 5, and 6, and each of those requires that predecessor. When
- * the opener's window has no such run, the regex scan cannot succeed.
- * Finding one only means "keep looking": CommonMark rules 9–10 and mid-run
- * openers are still applied in the loop (#4099).
- */
-function scanLastPossibleEmStrongDelClosers(src: string): EmStrongDelCloserHintFrame {
-  const lastPossibleEmStrongCloserIndex: LastPossibleEmStrongCloserIndex = { '*': -1, _: -1 };
-  let lastPossibleDelCloserIndex = -1;
-  const len = src.length;
-  for (let i = 0; i < len; i++) {
-    const ch = src[i];
-    if (ch !== '*' && ch !== '_' && ch !== '~') {
-      continue;
-    }
-    // A leading run has no predecessor, same as one after a line break.
-    const prev = i === 0 ? '\n' : src[i - 1];
-    let j = i + 1;
-    while (j < len && src[j] === ch) {
-      j++;
-    }
-    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r' && prev !== '\f') {
-      if (ch === '~') {
-        lastPossibleDelCloserIndex = i;
-      } else {
-        lastPossibleEmStrongCloserIndex[ch] = i;
-      }
-    }
-    i = j - 1;
+export function isBuiltInEmStrongRDelim(reg: RegExp, isUnd?: boolean): boolean {
+  return isUnd
+    ? (reg === origEmStrongRDelimUnd || reg === origEmStrongRDelimUndPedantic)
+    : (reg === origEmStrongRDelimAst || reg === origEmStrongRDelimAstGfm || reg === origEmStrongRDelimAstPedantic);
+}
+
+function getBuiltInEmStrongRegs(endReg: RegExp, slot: 0 | 1): [RegExp, RegExp] | undefined {
+  if (!isBuiltInEmStrongRDelim(endReg, slot === 1)) return;
+  let pair = emStrongScanRegs.get(endReg);
+  if (!pair) {
+    const src = endReg.source;
+    const bar = src.indexOf('|');
+    pair = [new RegExp(src.slice(bar + 1), 'gu'), new RegExp(src.slice(1, bar), 'y')];
+    emStrongScanRegs.set(endReg, pair);
   }
-  return {
-    maskedSrc: src,
-    lastPossibleEmStrongCloserIndex,
-    lastPossibleDelCloserIndex,
-  };
+  return pair;
 }
 
 /**
- * Scan `maskedSrc` once for the last `*` / `_` run that can close emphasis
- * or strong and the last `~` run that can close strikethrough.
+ * Backward scan for the last `*`, `_`, or `~` run in `src` that is not preceded
+ * by ASCII whitespace or the start of the string (#4099).
+ */
+function findLastPossibleCloserBackward(src: string, slot: 0 | 1 | 2): number {
+  const ch = DELIMS[slot];
+  const code = DELIMS.charCodeAt(slot);
+  let i = src.length - 1;
+  while (i > 0) {
+    i = src.lastIndexOf(ch, i);
+    if (i <= 0) return -1;
+    while (i > 0 && src.charCodeAt(i - 1) === code) i--;
+    if (i === 0) return -1;
+    const prev = src.charCodeAt(i - 1);
+    if (prev !== 32 && prev !== 9 && prev !== 10 && prev !== 13 && prev !== 12) return i;
+    i--;
+  }
+  return -1;
+}
+
+function getOrBuildDelimIndex(
+  frame: EmStrongDelCloserHintFrame,
+  slot: 0 | 1 | 2,
+  scanReg: RegExp,
+): DelimIndex {
+  let index = frame[3][slot];
+  if (!index || frame[4][slot] !== scanReg) {
+    const pos: number[] = [];
+    const rStart: number[] = [];
+    const len: number[] = [];
+    const kind: number[] = [];
+    const maskedSrc = frame[0];
+    scanReg.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = scanReg.exec(maskedSrc)) !== null) {
+      const rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
+      if (!rDelim) continue;
+      pos.push(match.index);
+      rStart.push(match.index + match[0].length - rDelim.length);
+      len.push(rDelim.length);
+      kind.push(match[3] || match[4] ? 0 : (match[5] || match[6] ? 2 : 1));
+    }
+    index = [pos, rStart, len, kind, []];
+    frame[3][slot] = index;
+    frame[4][slot] = scanReg;
+  }
+  return index;
+}
+
+function getMaxCloseable(index: DelimIndex, classId: number, isDel?: boolean): Int32Array {
+  let arr = index[4][classId];
+  if (arr) return arr;
+  const len = index[2];
+  const kind = index[3];
+  const m = len.length;
+  arr = new Int32Array(m + 1);
+  const skipMod = isDel || !classId ? -1 : 3 - (classId >> 2);
+  const openerCanClose = (classId & 2) !== 0;
+  const midRun = (classId & 1) !== 0;
+  const target = classId + 1;
+  let mc = 0;
+  for (let i = m - 1; i >= 0; i--) {
+    const rLen = len[i];
+    const k = kind[i];
+    if (isDel && rLen !== target) {
+      // ignore non-matching tilde run length
+    } else if (k === 0) {
+      mc = mc > rLen ? mc - rLen : 0;
+    } else if (skipMod !== -1 && (k === 2 || openerCanClose) && rLen % 3 === skipMod) {
+      if (midRun && k === 2) mc = 0;
+    } else {
+      mc += rLen;
+    }
+    arr[i] = mc;
+  }
+  index[4][classId] = arr;
+  return arr;
+}
+
+export function setEmSkip(
+  state: { emSkip?: number } | undefined,
+  maskedSrc: string,
+  start: number,
+  len: number,
+  code: number,
+  skip = len,
+): void {
+  if (!state || skip <= 1 || start < 0 || start + len > maskedSrc.length) return;
+  for (let i = 0; i < len; i++) {
+    if (maskedSrc.charCodeAt(start + i) !== code) return;
+  }
+  state.emSkip = skip;
+}
+
+/**
+ * Unified linear-time closer scan for both `emStrong` (`slot 0 | 1`) and `del`
+ * (`slot 2`), supporting both custom and built-in right-delimiter regexes (P0-5).
+ * Returns `[rawLen, rLength]` on match, or `undefined` on miss.
+ */
+export function scanDelimClose(
+  tokenizer: object,
+  maskedSrc: string,
+  srcStart: number,
+  slot: 0 | 1 | 2,
+  lLength: number,
+  endReg: RegExp,
+  runLength = 0,
+  openerCanClose = false,
+  midRun = false,
+  pedantic = false,
+  state?: { emSkip?: number },
+): [number, number] | undefined {
+  const top = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
+  const frame = top && top[0] === maskedSrc ? top : null;
+  const lastCloser = cachedLastCloser(tokenizer, maskedSrc, slot, frame);
+  const windowStart = srcStart + lLength;
+  if (lastCloser < windowStart) return;
+
+  const isDel = slot === 2;
+  const builtIn = isDel || srcStart < 0 ? undefined : getBuiltInEmStrongRegs(endReg, slot);
+  const scanReg = isDel
+    ? (srcStart >= 0 && endReg === origDelRDelim && lLength <= 2 ? endReg : undefined)
+    : builtIn?.[0];
+
+  let scanStart = windowStart;
+  if (builtIn) {
+    let hasDbl = frame ? frame[2][slot] : -1;
+    if (hasDbl < 0) {
+      hasDbl = maskedSrc.includes(slot ? '**' : '__') ? 1 : 0;
+      if (frame) frame[2][slot] = hasDbl;
+    }
+    if (hasDbl) {
+      builtIn[1].lastIndex = windowStart;
+      const orphan = builtIn[1].exec(maskedSrc);
+      if (orphan) scanStart += orphan[0].length;
+    }
+  }
+
+  let index = scanReg && frame && frame[4][slot] === scanReg ? frame[3][slot] : undefined;
+  let k = 0, delimTotal = lLength, midDelimTotal = 0, hops = 0, checkIndex = !!index;
+  const haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart);
+  const reg = scanReg ?? endReg;
+  const limit = scanReg ? lastCloser : lastCloser - windowStart;
+  const baseOffset = scanReg ? -srcStart : lLength;
+  if (!index) reg.lastIndex = scanReg ? scanStart : 0;
+
+  for (;;) {
+    if (checkIndex) {
+      checkIndex = false;
+      index ??= getOrBuildDelimIndex(frame!, slot, scanReg!);
+      const posArr = index[0];
+      let lo = 0, hi = posArr.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (posArr[mid] < scanStart) lo = mid + 1;
+        else hi = mid;
+      }
+      k = lo;
+      const rem = runLength % 3;
+      const classId = isDel ? lLength - 1 : (rem ? (rem << 2) | (openerCanClose ? 2 : 0) | (midRun ? 1 : 0) : 0);
+      if (lLength > getMaxCloseable(index, classId, isDel)[k]) {
+        if (!isDel && state && lLength > 1) {
+          const midClassId = pedantic ? 0 : (slot ? classId : (classId ? classId | 1 : 0));
+          setEmSkip(state, maskedSrc, srcStart, lLength, DELIMS.charCodeAt(slot), lLength - getMaxCloseable(index, midClassId)[k]);
+        }
+        return;
+      }
+      delimTotal = lLength;
+      midDelimTotal = 0;
+    }
+    let rLength: number, evKind: number, rStart: number;
+    if (index) {
+      if (k >= index[2].length) return;
+      rLength = index[2][k];
+      evKind = index[3][k];
+      rStart = index[1][k] - srcStart;
+      k++;
+    } else {
+      const match = reg.exec(haystack);
+      if (!match || match.index > limit) {
+        if (scanReg && frame && (lLength > 2 || maskedSrc.length >= 64)) {
+          checkIndex = true;
+          continue;
+        }
+        return;
+      }
+      const rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
+      if (!rDelim) continue;
+      if (scanReg && frame && ++hops > 16) {
+        checkIndex = true;
+        continue;
+      }
+      rLength = rDelim.length;
+      evKind = match[3] || match[4] ? 0 : (match[5] || match[6] ? 2 : 1);
+      rStart = baseOffset + match.index + match[0].length - rLength;
+    }
+    if (isDel && rLength !== lLength) continue;
+    if (evKind === 0) {
+      delimTotal += rLength;
+      continue;
+    }
+    if (!isDel && (evKind === 2 || openerCanClose) && runLength % 3 && !((runLength + rLength) % 3)) {
+      if (midRun && evKind === 2) {
+        if (!index && scanReg && frame && lLength > 2) {
+          checkIndex = true;
+          continue;
+        }
+        return;
+      }
+      midDelimTotal += rLength;
+      continue;
+    }
+    delimTotal -= rLength;
+    if (delimTotal > 0) continue;
+    rLength = Math.min(rLength, rLength + delimTotal + midDelimTotal);
+    return [rStart + rLength, rLength];
+  }
+}
+
+export function lastCodePoint(str: string, end: number): string {
+  if (end <= 0) return '';
+  return (str.charCodeAt(end - 1) & 0xfc00) === 0xdc00 && end > 1 && (str.charCodeAt(end - 2) & 0xfc00) === 0xd800
+    ? str.slice(end - 2, end)
+    : str[end - 1];
+}
+
+/**
+ * Push a lazy closer-hint frame for the current inline pass's `maskedSrc`.
  * `endEmStrongDelCloserScan` drops this frame when the inline pass ends.
  */
 export function beginEmStrongDelCloserScan(tokenizer: object, maskedSrc: string): void {
-  const frame = scanLastPossibleEmStrongDelClosers(maskedSrc);
+  const frame: EmStrongDelCloserHintFrame = [
+    maskedSrc,
+    [-2, -2, -2],
+    [-1, -1],
+    [],
+    [],
+  ];
   const stack = emStrongDelCloserHintStacks.get(tokenizer);
   if (stack) {
     stack.push(frame);
@@ -425,30 +642,34 @@ export function endEmStrongDelCloserScan(tokenizer: object): void {
   }
 }
 
+function cachedLastCloser(
+  tokenizer: object,
+  maskedSrc: string,
+  slot: 0 | 1 | 2,
+  frame: EmStrongDelCloserHintFrame | null = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1) ?? null,
+): number {
+  if (frame && frame[0] === maskedSrc) {
+    return frame[1][slot] === -2 ? (frame[1][slot] = findLastPossibleCloserBackward(maskedSrc, slot)) : frame[1][slot];
+  }
+  return findLastPossibleCloserBackward(maskedSrc, slot);
+}
+
 /**
  * Index in `maskedSrc` of the last `*` or `_` run that can close emphasis
- * or strong. Uses the active inline-pass scan when `maskedSrc` is that
- * pass's source; otherwise scans this string and discards the result.
+ * or strong. Uses the active inline-pass frame when `maskedSrc` matches;
+ * otherwise scans backward and discards the result.
  */
 export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedSrc: string, delim: '*' | '_'): number {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (frame && frame.maskedSrc === maskedSrc) {
-    return frame.lastPossibleEmStrongCloserIndex[delim];
-  }
-  return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleEmStrongCloserIndex[delim];
+  return cachedLastCloser(tokenizer, maskedSrc, delim === '*' ? 0 : 1);
 }
 
 /**
  * Index in `maskedSrc` of the last `~` run that can close strikethrough.
- * Uses the active inline-pass scan when `maskedSrc` is that pass's
- * source; otherwise scans this string and discards the result.
+ * Uses the active inline-pass frame when `maskedSrc` matches; otherwise
+ * scans backward and discards the result.
  */
 export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: string): number {
-  const frame = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1);
-  if (frame && frame.maskedSrc === maskedSrc) {
-    return frame.lastPossibleDelCloserIndex;
-  }
-  return scanLastPossibleEmStrongDelClosers(maskedSrc).lastPossibleDelCloserIndex;
+  return cachedLastCloser(tokenizer, maskedSrc, 2);
 }
 
 export function expandTabs(line: string, indent = 0) {

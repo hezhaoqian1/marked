@@ -768,8 +768,71 @@ describe('ReDoS time-complexity regression suite', () => {
         { sizes: [120, 240], maxMs: 80, maxRatio: 5.5 },
       );
     });
+
+    it('Commit #15 P0-5: keeps emStrong and del delimiter scans strictly O(n)', () => {
+      assertLinearScaling(
+        'p0-5-star-run',
+        (n) => '*'.repeat(n) + 'a*',
+        { sizes: [2000, 4000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-star-spaced',
+        (n) => '*a '.repeat(n) + 'a*',
+        { sizes: [1000, 2000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-strong-spaced-sgl',
+        (n) => '**a '.repeat(n) + 'a*',
+        { sizes: [1000, 2000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-strong-spaced-dbl',
+        (n) => '**a '.repeat(n) + 'a**',
+        { sizes: [1000, 2000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-under-spaced',
+        (n) => '_a '.repeat(n) + 'a_',
+        { sizes: [1000, 2000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-tilde-spaced',
+        (n) => '~a '.repeat(n) + 'a~',
+        { sizes: [1000, 2000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-dbl-tilde-sgl',
+        (n) => '~~a '.repeat(n) + 'a~',
+        { sizes: [1000, 2000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-sgl-tilde-dbl',
+        (n) => '~a '.repeat(n) + 'a~~',
+        { sizes: [1000, 2000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-alnum-under-run',
+        (n) => 'a' + '_'.repeat(n) + 'b_',
+        { sizes: [4000, 8000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-alnum-under-punct',
+        (n) => 'a' + '_'.repeat(n) + '!_',
+        { sizes: [4000, 8000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-alnum-star-punct',
+        (n) => 'a' + '*'.repeat(n) + '!*',
+        { sizes: [4000, 8000], maxMs: 40, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p0-5-alnum-under-pedantic',
+        (n) => 'a' + '_'.repeat(n) + 'b_',
+        { sizes: [4000, 8000], options: PEDANTIC, maxMs: 40, maxRatio: 2.9 },
+      );
+    });
   });
 
-  // Strict O(n) regression tests for P0-5, P1-3, P1-4, and P1-6 will be
-  // appended here as each remaining core fix lands in src/.
+  // Strict O(n) regression tests for P1-3, P1-4, and P1-6 will be appended
+  // here as each remaining core fix lands in src/.
 });
