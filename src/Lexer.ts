@@ -22,8 +22,7 @@ import {
 } from './rules.ts';
 import {
   beginEmStrongDelCloserScan,
-  cachedLastPossibleDelCloserIndex,
-  cachedLastPossibleEmStrongCloserIndex,
+  cachedLastCloser,
   canMatchTagAt,
   endEmStrongDelCloserScan,
   findClosingBackticks,
@@ -562,17 +561,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // anywhere ahead in maskedSrc, consume the whole run as literal text in
       // one step while preserving raw-block escaping state.
       if (stockInline && (firstCode === 42 || firstCode === 95 || firstCode === 126)) {
-        const ch = firstCode === 42 ? '*' : (firstCode === 95 ? '_' : '~');
+        const slot: 0 | 1 | 2 = firstCode === 42 ? 0 : (firstCode === 95 ? 1 : 2);
         const maskPos = maskedSrc.length - src.length;
-        const lastCloser = ch === '~'
-          ? cachedLastPossibleDelCloserIndex(t, maskedSrc)
-          : cachedLastPossibleEmStrongCloserIndex(t, maskedSrc, ch);
-        if (lastCloser <= maskPos) {
+        if (cachedLastCloser(t, maskedSrc, slot) <= maskPos) {
           let runEnd = 1;
           while (runEnd < src.length && src.charCodeAt(runEnd) === firstCode) runEnd++;
+          prevChar = src[0];
           pushRawText(tokens, src.substring(0, runEnd), st.inRawBlock);
           src = src.substring(runEnd);
-          prevChar = ch;
           keepPrevChar = true;
           continue;
         }

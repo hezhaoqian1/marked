@@ -341,15 +341,18 @@ type DelimIndex = [number[], number[], number[], number[], (Int32Array | undefin
 
 /**
  * Lazy closer hints and delimiter indices for one inline `maskedSrc`:
- * `[maskedSrc, lastCloser[3], hasDbl[2], idx[3], reg[3]]`.
+ * `[maskedSrc, lastAst, lastUnd, lastDel, hasDblUnd, hasDblAst, idx?, reg?]`.
  * Held only while that pass runs (#4099, P0-5).
  */
 type EmStrongDelCloserHintFrame = [
   string,
-  [number, number, number],
-  number[],
-  (DelimIndex | undefined)[],
-  (RegExp | undefined)[],
+  number,
+  number,
+  number,
+  number,
+  number,
+  (DelimIndex | undefined)[]?,
+  (RegExp | undefined)[]?,
 ];
 
 const DELIMS = '*_~';
@@ -401,13 +404,23 @@ function findLastPossibleCloserBackward(src: string, slot: 0 | 1 | 2): number {
   return -1;
 }
 
+function readDelimMatch(match: RegExpExecArray): string | undefined {
+  return match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
+}
+
+function readDelimKind(match: RegExpExecArray): number {
+  return match[3] || match[4] ? 0 : (match[5] || match[6] ? 2 : 1);
+}
+
 function getOrBuildDelimIndex(
   frame: EmStrongDelCloserHintFrame,
   slot: 0 | 1 | 2,
   scanReg: RegExp,
 ): DelimIndex {
-  let index = frame[3][slot];
-  if (!index || frame[4][slot] !== scanReg) {
+  const idxs = frame[6] ??= [];
+  const regs = frame[7] ??= [];
+  let index = idxs[slot];
+  if (!index || regs[slot] !== scanReg) {
     const pos: number[] = [];
     const rStart: number[] = [];
     const len: number[] = [];
@@ -416,16 +429,16 @@ function getOrBuildDelimIndex(
     scanReg.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = scanReg.exec(maskedSrc)) !== null) {
-      const rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
+      const rDelim = readDelimMatch(match);
       if (!rDelim) continue;
       pos.push(match.index);
       rStart.push(match.index + match[0].length - rDelim.length);
       len.push(rDelim.length);
-      kind.push(match[3] || match[4] ? 0 : (match[5] || match[6] ? 2 : 1));
+      kind.push(readDelimKind(match));
     }
     index = [pos, rStart, len, kind, []];
-    frame[3][slot] = index;
-    frame[4][slot] = scanReg;
+    idxs[slot] = index;
+    regs[slot] = scanReg;
   }
   return index;
 }
@@ -507,10 +520,11 @@ export function scanDelimClose(
 
   let scanStart = windowStart;
   if (builtIn) {
-    let hasDbl = frame ? frame[2][slot] : -1;
+    const dSlot = (slot + 4) as 4 | 5;
+    let hasDbl = frame ? frame[dSlot] : -1;
     if (hasDbl < 0) {
       hasDbl = maskedSrc.includes(slot ? '**' : '__') ? 1 : 0;
-      if (frame) frame[2][slot] = hasDbl;
+      if (frame) frame[dSlot] = hasDbl;
     }
     if (hasDbl) {
       builtIn[1].lastIndex = windowStart;
@@ -519,7 +533,7 @@ export function scanDelimClose(
     }
   }
 
-  let index = scanReg && frame && frame[4][slot] === scanReg ? frame[3][slot] : undefined;
+  let index = scanReg && frame && frame[7]?.[slot] === scanReg ? frame[6]?.[slot] : undefined;
   let k = 0, delimTotal = lLength, midDelimTotal = 0, hops = 0, checkIndex = !!index;
   const haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart);
   const reg = scanReg ?? endReg;
@@ -567,14 +581,14 @@ export function scanDelimClose(
         }
         return;
       }
-      const rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
+      const rDelim = readDelimMatch(match);
       if (!rDelim) continue;
       if (scanReg && frame && ++hops > 16) {
         checkIndex = true;
         continue;
       }
       rLength = rDelim.length;
-      evKind = match[3] || match[4] ? 0 : (match[5] || match[6] ? 2 : 1);
+      evKind = readDelimKind(match);
       rStart = baseOffset + match.index + match[0].length - rLength;
     }
     if (isDel && rLength !== lLength) continue;
@@ -612,13 +626,7 @@ export function lastCodePoint(str: string, end: number): string {
  * `endEmStrongDelCloserScan` drops this frame when the inline pass ends.
  */
 export function beginEmStrongDelCloserScan(tokenizer: object, maskedSrc: string): void {
-  const frame: EmStrongDelCloserHintFrame = [
-    maskedSrc,
-    [-2, -2, -2],
-    [-1, -1],
-    [],
-    [],
-  ];
+  const frame: EmStrongDelCloserHintFrame = [maskedSrc, -2, -2, -2, -1, -1];
   const stack = emStrongDelCloserHintStacks.get(tokenizer);
   if (stack) {
     stack.push(frame);
@@ -642,34 +650,22 @@ export function endEmStrongDelCloserScan(tokenizer: object): void {
   }
 }
 
-function cachedLastCloser(
+/**
+ * Index in `maskedSrc` of the last `*`, `_`, or `~` run that can close
+ * emphasis, strong, or strikethrough. Uses the active inline-pass frame when
+ * `maskedSrc` matches; otherwise scans backward and discards the result.
+ */
+export function cachedLastCloser(
   tokenizer: object,
   maskedSrc: string,
   slot: 0 | 1 | 2,
   frame: EmStrongDelCloserHintFrame | null = emStrongDelCloserHintStacks.get(tokenizer)?.at(-1) ?? null,
 ): number {
   if (frame && frame[0] === maskedSrc) {
-    return frame[1][slot] === -2 ? (frame[1][slot] = findLastPossibleCloserBackward(maskedSrc, slot)) : frame[1][slot];
+    const i = (slot + 1) as 1 | 2 | 3;
+    return frame[i] === -2 ? (frame[i] = findLastPossibleCloserBackward(maskedSrc, slot)) : frame[i];
   }
   return findLastPossibleCloserBackward(maskedSrc, slot);
-}
-
-/**
- * Index in `maskedSrc` of the last `*` or `_` run that can close emphasis
- * or strong. Uses the active inline-pass frame when `maskedSrc` matches;
- * otherwise scans backward and discards the result.
- */
-export function cachedLastPossibleEmStrongCloserIndex(tokenizer: object, maskedSrc: string, delim: '*' | '_'): number {
-  return cachedLastCloser(tokenizer, maskedSrc, delim === '*' ? 0 : 1);
-}
-
-/**
- * Index in `maskedSrc` of the last `~` run that can close strikethrough.
- * Uses the active inline-pass frame when `maskedSrc` matches; otherwise
- * scans backward and discards the result.
- */
-export function cachedLastPossibleDelCloserIndex(tokenizer: object, maskedSrc: string): number {
-  return cachedLastCloser(tokenizer, maskedSrc, 2);
 }
 
 export function expandTabs(line: string, indent = 0) {
