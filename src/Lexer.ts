@@ -21,6 +21,7 @@ import {
   origLheading,
   origLheadingGfm,
   origNoopTest,
+  origPedanticParagraph,
   origTag,
 } from './rules.ts';
 import {
@@ -46,6 +47,8 @@ const IS_TOK: number[] = [];
 for (const c of '\\<![*_`~') IS_TOK[c.charCodeAt(0)] = 1;
 const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
 const lhSep: (RegExp | undefined)[] = [];
+let pedNoLh: RegExp | undefined;
+let lhLead: RegExp | undefined;
 function nextMatch(re: RegExp, s: string, p: number, c: number): number {
   if (c >= p) return c;
   re.lastIndex = p;
@@ -291,21 +294,26 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // list items and block quotes lex their contents with a nested call, so
     // restore the outer last token when it returns
     const outerLastToken = this.state.lastToken;
-    if (this.options.pedantic) {
+    const ped = this.options.pedantic;
+    if (ped) {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
 
     const fullSrc = src;
     let nextSetext = -1;
     let nextBlank = -1;
+    let pedEnd = -1;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
     const ext = this.options.extensions;
     const t = this.tokenizer;
-    const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
-      && t.paragraph === _Tokenizer.prototype.paragraph;
+    const stockPara = t.paragraph === _Tokenizer.prototype.paragraph;
+    const mergeAdjacentParagraphs = this.options.gfm && !ped && stockPara;
     const stockLheading = t.lheading === _Tokenizer.prototype.lheading
       && (t.rules.block.lheading === origLheading || t.rules.block.lheading === origLheadingGfm);
+    const hasSetext = (p: number, r: RegExp): boolean =>
+      (nextSetext = nextMatch(SETEXT_RE, fullSrc, p, nextSetext)) < Infinity
+      && (nextBlank = nextMatch(getLhSep(r), fullSrc, p, nextBlank)) >= nextSetext;
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -379,11 +387,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // table (gfm), lheading
       const pos = fullSrc.length - src.length;
       if (token = t.table(src)
-        || ((!stockLheading
-          || ((nextSetext = nextMatch(SETEXT_RE, fullSrc, pos, nextSetext)) < Infinity
-            && (nextBlank = nextMatch(getLhSep(t.rules.block.lheading), fullSrc, pos, nextBlank)) >= nextSetext))
-          ? t.lheading(src)
-          : undefined)) {
+        || ((!stockLheading || hasSetext(pos, t.rules.block.lheading)) ? t.lheading(src) : undefined)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;
@@ -392,7 +396,38 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // top-level paragraph
       // prevent paragraph consuming extensions by clipping 'src' to extension start
       const cutSrc = clipToExtensionStart(this, src, ext?.startBlock);
-      if (this.state.top && (token = t.paragraph(cutSrc))) {
+      if (this.state.top) {
+        if (ped && stockPara && t.rules.block.paragraph === origPedanticParagraph && cutSrc === src) {
+          if (pos >= pedEnd) {
+            const cap = (pedNoLh ??= new RegExp(origPedanticParagraph.source.replace('|' + origLheading.source.slice(1), ''))).exec(src);
+            pedEnd = cap ? pos + cap[0].length : pos;
+          }
+          if (pedEnd > pos) {
+            let end = pedEnd;
+            let q = fullSrc.indexOf('\n', pos) + 1;
+            if (q > 0 && q < end) {
+              const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
+              while (q > 0 && q < end) {
+                const hit = hasSetext(q, origLheading);
+                if (nextSetext === Infinity) break;
+                if (hit) {
+                  leadRe.lastIndex = q;
+                  if (!leadRe.test(fullSrc)) {
+                    end = q - 1;
+                    break;
+                  }
+                }
+                q = fullSrc.indexOf('\n', hit ? q : nextBlank) + 1;
+              }
+            }
+            const raw = fullSrc.slice(pos, end);
+            token = { type: 'paragraph', raw, text: raw, tokens: this.inline(raw) };
+          }
+        } else {
+          token = t.paragraph(cutSrc);
+        }
+      }
+      if (token) {
         const lastToken = tokens.at(-1);
         // A table-shaped header rejected by the table tokenizer is still
         // paragraph continuation, not a new block. Keep custom paragraph

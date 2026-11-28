@@ -24,11 +24,9 @@ import {
   origHrRegex,
   origHtmlInterrupt,
   origInlineCode,
-  origLheading,
   origList,
   origNestedBlockMarker,
   origPedanticLink,
-  origPedanticParagraph,
   origTable,
   origTag,
 } from './rules.ts';
@@ -38,11 +36,9 @@ import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
 const PED_LINE_BREAK_RE = /[\n\r\u2028\u2029]/g;
-const PED_SETEXT_RE = /\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/;
 const BQ_STRIP_ONE = /^ {0,3}> ?/;
 let htmlInterruptY: RegExp | undefined;
 let pedLabelOpen: RegExp | undefined;
-let pedParaNoLheading: RegExp | undefined;
 
 type LinePuller = (index: number) => boolean;
 
@@ -366,8 +362,26 @@ function isHrLine(str: string, maxSpaces: number, lineEnd?: number): boolean {
   return count >= 3;
 }
 
+function isBlockHr(line: string, rules: Rules, useFastBlockHr: boolean): boolean {
+  return useFastBlockHr ? isHrLine(line, 3) : rules.block.hr.test(line);
+}
+
+function appendListRaw(listToken: Tokens.List, lastItem: Tokens.ListItem, rawStr: string, textStr = rawStr): void {
+  lastItem.raw += '\n' + rawStr;
+  lastItem.text += '\n' + textStr;
+  listToken.raw += '\n' + rawStr;
+}
+
 function expandLeadingTabs(line: string, rules: Rules, indent = 0): string {
   return line.includes('\t') ? line.replace(rules.other.leadingSpaceTab, ws => expandTabs(ws, indent)) : line;
+}
+
+function normListLine(raw: string, rules: Rules, pedantic: boolean): [string, string] {
+  if (pedantic) {
+    const s = raw.replace(rules.other.listReplaceNesting, '  ');
+    return [s, s];
+  }
+  return [raw, expandLeadingTabs(raw, rules)];
 }
 
 function parseTableHeader(row1: string, row2: string, ro: Rules['other']): [string[], string[]] | undefined {
@@ -473,10 +487,9 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockH
   const c = line.charCodeAt(pos);
   if (c === 35) return rules.other.headingBeginRegex(4).test(line); // #
   if (c === 42 || c === 45) { // * -
-    return (useFastBlockHr ? isHrLine(line, 3) : rules.block.hr.test(line))
-      || rules.other.blockquoteListItemStart.test(line);
+    return isBlockHr(line, rules, useFastBlockHr) || rules.other.blockquoteListItemStart.test(line);
   }
-  if (c === 95) return useFastBlockHr ? isHrLine(line, 3) : rules.block.hr.test(line); // _
+  if (c === 95) return isBlockHr(line, rules, useFastBlockHr); // _
   if (c === 43 || (c >= 48 && c <= 57)) return rules.other.blockquoteListItemStart.test(line); // + 0-9
   if (c === 96 || c === 126) return rules.other.blockquoteFenceOpen.test(line); // ` ~
   if (c === 60) { // <
@@ -638,7 +651,7 @@ function canLazyContinueList(
     const lastBlockLine = line.replace(rules.other.nestedContainerMarkers, '');
     if (rules.block.fences.test(lastBlockLine)
       || rules.block.heading.test(lastBlockLine)
-      || (m[8] ? isHrLine(lastBlockLine, 3) : rules.block.hr.test(lastBlockLine))) {
+      || isBlockHr(lastBlockLine, rules, m[8])) {
       return false;
     }
   }
@@ -1158,9 +1171,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           lineIsLazy: false,
         };
       }
-      const rawLast = lastItem.raw.slice(lastNl + 1);
-      const nextLast = pedantic ? rawLast.replace(ro.listReplaceNesting, '  ') : rawLast;
-      const noTabs = pedantic ? nextLast : expandLeadingTabs(nextLast, this.rules);
+      const [nextLast, noTabs] = normListLine(lastItem.raw.slice(lastNl + 1), this.rules, pedantic);
       return {
         line: noTabs.slice(itemIndent),
         blankLine: !nextLast.trim(),
@@ -1176,8 +1187,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       if (isBqLineInterrupted(firstRaw, stripDepth, this.rules, useFastBlockHr)) {
         break;
       }
-      const firstNext = pedantic ? firstRaw.replace(ro.listReplaceNesting, '  ') : firstRaw;
-      const firstNoTabs = pedantic ? firstNext : expandLeadingTabs(firstNext, this.rules);
+      const [firstNext, firstNoTabs] = normListLine(firstRaw, this.rules, pedantic);
 
       if (endsListItem(firstNext, matchers, true)) {
         break;
@@ -1206,8 +1216,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           if (isBqLineInterrupted(rawLine, stripDepth, this.rules, useFastBlockHr)) {
             break;
           }
-          const nextLine = pedantic ? rawLine.replace(ro.listReplaceNesting, '  ') : rawLine;
-          const nextLineWithoutTabs = pedantic ? nextLine : expandLeadingTabs(nextLine, this.rules);
+          const [nextLine, nextLineWithoutTabs] = normListLine(rawLine, this.rules, pedantic);
 
           if (endsListItem(nextLine, matchers, true)) {
             break;
@@ -1247,9 +1256,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (dedentedLines.length > 0) {
           this.#appendDedentedLinesToItem(listToken, lastItem, dedentedLines);
         }
-        lastItem.raw += '\n' + consumedRawStr;
-        lastItem.text += '\n' + dedentedStr;
-        listToken.raw += '\n' + consumedRawStr;
+        appendListRaw(listToken, lastItem, consumedRawStr, dedentedStr);
         continue;
       }
 
@@ -1290,10 +1297,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (nextIdx === idx) {
           break;
         }
-        const consumedRaw = joinStrippedLines(lines, idx, nextIdx, stripDepth, this.rules);
-        lastItem.raw += '\n' + consumedRaw;
-        lastItem.text += '\n' + consumedRaw;
-        listToken.raw += '\n' + consumedRaw;
+        appendListRaw(listToken, lastItem, joinStrippedLines(lines, idx, nextIdx, stripDepth, this.rules));
         idx = nextIdx;
         continue;
       }
@@ -1359,9 +1363,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         lastInline.src += '\n' + addedTextStr;
       }
 
-      lastItem.raw += '\n' + addedRawStr;
-      lastItem.text += '\n' + addedTextStr;
-      listToken.raw += '\n' + addedRawStr;
+      appendListRaw(listToken, lastItem, addedRawStr, addedTextStr);
     }
 
     return idx;
@@ -1557,16 +1559,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           // Check if following lines should be included in List Item
           while (src) {
             const rawLine = firstLineOf(src);
-            let nextLineWithoutTabs;
-            nextLine = rawLine;
-
-            // Re-align to follow commonmark nesting rules
-            if (pedantic) {
-              nextLine = nextLine.replace(ro.listReplaceNesting, '  ');
-              nextLineWithoutTabs = nextLine;
-            } else {
-              nextLineWithoutTabs = expandLeadingTabs(nextLine, this.rules);
-            }
+            const [normNext, nextLineWithoutTabs] = normListLine(rawLine, this.rules, pedantic);
+            nextLine = normNext;
 
             if (endsListItem(nextLine, matchers, true)) {
               break;
@@ -1796,11 +1790,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   paragraph(src: string): Tokens.Paragraph | undefined {
-    const cap = (this.options.pedantic
-      && this.rules.block.paragraph === origPedanticParagraph
-      && !PED_SETEXT_RE.test(src)
-      ? pedParaNoLheading ??= new RegExp(origPedanticParagraph.source.replace('|' + origLheading.source.slice(1), ''))
-      : this.rules.block.paragraph).exec(src);
+    const cap = this.rules.block.paragraph.exec(src);
     if (cap) {
       const text = cap[1].charAt(cap[1].length - 1) === '\n'
         ? cap[1].slice(0, -1)

@@ -706,20 +706,45 @@ describe('Commit #19 inline plain-span, FAST_TEXT_RE, tab-skip, and Parser guard
       mixRules.text = origText;
     }
 
-    // Parser.parse must reject prototype keys (constructor, toString, __proto__) as unknown tokens
+    // Parser.parse and Parser.parseInline must reject prototype keys as unknown tokens
     const parser = new Parser(DEFAULT_GFM);
     for (const badType of ['constructor', 'toString', 'valueOf', '__proto__', 'unknown_xyz']) {
       assert.throws(() => parser.parse([{ type: badType, raw: '' }]), /Token with .* type was not found/);
+      assert.throws(() => parser.parseInline([{ type: badType, raw: '' }]), /Token with .* type was not found/);
     }
+    assert.throws(() => parser.parse([{ type: 'escape', raw: '\\*', text: '*' }]), /Token with "escape" type was not found/);
+    assert.strictEqual(parser.parseInline([{ type: 'escape', raw: '\\*', text: '*' }]), '*');
     const silentParser = new Parser({ ...DEFAULT_GFM, silent: true });
     const origErr = console.error;
     const errs = [];
     console.error = (msg) => errs.push(msg);
     try {
       assert.strictEqual(silentParser.parse([{ type: 'constructor', raw: '' }]), '');
-      assert.strictEqual(errs.length, 1);
+      assert.strictEqual(silentParser.parseInline([{ type: 'constructor', raw: '' }]), '');
+      assert.strictEqual(errs.length, 2);
     } finally {
       console.error = origErr;
+    }
+
+    // Commit #20: Pedantic P1-4 closer-bypass parity & live rules.block.paragraph mutation
+    const ped = new Marked(PEDANTIC);
+    assert.strictEqual(ped.parse('a\n<div>\nb\n---'), '<p>a\n<div></p>\n<h2>b</h2>\n');
+    assert.strictEqual(ped.parse('a\n2. x\nb\n---'), '<p>a\n2. x</p>\n<h2>b</h2>\n');
+    assert.strictEqual(ped.parse('a\n    code\nb\n---'), '<p>a\n    code</p>\n<h2>b</h2>\n');
+    assert.strictEqual(ped.parse('a\n```\nb\n---'), '<p>a\n```</p>\n<h2>b</h2>\n');
+    assert.strictEqual(ped.parse('a\n\u00a0\nb\n---'), '<p>a</p>\n<p>\u00a0</p>\n<h2>b</h2>\n');
+    assert.strictEqual(ped.parse('0\n0\nb\n---'), '<p>0</p>\n<p>0</p>\n<h2>b</h2>\n');
+
+    const lxPed = new Lexer(PEDANTIC);
+    const pedRules = lxPed.options.tokenizer.rules.block;
+    const origPedPara = pedRules.paragraph;
+    try {
+      pedRules.paragraph = /^(CUSTOM)/;
+      const toks = lxPed.lex('CUSTOM');
+      assert.strictEqual(toks[0]?.type, 'paragraph');
+      assert.strictEqual(toks[0]?.text, 'CUSTOM');
+    } finally {
+      pedRules.paragraph = origPedPara;
     }
   });
 });

@@ -916,10 +916,95 @@ describe('ReDoS time-complexity regression suite', () => {
         { sizes: [1000, 2000], maxMs: 60, maxRatio: 2.9 },
       );
 
-      // P1-4 base: pedantic multiline paragraph without setext underlines
+      // P1-4 base + all pedantic closer-bypass variants (Commit #20)
       assertLinearScaling(
         'p1-4-pedantic-para-lheading',
         (n) => 'a\n'.repeat(n),
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-blank-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '\n\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-multipara-closer-bypass',
+        (n) => 'a\n\n'.repeat(n) + 'b\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-hash-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '# h\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-hr-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '***\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-bq-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '> q\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-html-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '<div>\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-ol-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '2. x\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-fence-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '```\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-ul-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '- x\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-nbsp-closer-bypass',
+        (n) => 'a\n'.repeat(n) + '\u00a0\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-u2028-closer-bypass',
+        (n) => 'a\n'.repeat(n) + 'x\u2028\nb\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-digit-lead-bypass',
+        (n) => '0\n'.repeat(n) + 'b\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-space-lead-bypass',
+        (n) => ' a\n'.repeat(n) + 'b\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-star-lead-bypass',
+        (n) => '*a\n'.repeat(n) + 'b\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-plain-setext-tail',
+        (n) => 'a\n'.repeat(n) + 'b\n---\n',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-repeated-heading',
+        (n) => 'a\n# h\n'.repeat(n),
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'p1-4-pedantic-repeated-hr',
+        (n) => 'a\n***\n'.repeat(n),
         { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
       );
     });

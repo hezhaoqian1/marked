@@ -87,18 +87,8 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
 
     // An empty code block has no content, so it must not gain a newline.
     const code = text ? (text.charCodeAt(text.length - 1) === 10 /* \n */ ? text : text + '\n') : '';
-
-    if (!langString) {
-      return '<pre><code>'
-        + (escaped ? code : escapeHtmlEntities(code, true))
-        + '</code></pre>\n' as RendererOutput;
-    }
-
-    return '<pre><code class="language-'
-      + escapeHtmlEntities(langString)
-      + '">'
-      + (escaped ? code : escapeHtmlEntities(code, true))
-      + '</code></pre>\n' as RendererOutput;
+    const body = escaped ? code : escapeHtmlEntities(code, true);
+    return `<pre><code${langString ? ` class="language-${escapeHtmlEntities(langString)}"` : ''}>${body}</code></pre>\n` as RendererOutput;
   }
 
   blockquote({ tokens }: Tokens.Blockquote): RendererOutput {
@@ -123,18 +113,12 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   list(token: Tokens.List): RendererOutput {
-    const ordered = token.ordered;
-    const start = token.start;
-
     let body = '';
     for (let j = 0; j < token.items.length; j++) {
-      const item = token.items[j];
-      body += this.listitem(item);
+      body += this.listitem(token.items[j]);
     }
-
-    const type = ordered ? 'ol' : 'ul';
-    const startAttr = (ordered && start !== 1) ? (' start="' + start + '"') : '';
-    return '<' + type + startAttr + '>\n' + body + '</' + type + '>\n' as RendererOutput;
+    const type = token.ordered ? 'ol' : 'ul';
+    return `<${type}${token.ordered && token.start !== 1 ? ` start="${token.start}"` : ''}>\n${body}</${type}>\n` as RendererOutput;
   }
 
   listitem(item: Tokens.ListItem): RendererOutput {
@@ -142,9 +126,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   checkbox({ checked }: Tokens.Checkbox): RendererOutput {
-    return '<input '
-      + (checked ? 'checked="" ' : '')
-      + 'disabled="" type="checkbox"> ' as RendererOutput;
+    return `<input ${checked ? 'checked="" ' : ''}disabled="" type="checkbox"> ` as RendererOutput;
   }
 
   paragraph({ tokens }: Tokens.Paragraph): RendererOutput {
@@ -152,34 +134,22 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   table(token: Tokens.Table): RendererOutput {
-    let header = '';
-
-    // header
     let cell = '';
     for (let j = 0; j < token.header.length; j++) {
       cell += this.tablecell(token.header[j]);
     }
-    header += this.tablerow({ text: cell as ParserOutput });
+    const header = this.tablerow({ text: cell as ParserOutput });
 
     let body = '';
     for (let j = 0; j < token.rows.length; j++) {
       const row = token.rows[j];
-
       cell = '';
       for (let k = 0; k < row.length; k++) {
         cell += this.tablecell(row[k]);
       }
-
       body += this.tablerow({ text: cell as ParserOutput });
     }
-    if (body) body = `<tbody>${body}</tbody>`;
-
-    return '<table>\n'
-      + '<thead>\n'
-      + header
-      + '</thead>\n'
-      + body
-      + '</table>\n' as RendererOutput;
+    return `<table>\n<thead>\n${header}</thead>\n${body ? `<tbody>${body}</tbody>` : ''}</table>\n` as RendererOutput;
   }
 
   tablerow({ text }: Tokens.TableRow<ParserOutput>): RendererOutput {
@@ -187,12 +157,8 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   tablecell(token: Tokens.TableCell): RendererOutput {
-    const content = this.parser.parseInline(token.tokens);
     const type = token.header ? 'th' : 'td';
-    const tag = token.align
-      ? `<${type} align="${token.align}">`
-      : `<${type}>`;
-    return tag + content + `</${type}>\n` as RendererOutput;
+    return `<${type}${token.align ? ` align="${token.align}"` : ''}>${this.parser.parseInline(token.tokens)}</${type}>\n` as RendererOutput;
   }
 
   /**
@@ -229,12 +195,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
       return parsedText as RendererOutput;
     }
     href = escapeHtmlEntities(cleanHref, autolink);
-    let out = '<a href="' + href + '"';
-    if (title) {
-      out += ' title="' + (escapeHtmlEntities(title)) + '"';
-    }
-    out += '>' + parsedText + '</a>';
-    return out as RendererOutput;
+    return `<a href="${href}"${title ? ` title="${escapeHtmlEntities(title)}"` : ''}>${parsedText}</a>` as RendererOutput;
   }
 
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
@@ -245,14 +206,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     if (cleanHref === null) {
       return escapeHtmlEntities(text) as RendererOutput;
     }
-    href = cleanHref;
-
-    let out = `<img src="${escapeHtmlEntities(href)}" alt="${escapeHtmlEntities(text)}"`;
-    if (title) {
-      out += ` title="${escapeHtmlEntities(title)}"`;
-    }
-    out += '>';
-    return out as RendererOutput;
+    return `<img src="${escapeHtmlEntities(cleanHref)}" alt="${escapeHtmlEntities(text)}"${title ? ` title="${escapeHtmlEntities(title)}"` : ''}>` as RendererOutput;
   }
 
   text(token: Tokens.Text | Tokens.Escape): RendererOutput {

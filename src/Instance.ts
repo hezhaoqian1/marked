@@ -12,7 +12,6 @@ import type { Token, Tokens, TokensList } from './Tokens.ts';
 export type MaybePromise = void | Promise<void>;
 
 type UnknownFunction = (...args: unknown[]) => unknown;
-type GenericRendererFunction<RendererOutput> = (...args: unknown[]) => RendererOutput | false;
 
 /**
  * Append value(s) to values in place, flattening one level like concat
@@ -25,6 +24,34 @@ function pushValues(values: MaybePromise[], value: MaybePromise | MaybePromise[]
   } else {
     values.push(value);
   }
+}
+
+function applyOverrides(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+  kind: string,
+  ignore: string[],
+  wrap: (prop: string, fn: UnknownFunction, prev: UnknownFunction) => UnknownFunction,
+) {
+  for (const prop in source) {
+    if (!(prop in target)) {
+      throw new Error(`${kind} '${prop}' does not exist`);
+    }
+    if (ignore.includes(prop)) {
+      continue;
+    }
+    target[prop] = wrap(prop, source[prop] as UnknownFunction, target[prop] as UnknownFunction);
+  }
+}
+
+function wrapFallback(target: unknown, fn: UnknownFunction, prev: UnknownFunction, coerce?: boolean): UnknownFunction {
+  return (...args: unknown[]) => {
+    let ret = fn.apply(target, args);
+    if (ret === false) {
+      ret = prev.apply(target, args);
+    }
+    return coerce ? (ret === false ? '' : ret ?? '') : ret;
+  };
 }
 
 export class Marked<ParserOutput = string, RendererOutput = string> {
@@ -145,26 +172,9 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
             if (!ext.level || (ext.level !== 'block' && ext.level !== 'inline')) {
               throw new Error("extension level must be 'block' or 'inline'");
             }
-            const extLevel = extensions[ext.level];
-            if (extLevel) {
-              extLevel.unshift(ext.tokenizer);
-            } else {
-              extensions[ext.level] = [ext.tokenizer];
-            }
+            (extensions[ext.level] ??= []).unshift(ext.tokenizer);
             if (ext.start) { // Function to check for start of token
-              if (ext.level === 'block') {
-                if (extensions.startBlock) {
-                  extensions.startBlock.push(ext.start);
-                } else {
-                  extensions.startBlock = [ext.start];
-                }
-              } else if (ext.level === 'inline') {
-                if (extensions.startInline) {
-                  extensions.startInline.push(ext.start);
-                } else {
-                  extensions.startInline = [ext.start];
-                }
-              }
+              (extensions[ext.level === 'block' ? 'startBlock' : 'startInline'] ??= []).push(ext.start);
             }
           }
           if ('childTokens' in ext && ext.childTokens) { // Child tokens to be visited by walkTokens
@@ -177,84 +187,46 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       // ==-- Parse "overwrite" extensions --== //
       if (pack.renderer) {
         const renderer = this.defaults.renderer || new _Renderer<ParserOutput, RendererOutput>(this.defaults);
-        for (const prop in pack.renderer) {
-          if (!(prop in renderer)) {
-            throw new Error(`renderer '${prop}' does not exist`);
-          }
-          if (['options', 'parser'].includes(prop)) {
-            // ignore options property
-            continue;
-          }
-          const rendererProp = prop as Exclude<keyof _Renderer<ParserOutput, RendererOutput>, 'options' | 'parser'>;
-          const rendererFunc = pack.renderer[rendererProp] as GenericRendererFunction<RendererOutput>;
-          const prevRenderer = renderer[rendererProp] as GenericRendererFunction<RendererOutput>;
-          // Replace renderer with func to run extension, but fall back if false
-          renderer[rendererProp] = (...args: unknown[]) => {
-            let ret = rendererFunc.apply(renderer, args);
-            if (ret === false) {
-              ret = prevRenderer.apply(renderer, args);
-            }
-            return (ret === false ? '' : ret ?? '') as RendererOutput;
-          };
-        }
+        applyOverrides(
+          renderer as unknown as Record<string, unknown>,
+          pack.renderer as Record<string, unknown>,
+          'renderer',
+          ['options', 'parser'],
+          (_prop, fn, prev) => wrapFallback(renderer, fn, prev, true),
+        );
         opts.renderer = renderer;
       }
       if (pack.tokenizer) {
         const tokenizer = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
-        for (const prop in pack.tokenizer) {
-          if (!(prop in tokenizer)) {
-            throw new Error(`tokenizer '${prop}' does not exist`);
-          }
-          if (['options', 'rules', 'lexer'].includes(prop)) {
-            // ignore options, rules, and lexer properties
-            continue;
-          }
-          const tokenizerProp = prop as Exclude<keyof _Tokenizer<ParserOutput, RendererOutput>, 'options' | 'rules' | 'lexer'>;
-          const tokenizerFunc = pack.tokenizer[tokenizerProp] as UnknownFunction;
-          const prevTokenizer = tokenizer[tokenizerProp] as UnknownFunction;
-          // Replace tokenizer with func to run extension, but fall back if false
-          // @ts-expect-error cannot type tokenizer function dynamically
-          tokenizer[tokenizerProp] = (...args: unknown[]) => {
-            let ret = tokenizerFunc.apply(tokenizer, args);
-            if (ret === false) {
-              ret = prevTokenizer.apply(tokenizer, args);
-            }
-            return ret;
-          };
-        }
+        applyOverrides(
+          tokenizer as unknown as Record<string, unknown>,
+          pack.tokenizer as Record<string, unknown>,
+          'tokenizer',
+          ['options', 'rules', 'lexer'],
+          (_prop, fn, prev) => wrapFallback(tokenizer, fn, prev),
+        );
         opts.tokenizer = tokenizer;
       }
 
       // ==-- Parse Hooks extensions --== //
       if (pack.hooks) {
         const hooks = this.defaults.hooks || new _Hooks<ParserOutput, RendererOutput>();
-        for (const prop in pack.hooks) {
-          if (!(prop in hooks)) {
-            throw new Error(`hook '${prop}' does not exist`);
-          }
-          if (['options', 'block'].includes(prop)) {
-            // ignore options and block properties
-            continue;
-          }
-          const hooksProp = prop as Exclude<keyof _Hooks<ParserOutput, RendererOutput>, 'options' | 'block'>;
-          const hooksFunc = pack.hooks[hooksProp] as UnknownFunction;
-          const prevHook = hooks[hooksProp] as UnknownFunction;
-          if (_Hooks.passThroughHooks.has(prop)) {
-            // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = (arg: unknown) => {
-              if (hooks.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)) {
-                return (async() => {
-                  const ret = await hooksFunc.call(hooks, arg);
-                  return prevHook.call(hooks, ret);
-                })();
-              }
-
-              const ret = hooksFunc.call(hooks, arg);
-              return prevHook.call(hooks, ret);
-            };
-          } else {
-            // @ts-expect-error cannot type hook function dynamically
-            hooks[hooksProp] = (...args: unknown[]) => {
+        applyOverrides(
+          hooks as unknown as Record<string, unknown>,
+          pack.hooks as Record<string, unknown>,
+          'hook',
+          ['options', 'block'],
+          (prop, hooksFunc, prevHook) => {
+            if (_Hooks.passThroughHooks.has(prop)) {
+              return (arg: unknown) => {
+                if (hooks.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)) {
+                  return (async() => prevHook.call(hooks, await hooksFunc.call(hooks, arg)))();
+                }
+                return prevHook.call(hooks, hooksFunc.call(hooks, arg));
+              };
+            }
+            const syncHook = wrapFallback(hooks, hooksFunc, prevHook);
+            return (...args: unknown[]) => {
               if (hooks.options.async) {
                 return (async() => {
                   let ret = await hooksFunc.apply(hooks, args);
@@ -264,15 +236,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
                   return ret;
                 })();
               }
-
-              let ret = hooksFunc.apply(hooks, args);
-              if (ret === false) {
-                ret = prevHook.apply(hooks, args);
-              }
-              return ret;
+              return syncHook(...args);
             };
-          }
-        }
+          },
+        );
         opts.hooks = hooks;
       }
 

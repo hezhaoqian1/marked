@@ -8,27 +8,43 @@ const BUILTIN_BLOCK_TYPES = new Set('space,hr,heading,code,table,blockquote,list
 
 const BUILTIN_INLINE_TYPES = new Set('escape,html,link,image,checkbox,strong,em,codespan,br,del,text'.split(','));
 
-function renderExtension<P, R>(
+function parseTokens<P, R>(
   parser: _Parser<P, R>,
-  rendererExt: NonNullable<NonNullable<MarkedOptions<P, R>['extensions']>['renderers']>,
-  token: Token,
+  tokens: Token[],
+  renderer: _Renderer<P, R> | _TextRenderer<R>,
   builtins: Set<string>,
-): R | '' | undefined {
-  if (Object.hasOwn(rendererExt, token.type) && rendererExt[token.type]) {
-    const ret = rendererExt[token.type].call({ parser }, token as Tokens.Generic);
-    if (ret !== false || !builtins.has(token.type)) {
-      return ret === false ? '' : ret ?? '';
+): P {
+  parser.renderer.parser = parser;
+  const rendererExt = parser.options.extensions?.renderers;
+  let out = '';
+
+  for (let i = 0; i < tokens.length; i++) {
+    const anyToken = tokens[i];
+
+    // Run any renderer extensions
+    if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
+      const ret = rendererExt[anyToken.type].call({ parser }, anyToken as Tokens.Generic);
+      if (ret !== false || !builtins.has(anyToken.type)) {
+        out += ret === false ? '' : ret ?? '';
+        continue;
+      }
+    }
+
+    const token = anyToken as MarkedToken;
+    if (builtins.has(token.type)) {
+      const method = token.type === 'escape' ? 'text' : token.type;
+      out += (renderer[method as keyof _TextRenderer] as (t: MarkedToken) => R)(token);
+    } else {
+      const errMsg = 'Token with "' + token.type + '" type was not found.';
+      if (parser.options.silent) {
+        console.error(errMsg);
+        return '' as P;
+      }
+      throw new Error(errMsg);
     }
   }
-}
 
-function unknownToken<P>(silent: boolean | undefined, type: string): P {
-  const errMsg = 'Token with "' + type + '" type was not found.';
-  if (silent) {
-    console.error(errMsg);
-    return '' as P;
-  }
-  throw new Error(errMsg);
+  return out as P;
 }
 
 /**
@@ -68,106 +84,13 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    * Parse Loop
    */
   parse(tokens: Token[]): ParserOutput {
-    const r = this.renderer;
-    r.parser = this;
-    const rendererExt = this.options.extensions?.renderers;
-    let out = '';
-
-    for (let i = 0; i < tokens.length; i++) {
-      const anyToken = tokens[i];
-
-      // Run any renderer extensions
-      if (rendererExt) {
-        const ret = renderExtension(this, rendererExt, anyToken, BUILTIN_BLOCK_TYPES);
-        if (ret !== undefined) {
-          out += ret;
-          continue;
-        }
-      }
-
-      const token = anyToken as MarkedToken;
-      if (BUILTIN_BLOCK_TYPES.has(token.type)) {
-        out += (r[token.type as keyof _Renderer] as (t: MarkedToken) => RendererOutput)(token);
-      } else {
-        return unknownToken(this.options.silent, token.type);
-      }
-    }
-
-    return out as ParserOutput;
+    return parseTokens(this, tokens, this.renderer, BUILTIN_BLOCK_TYPES);
   }
 
   /**
    * Parse Inline Tokens
    */
   parseInline(tokens: Token[], renderer: _Renderer<ParserOutput, RendererOutput> | _TextRenderer<RendererOutput> = this.renderer): ParserOutput {
-    this.renderer.parser = this;
-    const rendererExt = this.options.extensions?.renderers;
-    let out = '';
-
-    for (let i = 0; i < tokens.length; i++) {
-      const anyToken = tokens[i];
-
-      // Run any renderer extensions
-      if (rendererExt) {
-        const ret = renderExtension(this, rendererExt, anyToken, BUILTIN_INLINE_TYPES);
-        if (ret !== undefined) {
-          out += ret;
-          continue;
-        }
-      }
-
-      const token = anyToken as MarkedToken;
-
-      switch (token.type) {
-        case 'escape': {
-          out += renderer.text(token);
-          break;
-        }
-        case 'html': {
-          out += renderer.html(token);
-          break;
-        }
-        case 'link': {
-          out += renderer.link(token);
-          break;
-        }
-        case 'image': {
-          out += renderer.image(token);
-          break;
-        }
-        case 'checkbox': {
-          out += renderer.checkbox(token);
-          break;
-        }
-        case 'strong': {
-          out += renderer.strong(token);
-          break;
-        }
-        case 'em': {
-          out += renderer.em(token);
-          break;
-        }
-        case 'codespan': {
-          out += renderer.codespan(token);
-          break;
-        }
-        case 'br': {
-          out += renderer.br(token);
-          break;
-        }
-        case 'del': {
-          out += renderer.del(token);
-          break;
-        }
-        case 'text': {
-          out += renderer.text(token);
-          break;
-        }
-        default: {
-          return unknownToken(this.options.silent, token.type);
-        }
-      }
-    }
-    return out as ParserOutput;
+    return parseTokens(this, tokens, renderer, BUILTIN_INLINE_TYPES);
   }
 }
