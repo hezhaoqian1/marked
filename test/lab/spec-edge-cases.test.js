@@ -827,3 +827,71 @@ describe('HTML/autolink bracket & escape precedence in links/images/reflinks', (
     }
   });
 });
+
+describe('Numeric character references in link href/title, defs, and fenced code info strings', () => {
+  it('decodes NCRs and preserves single-pass escape precedence in token AST and HTML across modes', () => {
+    const cm = new Marked(COMMONMARK);
+    const ped = new Marked(PEDANTIC);
+
+    // Token AST inspection for inline links, defs, and fenced code blocks
+    const linkTok = cm.lexer('[a](/foo&#32;bar "t&#34;t &#0;")')[0].tokens[0];
+    assert.strictEqual(linkTok.type, 'link');
+    assert.strictEqual(linkTok.href, '/foo bar');
+    assert.strictEqual(linkTok.title, 't"t \ufffd');
+
+    // Escaped `&` without entity body stays literal `&` in token.href (backward compatible)
+    const escAmpTok = cm.lexer('[a](/foo\\&bar)')[0].tokens[0];
+    assert.strictEqual(escAmpTok.href, '/foo&bar');
+    assert.strictEqual(cm.parse('[a](/foo\\&bar)'), '<p><a href="/foo&amp;bar">a</a></p>\n');
+
+    // Escaped `&` before entity body is protected from entity interpretation
+    assert.strictEqual(cm.parse('[a](/foo\\&amp;bar)'), '<p><a href="/foo&amp;amp;bar">a</a></p>\n');
+    assert.strictEqual(cm.parse('[a](/foo\\&#35;bar)'), '<p><a href="/foo&amp;#35;bar">a</a></p>\n');
+    assert.strictEqual(cm.parse('[a](/foo\\\\&#35;bar)'), '<p><a href="/foo%5C#bar">a</a></p>\n');
+
+    // Def token AST
+    const defTok = cm.lexer('[r]: /foo&#32;bar "t&#34;t"')[0];
+    assert.strictEqual(defTok.type, 'def');
+    assert.strictEqual(defTok.href, '/foo bar');
+    assert.strictEqual(defTok.title, 't"t');
+
+    // Fenced code token AST
+    const fenceTok = cm.lexer('```&#106;s&#32;meta\nx\n```')[0];
+    assert.strictEqual(fenceTok.type, 'code');
+    assert.strictEqual(fenceTok.lang, 'js meta');
+    assert.strictEqual(cm.parse('```&#106;s&#32;meta\nx\n```'), '<pre><code class="language-js">x\n</code></pre>\n');
+
+    // Pedantic mode decodes NCRs in link href & title
+    assert.strictEqual(ped.parse('[a](/foo&#32;bar "t&#34;t")'), '<p><a href="/foo%20bar" title="t&quot;t">a</a></p>\n');
+
+    // Custom rules.inline.anyPunctuation override is honored both with and without NCRs
+    const lxCustom = new Lexer(COMMONMARK);
+    const inRules = lxCustom.options.tokenizer.rules.inline;
+    const origAnyPunct = inRules.anyPunctuation;
+    try {
+      inRules.anyPunctuation = /!(.)/g;
+      const toks = lxCustom.lex('[a](/foo!#bar)\n\n[a](/foo!&#35;bar&#32;baz)');
+      assert.strictEqual(toks[0].tokens[0].href, '/foo#bar');
+      assert.strictEqual(toks[2].tokens[0].href, '/foo&amp;#35;bar baz');
+    } finally {
+      inRules.anyPunctuation = origAnyPunct;
+    }
+  });
+
+  it('stays strictly linear O(n) on adversarial NCR and escaped-NCR link/fence inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated NCR in href', n => '[a](/foo' + '&#35;'.repeat(n) + ')'],
+      ['repeated escaped NCR in href', n => '[a](/foo' + '\\&#35;'.repeat(n) + ')'],
+      ['repeated bare & + NCR in title', n => '[a](/u "' + '&&#35;'.repeat(n) + '")'],
+      ['repeated NCR in fence info', n => '```' + '&#106;'.repeat(n) + '\nx\n```'],
+    ];
+    for (const [name, gen] of payloads) {
+      gfm.parse(gen(500));
+      const t0 = performance.now();
+      gfm.parse(gen(15000));
+      const dt = performance.now() - t0;
+      assert.ok(dt < 400, `${name} took ${dt.toFixed(1)}ms at N=15000 (expected linear < 400ms)`);
+    }
+  });
+});

@@ -28,16 +28,35 @@ export function escapeHtmlEntities(html: string, encode?: boolean): string {
   return last ? out + html.slice(last) : html;
 }
 
+let unescRe: RegExp | undefined;
+
 /**
  * Numeric character references are recognized outside code and are equivalent to the
  * character they name. Values that are zero, out of range, or a surrogate become the
- * replacement character.
+ * replacement character. When `anyPunct` is provided (for link href/title, defs, and
+ * fenced code info strings), backslash escapes and numeric character references are
+ * resolved in a single left-to-right pass per CommonMark §2.4/§2.5.
  */
-export function decodeNumericCharacterReferences(text: string) {
-  if (!text.includes('&#') || !other.numericCharacterReference.test(text)) return text;
-  // A decoded character must not join its neighbours into a new reference,
+export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp): string {
+  if (!text) return text;
+  const hasNcr = text.includes('&#') && other.numericCharacterReference.test(text);
+  if (!hasNcr) {
+    return anyPunct && (anyPunct !== origInGfm.anyPunctuation || text.includes('\\'))
+      ? text.replace(anyPunct, (m, p: string, off: number) =>
+        p === '&' && ((ENTITY_BODY_RE.lastIndex = off + m.length), ENTITY_BODY_RE.test(text)) ? '&amp;' : p)
+      : text;
+  }
+  const ncr = other.numericCharacterReferenceOrAmpersand;
+  const re = !anyPunct
+    ? ncr
+    : anyPunct === origInGfm.anyPunctuation
+      ? (unescRe ??= new RegExp(anyPunct.source + '|' + ncr.source, 'gu'))
+      : new RegExp(anyPunct.source + '|' + ncr.source, anyPunct.flags);
+  // A decoded character or escaped `&` must not join its neighbours into a new reference,
   // so every `&` that is not already one is escaped here.
-  return text.replace(other.numericCharacterReferenceOrAmpersand, (_: string, dec?: string, hex?: string) => {
+  return text.replace(re, (_: string, a?: string, b?: string, c?: string) => {
+    if (anyPunct && a !== undefined) return a === '&' ? '&amp;' : a;
+    const dec = anyPunct ? b : a, hex = anyPunct ? c : b;
     if (dec === undefined && hex === undefined) return '&amp;';
     const code = Number.parseInt((dec ?? hex)!, dec === undefined ? 16 : 10);
     if (!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {

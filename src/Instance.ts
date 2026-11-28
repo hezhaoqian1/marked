@@ -153,19 +153,17 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
 
       // ==-- Parse "overwrite" extensions --== //
       if (pack.renderer) {
-        const r = this.defaults.renderer || new _Renderer<ParserOutput, RendererOutput>(this.defaults);
+        const r = opts.renderer = this.defaults.renderer || new _Renderer<ParserOutput, RendererOutput>(this.defaults);
         applyOverrides(r as unknown as Record<string, unknown>, pack.renderer as Record<string, unknown>, 'renderer', ['options', 'parser'], (_p, fn, prev) => wrapFallback(r, fn, prev, true));
-        opts.renderer = r;
       }
       if (pack.tokenizer) {
-        const t = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
+        const t = opts.tokenizer = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
         applyOverrides(t as unknown as Record<string, unknown>, pack.tokenizer as Record<string, unknown>, 'tokenizer', ['options', 'rules', 'lexer'], (_p, fn, prev) => wrapFallback(t, fn, prev));
-        opts.tokenizer = t;
       }
 
       // ==-- Parse Hooks extensions --== //
       if (pack.hooks) {
-        const h = this.defaults.hooks || new _Hooks<ParserOutput, RendererOutput>();
+        const h = opts.hooks = this.defaults.hooks || new _Hooks<ParserOutput, RendererOutput>();
         applyOverrides(h as unknown as Record<string, unknown>, pack.hooks as Record<string, unknown>, 'hook', ['options', 'block'], (prop, fn, prev) => {
           if (_Hooks.passThroughHooks.has(prop)) {
             return (arg: unknown) => h.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)
@@ -180,7 +178,6 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
             })()
             : sync(...a);
         });
-        opts.hooks = h;
       }
 
       // ==-- Parse WalkTokens extensions --== //
@@ -233,12 +230,9 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       }
 
       // throw error in case of non string input
-      if (src == null) {
-        return this.onError(new Error('marked(): input parameter is undefined or null'), silent, isAsync);
-      }
       if (typeof src !== 'string') {
-        return this.onError(new Error('marked(): input parameter is of type '
-          + Object.prototype.toString.call(src) + ', string expected'), silent, isAsync);
+        return this.onError(new Error('marked(): input parameter is '
+          + (src == null ? 'undefined or null' : 'of type ' + Object.prototype.toString.call(src) + ', string expected')), silent, isAsync);
       }
 
       const h = opt.hooks;

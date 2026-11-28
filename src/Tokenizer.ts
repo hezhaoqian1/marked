@@ -39,6 +39,10 @@ let pedLabelOpen: RegExp | undefined;
 
 type LinePuller = (index: number) => boolean;
 
+function makeAutolink(raw: string, text: string, href: string): Tokens.Link {
+  return { type: 'link', raw, text, href, autolink: true, tokens: [{ type: 'text', raw: text, text }] };
+}
+
 function hasLine(lines: string[], idx: number, pull?: LinePuller): boolean {
   return idx < lines.length || (pull ? pull(idx) : false);
 }
@@ -527,7 +531,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return {
         type: 'code',
         raw,
-        lang: cap[2] ? cap[2].trim().replace(this.rules.inline.anyPunctuation, '$1') : cap[2],
+        lang: cap[2] ? decodeNumericCharacterReferences(cap[2].trim(), this.rules.inline.anyPunctuation) : cap[2],
         text,
       };
     }
@@ -586,20 +590,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const prevWasList = lastChild?.type === 'list' ? lastChild as Tokens.List : undefined;
     const startsWithBlank = ro.blankLine.test(firstRemaining);
     let savedCheckbox: Tokens.Checkbox | undefined;
+    const prependRaw = (r: string) => (r.endsWith('\n') ? r : r + '\n') + remainingStr;
 
     if (!startsWithBlank && (lastChild?.type === 'html' || lastChild?.type === 'code' || lastChild?.type === 'table')) {
-      const oldChild = lastChild;
-      toks.pop();
+      const oldChild = toks.pop()!;
       if (oldChild.type === 'table') {
-        const oldTable = oldChild as Tokens.Table;
-        const cells = new Set<Token[]>();
-        const addRow = (r: Tokens.TableCell[]) => r.forEach(c => cells.add(c.tokens));
-        addRow(oldTable.header);
-        oldTable.rows.forEach(addRow);
-        while (iq.length > 0 && cells.has(iq.at(-1)!.tokens)) iq.pop();
+        const t = oldChild as Tokens.Table, cells = new Set<Token[]>();
+        for (const r of [t.header, ...t.rows]) for (const c of r) cells.add(c.tokens);
+        while (iq.length && cells.has(iq.at(-1)!.tokens)) iq.pop();
       }
-      const oldRaw = oldChild.raw;
-      remainingStr = (oldRaw.endsWith('\n') ? oldRaw : oldRaw + '\n') + remainingStr;
+      remainingStr = prependRaw(oldChild.raw);
       lastChild = toks.at(-1);
     } else if (!startsWithBlank && isTextToken(lastChild)) {
       let needsRelex = !!(this.options.gfm && !this.options.pedantic && ro.tableDelimiter.test(firstRemaining));
@@ -625,7 +625,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             oldRaw = savedCheckbox.raw + oldRaw;
           }
         }
-        remainingStr = (oldRaw.endsWith('\n') ? oldRaw : oldRaw + '\n') + remainingStr;
+        remainingStr = prependRaw(oldRaw);
         lastChild = toks.at(-1);
       }
     } else if (startsWithBlank && toks.length > 0) {
@@ -715,35 +715,27 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     expandTabsIfOuter: boolean,
     forceMergeParagraph = false,
   ): void {
-    const chunkRaw = chunkLines.join('\n');
-    const ro = this.rules.other;
+    const chunkRaw = chunkLines.join('\n'), ro = this.rules.other, st = this.lexer.state;
     // expandBlockquoteTabs needs the marker's column, which is unknown inside a list item
     // or a block quote, where the outermost block quote has already expanded the markers
-    const expandColumns = expandTabsIfOuter && this.lexer.state.top && !this.lexer.state.inBlockquote && chunkRaw.includes('\t');
+    const expandColumns = expandTabsIfOuter && st.top && !st.inBlockquote && chunkRaw.includes('\t');
     const chunkText = (expandColumns ? expandBlockquoteTabs(chunkLines) : chunkRaw)
-      // a tab right after the block quote marker runs to the next tab stop, and
-      // the marker only consumes one space of it; the rest is content.
-      // After a space the marker consumes it whole, so later tabs stay literal.
       .replace(
         ro.blockquoteMarkerWhitespace,
         (_: string, marker: string, whitespace: string) => marker + expandTabs(whitespace, marker.length),
       )
-      // precede setext continuation with 4 spaces so it isn't a setext
       .replace(ro.blockquoteSetextReplace, '\n    $1')
       .replace(ro.blockquoteSetextReplace2, '');
     bqToken.raw = joinLines(bqToken.raw, chunkRaw);
     bqToken.text = joinLines(bqToken.text, chunkText);
 
-    const st = this.lexer.state;
-    const top = st.top;
-    const outerInBlockquote = st.inBlockquote;
-    st.top = true;
-    st.inBlockquote = true;
+    const { top, inBlockquote } = st;
+    st.top = st.inBlockquote = true;
     try {
       this.lexer.blockTokens(chunkText, bqToken.tokens, forceMergeParagraph || !ro.blankLine.test(firstLineOf(chunkText)));
     } finally {
       st.top = top;
-      st.inBlockquote = outerInBlockquote;
+      st.inBlockquote = inBlockquote;
     }
   }
 
@@ -782,7 +774,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } finally {
           st.inBlockquote = outerInBlockquote;
         }
-        const leftover = newText.substring(newToken.raw.length).replace(/^\n/, '');
+        const leftover = newText.slice(newToken.raw.length).replace(/^\n/, '');
         consumedCount = (lines.length - idx) - (leftover ? leftover.split('\n').length : 0);
         textDelta = newToken.raw.slice(lastToken.raw.length);
       } else {
@@ -883,24 +875,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const matchers = makeListMatchers(r, itemIndent, pedantic);
     const useFastBlockHr = matchers[8];
 
-    const getLastItemState = () => {
+    const getLastItemState = (): [string, boolean, boolean, boolean] => {
       const lastNl = lastItem.raw.lastIndexOf('\n');
       if (lastNl === -1) {
-        const bullMatch = listBulletPrefix.exec(lastItem.raw);
-        const bulletIndent = bullMatch ? bullMatch[0].length : 0;
-        const afterBullet = lastItem.raw.slice(bulletIndent);
-        const line = pedantic
-          ? expandTabs(afterBullet, bulletIndent)
-          : expandLeadingTabs(afterBullet, r, bulletIndent);
-        return { line, blankLine: !line.trim(), singleLine: true, lineIsLazy: false };
+        const b = listBulletPrefix.exec(lastItem.raw)?.[0].length ?? 0;
+        const after = lastItem.raw.slice(b);
+        const line = pedantic ? expandTabs(after, b) : expandLeadingTabs(after, r, b);
+        return [line, !line.trim(), true, false];
       }
       const [nextLast, noTabs] = normListLine(lastItem.raw.slice(lastNl + 1), r, pedantic);
-      return {
-        line: noTabs.slice(itemIndent),
-        blankLine: !nextLast.trim(),
-        singleLine: false,
-        lineIsLazy: noTabs.search(ro.nonSpaceChar) < itemIndent,
-      };
+      return [noTabs.slice(itemIndent), !nextLast.trim(), false, noTabs.search(ro.nonSpaceChar) < itemIndent];
     };
 
     let idx = startIdx;
@@ -921,7 +905,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (firstIsIndentedOrBlank) {
-        let { line, blankLine, singleLine, lineIsLazy } = getLastItemState();
+        let [line, blankLine, singleLine, lineIsLazy] = getLastItemState();
         const consumedRawLines: string[] = [];
         const dedentedLines: string[] = [];
 
@@ -961,7 +945,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const lastChild = lastItem.tokens.at(-1);
       if (!lastChild) break;
       const itemState = getLastItemState();
-      if (!canLazyContinueList(itemState.line, itemState.blankLine, itemState.singleLine, itemState.lineIsLazy, pedantic, matchers, r)) break;
+      if (!canLazyContinueList(itemState[0], itemState[1], itemState[2], itemState[3], pedantic, matchers, r)) break;
 
       if (lastChild.type === 'blockquote' || lastChild.type === 'list') {
         const isBq = lastChild.type === 'blockquote';
@@ -987,7 +971,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       const addedRawLines: string[] = [];
       const addedTextLines: string[] = [];
-      let prevLine = itemState.line;
+      let prevLine = itemState[0];
 
       while (hasLine(lines, idx, pull)) {
         const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
@@ -1059,23 +1043,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
 
     let idx = 0;
-    const bqToken: Tokens.Blockquote = {
-      type: 'blockquote',
-      raw: '',
-      tokens: [],
-      text: '',
-    };
+    const bqToken: Tokens.Blockquote = { type: 'blockquote', raw: '', tokens: [], text: '' };
 
     while (hasLine(lines, idx, pull)) {
-      let inBlockquote = false;
+      let inBq = false;
       const chunkStart = idx;
-
       for (; hasLine(lines, idx, pull); idx++) {
-        if (ro.blockquoteStart.test(lines[idx])) {
-          inBlockquote = true;
-        } else if (inBlockquote) {
-          break;
-        }
+        if (ro.blockquoteStart.test(lines[idx])) inBq = true;
+        else if (inBq) break;
       }
 
       this.#appendBlockquoteChunk(bqToken, lines.slice(chunkStart, idx), true);
@@ -1084,20 +1059,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       if (isBlockquoteLeafTerminal(lastToken?.type) || !hasLine(lines, idx, pull)) break;
 
       if (lastToken?.type === 'blockquote' || lastToken?.type === 'list') {
-        idx = this.#continueNestedInBlockquote(
-          bqToken,
-          lastToken as Tokens.Blockquote | Tokens.List,
-          lines,
-          idx,
-          0,
-          true,
-          pull,
-        );
-        if (lastToken.type === 'blockquote') {
-          if (hasLine(lines, idx, pull) && ro.blockquoteStart.test(lines[idx])) continue;
-          break;
-        }
-        if (hasLine(lines, idx, pull) && !ro.blockquoteStart.test(lines[idx])) break;
+        idx = this.#continueNestedInBlockquote(bqToken, lastToken as Tokens.Blockquote | Tokens.List, lines, idx, 0, true, pull);
+        const hasMore = hasLine(lines, idx, pull), isQ = hasMore && ro.blockquoteStart.test(lines[idx]);
+        if (lastToken.type === 'blockquote' ? !isQ : (hasMore && !isQ)) break;
       }
     }
 
@@ -1140,7 +1104,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (useFastBlockHr ? isHrLine(cap[0], 3) : r.block.hr.test(src)) break;
 
         const itemStart = taken();
-        src = src.substring(cap[0].length);
+        src = src.slice(cap[0].length);
 
         const firstLine = firstLineOf(cap[2]);
         const bulletIndent = cap[1].length;
@@ -1164,7 +1128,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         if (blankLine && ro.blankLine.test(nextLine)) {
-          src = src.substring(nextLine.length + 1);
+          src = src.slice(nextLine.length + 1);
           endEarly = true;
         }
 
@@ -1193,7 +1157,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             }
 
             blankLine = !nextLine.trim();
-            src = src.substring(rawLine.length + 1);
+            src = src.slice(rawLine.length + 1);
             line = nextLineWithoutTabs.slice(indent);
           }
         }
@@ -1291,8 +1255,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         type: 'def',
         tag: normalizeLabel(cap[1]),
         raw: rtrim(cap[0], '\n'),
-        href: cap[2] ? cap[2].replace(r.other.hrefBrackets, '$1').replace(ap, '$1') : '',
-        title: cap[3] ? cap[3].slice(1, -1).replace(ap, '$1') : cap[3],
+        href: cap[2] ? decodeNumericCharacterReferences(cap[2].replace(r.other.hrefBrackets, '$1'), ap) : '',
+        title: cap[3] ? decodeNumericCharacterReferences(cap[3].slice(1, -1), ap) : cap[3],
       };
     }
   }
@@ -1327,32 +1291,28 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const [headers, aligns] = parsed;
     const rows = cap[3]?.trim() ? cap[3].replace(ro.tableRowBlankLine, '').split('\n') : [];
 
-    const item: Tokens.Table = {
-      type: 'table',
-      raw: rtrim(cap[0], '\n'),
-      header: [],
-      align: aligns.map(a =>
-        ro.tableAlignRight.test(a)
-          ? 'right'
-          : ro.tableAlignCenter.test(a)
-            ? 'center'
-            : ro.tableAlignLeft.test(a)
-              ? 'left'
-              : null),
-      rows: [],
-    };
-
+    const align = aligns.map(a =>
+      ro.tableAlignRight.test(a)
+        ? 'right'
+        : ro.tableAlignCenter.test(a)
+          ? 'center'
+          : ro.tableAlignLeft.test(a)
+            ? 'left'
+            : null);
     const toCell = (header: boolean) => (text: string, i: number): Tokens.TableCell => ({
       text,
       tokens: this.lexer.inline(text),
       header,
-      align: item.align[i],
+      align: align[i],
     });
     const toBodyCell = toCell(false);
-    item.header = headers.map(toCell(true));
-    item.rows = rows.map(row => splitCells(row, item.header.length).map(toBodyCell));
-
-    return item;
+    return {
+      type: 'table',
+      raw: rtrim(cap[0], '\n'),
+      align,
+      header: headers.map(toCell(true)),
+      rows: rows.map(row => splitCells(row, headers.length).map(toBodyCell)),
+    };
   }
 
   lheading(src: string): Tokens.Heading | undefined {
@@ -1362,7 +1322,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return {
         type: 'heading',
         raw: rtrim(cap[0], '\n'),
-        depth: cap[2].charAt(0) === '=' ? 1 : 2,
+        depth: cap[2][0] === '=' ? 1 : 2,
         text,
         tokens: this.lexer.inline(text),
       };
@@ -1511,8 +1471,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
       const anyPunct = ri.anyPunctuation;
       return outputLink(cap, {
-        href: href && href.replace(anyPunct, '$1'),
-        title: title && title.replace(anyPunct, '$1'),
+        href: decodeNumericCharacterReferences(href, anyPunct),
+        title: decodeNumericCharacterReferences(title, anyPunct),
       }, cap[0], this.lexer, r);
     }
   }
@@ -1638,59 +1598,24 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   autolink(src: string): Tokens.Link | undefined {
     if (src.charCodeAt(0) !== 60) return; // <
     const cap = this.rules.inline.autolink.exec(src);
-    if (cap) {
-      const text = cap[1];
-      const href = cap[2] === '@' ? 'mailto:' + text : text;
-
-      return {
-        type: 'link',
-        raw: cap[0],
-        text,
-        href,
-        autolink: true,
-        tokens: [
-          {
-            type: 'text',
-            raw: text,
-            text,
-          },
-        ],
-      };
-    }
+    if (cap) return makeAutolink(cap[0], cap[1], cap[2] === '@' ? 'mailto:' + cap[1] : cap[1]);
   }
 
   url(src: string): Tokens.Link | undefined {
-    const ri = this.rules.inline;
-    const cap = ri.url.exec(src);
-    if (cap) {
-      let text: string, href: string;
-      if (cap[2] === '@') {
-        text = cap[0];
-        href = 'mailto:' + text;
-      } else {
-        const bp = ri._backpedal;
-        if (bp === origBackpedal || (bp.source === origBackpedal.source && bp.flags === origBackpedal.flags)) {
-          cap[0] = backpedalUrl(cap[0]);
-        } else {
-          let prev;
-          do {
-            prev = cap[0];
-            cap[0] = bp.exec(cap[0])?.[0] ?? '';
-          } while (prev !== cap[0]);
-        }
-        if (!cap[0]) return;
-        text = cap[0];
-        href = cap[1] === 'www.' ? 'http://' + text : text;
-      }
-      return {
-        type: 'link',
-        raw: text,
-        text,
-        href,
-        autolink: true,
-        tokens: [{ type: 'text', raw: text, text }],
-      };
+    const ri = this.rules.inline, cap = ri.url.exec(src);
+    if (!cap) return;
+    if (cap[2] === '@') return makeAutolink(cap[0], cap[0], 'mailto:' + cap[0]);
+    const bp = ri._backpedal;
+    if (bp === origBackpedal || (bp.source === origBackpedal.source && bp.flags === origBackpedal.flags)) {
+      cap[0] = backpedalUrl(cap[0]);
+    } else {
+      let prev;
+      do {
+        prev = cap[0];
+        cap[0] = bp.exec(cap[0])?.[0] ?? '';
+      } while (prev !== cap[0]);
     }
+    if (cap[0]) return makeAutolink(cap[0], cap[0], cap[1] === 'www.' ? 'http://' + cap[0] : cap[0]);
   }
 
   inlineText(src: string): Tokens.Text | undefined {

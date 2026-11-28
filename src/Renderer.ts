@@ -60,9 +60,8 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
     const langString = lang ? lang.split(unicodeSpace, 1)[0] : '';
 
     // An empty code block has no content, so it must not gain a newline.
-    const code = text ? (text.charCodeAt(text.length - 1) === 10 /* \n */ ? text : text + '\n') : '';
-    const body = escaped ? code : escapeHtmlEntities(code, true);
-    return `<pre><code${langString ? ` class="language-${escapeHtmlEntities(langString)}"` : ''}>${body}</code></pre>\n` as RendererOutput;
+    const code = text ? (text.endsWith('\n') ? text : text + '\n') : '';
+    return `<pre><code${langString ? ` class="language-${escapeHtmlEntities(langString)}"` : ''}>${escaped ? code : escapeHtmlEntities(code, true)}</code></pre>\n` as RendererOutput;
   }
 
   blockquote({ tokens }: Tokens.Blockquote): RendererOutput {
