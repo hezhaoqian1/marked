@@ -20,6 +20,7 @@ import {
   origInlineTextNormal,
   origLheading,
   origLheadingGfm,
+  origBlockNormal,
   origNoopTest,
   origPedanticParagraph,
   origTag,
@@ -45,6 +46,8 @@ const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
 const FAST_TEXT_RE = /^(`+|~+|[^`~])[^\\<!\[`*~_]*/;
 const IS_TOK: number[] = [];
 for (const c of '\\<![*_`~') IS_TOK[c.charCodeAt(0)] = 1;
+const IS_BLK: number[] = [];
+for (const c of ' \t\n`~#>_*-+0123456789<[') IS_BLK[c.charCodeAt(0)] = 1;
 const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
 const lhSep: (RegExp | undefined)[] = [];
 let pedNoLh: RegExp | undefined;
@@ -307,10 +310,23 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let lastParagraph: Token | undefined;
     const ext = this.options.extensions;
     const t = this.tokenizer;
-    const stockPara = t.paragraph === _Tokenizer.prototype.paragraph;
+    const p = _Tokenizer.prototype;
+    const rb = t.rules.block;
+    const b0 = origBlockNormal;
+    const stockPara = t.paragraph === p.paragraph;
     const mergeAdjacentParagraphs = this.options.gfm && !ped && stockPara;
-    const stockLheading = t.lheading === _Tokenizer.prototype.lheading
-      && (t.rules.block.lheading === origLheading || t.rules.block.lheading === origLheadingGfm);
+    const stockBlock = !ped
+      && t.space === p.space && rb.newline === b0.newline
+      && t.code === p.code && rb.code === b0.code
+      && t.fences === p.fences && rb.fences === b0.fences
+      && t.heading === p.heading && rb.heading === b0.heading
+      && t.hr === p.hr && rb.hr === b0.hr
+      && t.blockquote === p.blockquote && rb.blockquote === b0.blockquote
+      && t.list === p.list && rb.list === b0.list
+      && t.html === p.html && rb.html === b0.html
+      && t.def === p.def && rb.def === b0.def;
+    const stockLheading = t.lheading === p.lheading
+      && (rb.lheading === origLheading || rb.lheading === origLheadingGfm);
     const hasSetext = (p: number, r: RegExp): boolean =>
       (nextSetext = nextMatch(SETEXT_RE, fullSrc, p, nextSetext)) < Infinity
       && (nextBlank = nextMatch(getLhSep(r), fullSrc, p, nextBlank)) >= nextSetext;
@@ -331,63 +347,68 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         continue;
       }
 
-      // newline
-      if (token = t.space(src)) {
-        src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
-        if (token.raw.length === 1 && lastToken !== undefined) {
-          // if there's a single \n as a spacer, it's terminating the last line,
-          // so move it there so that we don't get unnecessary paragraph tags
-          lastToken.raw += '\n';
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-
-      // code
-      if (token = t.code(src)) {
-        src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
-        // An indented code block cannot interrupt a paragraph.
-        if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.text, this.inlineQueue);
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-
-      // fences, heading, hr, blockquote, list, html
-      if (token = t.fences(src) || t.heading(src) || t.hr(src) || t.blockquote(src) || t.list(src) || t.html(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // def
-      if (token = t.def(src)) {
-        src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
-        if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-          appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.raw, this.inlineQueue);
-        } else {
-          // The first definition of a label wins, but a later one still consumes its text
-          if (!this.tokens.links[token.tag]) {
-            this.tokens.links[token.tag] = {
-              href: token.href,
-              title: token.title,
-            };
+      const c0 = src.charCodeAt(0);
+      if (!stockBlock || IS_BLK[c0]) {
+        if (!stockBlock || c0 <= 32) {
+          // newline
+          if (token = t.space(src)) {
+            src = src.substring(token.raw.length);
+            const lastToken = tokens.at(-1);
+            if (token.raw.length === 1 && lastToken !== undefined) {
+              // if there's a single \n as a spacer, it's terminating the last line,
+              // so move it there so that we don't get unnecessary paragraph tags
+              lastToken.raw += '\n';
+            } else {
+              tokens.push(token);
+            }
+            continue;
           }
-          tokens.push(token);
+
+          // code
+          if (token = t.code(src)) {
+            src = src.substring(token.raw.length);
+            const lastToken = tokens.at(-1);
+            // An indented code block cannot interrupt a paragraph.
+            if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
+              appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.text, this.inlineQueue);
+            } else {
+              tokens.push(token);
+            }
+            continue;
+          }
         }
-        continue;
+
+        // fences, heading, hr, blockquote, list, html
+        if (token = t.fences(src) || t.heading(src) || t.hr(src) || t.blockquote(src) || t.list(src) || t.html(src)) {
+          src = src.substring(token.raw.length);
+          tokens.push(token);
+          continue;
+        }
+
+        // def
+        if ((!stockBlock || c0 === 32 || c0 === 91) && (token = t.def(src))) {
+          src = src.substring(token.raw.length);
+          const lastToken = tokens.at(-1);
+          if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
+            appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.raw, this.inlineQueue);
+          } else {
+            // The first definition of a label wins, but a later one still consumes its text
+            if (!this.tokens.links[token.tag]) {
+              this.tokens.links[token.tag] = {
+                href: token.href,
+                title: token.title,
+              };
+            }
+            tokens.push(token);
+          }
+          continue;
+        }
       }
 
       // table (gfm), lheading
       const pos = fullSrc.length - src.length;
       if (token = t.table(src)
-        || ((!stockLheading || hasSetext(pos, t.rules.block.lheading)) ? t.lheading(src) : undefined)) {
+        || ((!stockLheading || hasSetext(pos, rb.lheading)) ? t.lheading(src) : undefined)) {
         src = src.substring(token.raw.length);
         tokens.push(token);
         continue;

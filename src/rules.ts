@@ -617,6 +617,7 @@ const inlineBreaks: Record<InlineKeys, RegExp> = {
  * Immutable module-load snapshots of built-in RegExps/helpers so fast-path
  * guards cannot be bypassed by in-place mutations on `rules.*`.
  */
+export const origBlockNormal = { ...blockNormal };
 export {
   blockquote as origBlockquote,
   hr as origHr,

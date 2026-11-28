@@ -37,6 +37,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 
 const PED_LINE_BREAK_RE = /[\n\r\u2028\u2029]/g;
 const BQ_STRIP_ONE = /^ {0,3}> ?/;
+const TBL_L2 = / {0,3}[|:-]/y;
 let htmlInterruptY: RegExp | undefined;
 let pedLabelOpen: RegExp | undefined;
 
@@ -124,82 +125,47 @@ function outputLink(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, ra
 }
 
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
-  const matchIndentToCode = raw.match(rules.other.indentCodeCompensation);
-
-  if (matchIndentToCode === null) {
-    return text;
-  }
-
-  const indent = matchIndentToCode[1].length;
-
-  return text
-    .split('\n')
-    .map(node => {
-      const matchIndentInNode = node.match(rules.other.beginningSpace);
-      if (matchIndentInNode === null) {
-        return node;
-      }
-
-      const [indentInNode] = matchIndentInNode;
-      const tab = indentInNode.indexOf('\t');
-      if (tab !== -1 && tab < indent) {
-        if (canExpandTabs) {
-          // The fence indent is at most three spaces. A tab within that indent
-          // reaches column four, leaving the remaining columns as code content.
-          return ' '.repeat(4 - indent) + node.slice(tab + 1);
-        }
-        // Container tokens lack the original tab column. Keep their existing
-        // behavior for lines whose indentation ends inside a tab.
-        if (raw[indent] === '~') {
-          return node;
-        }
-      }
-
-      // Up to the fence's own indentation is removed from each line, so a line
-      // indented less than the fence loses whatever indentation it has.
-      return node.slice(Math.min(indentInNode.length, indent));
-    })
-    .join('\n');
+  const m = raw.match(rules.other.indentCodeCompensation);
+  if (!m) return text;
+  const indent = m[1].length;
+  return text.split('\n').map(node => {
+    const n = node.match(rules.other.beginningSpace);
+    if (!n) return node;
+    const ind = n[0];
+    const tab = ind.indexOf('\t');
+    if (tab !== -1 && tab < indent) {
+      if (canExpandTabs) return ' '.repeat(4 - indent) + node.slice(tab + 1);
+      if (raw[indent] === '~') return node;
+    }
+    return node.slice(Math.min(ind.length, indent));
+  }).join('\n');
 }
 
 function isLabelEndInsideToken(src: string, label: string, labelStart: number, rules: Rules) {
-  if (!label.includes('<')) {
-    return false;
-  }
-
-  const stockCode = rules.inline.code === origInlineCode;
-  const stockTag = rules.inline.tag === origTag;
+  if (!label.includes('<')) return false;
+  const ri = rules.inline;
+  const stockCode = ri.code === origInlineCode;
+  const stockTag = ri.tag === origTag;
   let bt: BacktickState | null = null;
   let htmlHints: HtmlCloserHints | null = null;
 
   for (let i = 0; i < label.length; i++) {
-    if (label[i] === '\\') {
+    const ch = label[i];
+    if (ch === '\\') {
       i++;
-      continue;
-    }
-
-    if (label[i] === '`') {
+    } else if (ch === '`') {
       i = skipLabelCodeSpan(label, i, stockCode, bt ??= [null, 0], rules) - 1;
-      continue;
+    } else if (ch === '<') {
+      const pos = labelStart + i;
+      const tokenSrc = src.slice(pos);
+      const token = ((!stockTag || canMatchTagAt(src, pos, htmlHints ??= [-2, -2, -2, -2]))
+        ? ri.tag.exec(tokenSrc)
+        : null) || ri.autolink.exec(tokenSrc);
+      if (token) {
+        if (token[0].length > label.length - i) return true;
+        i += token[0].length - 1;
+      }
     }
-
-    if (label[i] !== '<') {
-      continue;
-    }
-
-    const pos = labelStart + i;
-    const tokenSrc = src.slice(pos);
-    const token = ((!stockTag || canMatchTagAt(src, pos, htmlHints ??= [-2, -2, -2, -2]))
-      ? rules.inline.tag.exec(tokenSrc)
-      : null) || rules.inline.autolink.exec(tokenSrc);
-    if (!token) {
-      continue;
-    }
-
-    if (token[0].length > label.length - i) {
-      return true;
-    }
-    i += token[0].length - 1;
   }
   return false;
 }
@@ -321,43 +287,21 @@ function joinLines(a: string, b: string): string {
  * Linear-time (O(1) fail on non-HR endings) equivalent of
  * `/^ {0,maxSpaces}((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/`.
  */
-function isHrLine(str: string, maxSpaces: number, lineEnd?: number): boolean {
-  let end = lineEnd ?? str.length;
-  while (end > 0 && str.charCodeAt(end - 1) === 10 /* \n */) {
-    end--;
-  }
-  while (end > 0) {
-    const c = str.charCodeAt(end - 1);
-    if (c === 32 /* ' ' */ || c === 9 /* '\t' */) {
-      end--;
-    } else {
-      break;
-    }
-  }
-  if (end < 3) {
-    return false;
-  }
-  const hrChar = str.charCodeAt(end - 1);
-  if (hrChar !== 45 /* - */ && hrChar !== 95 /* _ */ && hrChar !== 42 /* * */) {
-    return false;
-  }
-
+function isHrLine(str: string, maxSpaces: number): boolean {
+  let end = str.length;
+  while (end > 0 && str.charCodeAt(end - 1) === 10) end--;
+  while (end > 0 && (str.charCodeAt(end - 1) === 32 || str.charCodeAt(end - 1) === 9)) end--;
+  if (end < 3) return false;
+  const hr = str.charCodeAt(end - 1);
+  if (hr !== 45 && hr !== 95 && hr !== 42) return false;
   let start = 0;
-  while (start < end && start < maxSpaces && str.charCodeAt(start) === 32 /* ' ' */) {
-    start++;
-  }
-  if (start >= end || str.charCodeAt(start) !== hrChar) {
-    return false;
-  }
-
+  while (start < end && start < maxSpaces && str.charCodeAt(start) === 32) start++;
+  if (start >= end || str.charCodeAt(start) !== hr) return false;
   let count = 0;
   for (let i = start; i < end; i++) {
     const c = str.charCodeAt(i);
-    if (c === hrChar) {
-      count++;
-    } else if (c !== 32 /* ' ' */ && c !== 9 /* '\t' */) {
-      return false;
-    }
+    if (c === hr) count++;
+    else if (c !== 32 && c !== 9) return false;
   }
   return count >= 3;
 }
@@ -402,16 +346,12 @@ function isSetextLazyContinuation(pedantic: boolean, prevLine: string, nextLine:
  * O(1) zero-allocation fast path when `line` does not start with a quote marker.
  */
 function stripQuoteMarkers(line: string, depth: number, rules: Rules): string {
-  if (depth <= 0) {
-    return line;
-  }
+  if (depth <= 0) return line;
   if (rules.other.blockquoteSetextReplace2 !== origBlockquoteSetextReplace2) {
     let result = line;
     for (let d = 0; d < depth; d++) {
       const next = result.replace(rules.other.blockquoteSetextReplace2, '');
-      if (next === result) {
-        break;
-      }
+      if (next === result) break;
       result = next;
     }
     return result;
@@ -420,21 +360,12 @@ function stripQuoteMarkers(line: string, depth: number, rules: Rules): string {
   const len = line.length;
   for (let d = 0; d < depth; d++) {
     let spaces = 0;
-    while (pos + spaces < len && spaces < 3 && line.charCodeAt(pos + spaces) === 32 /* ' ' */) {
-      spaces++;
-    }
-    if (pos + spaces >= len || line.charCodeAt(pos + spaces) !== 62 /* '>' */) {
-      break;
-    }
+    while (pos + spaces < len && spaces < 3 && line.charCodeAt(pos + spaces) === 32) spaces++;
+    if (pos + spaces >= len || line.charCodeAt(pos + spaces) !== 62) break;
     pos += spaces + 1;
-    if (pos < len) {
-      const next = line.charCodeAt(pos);
-      if (next === 32 /* ' ' */ || next === 9 /* '\t' */) {
-        pos++;
-      }
-    }
+    if (pos < len && (line.charCodeAt(pos) === 32 || line.charCodeAt(pos) === 9)) pos++;
   }
-  return pos === 0 ? line : line.slice(pos);
+  return pos ? line.slice(pos) : line;
 }
 
 function joinStrippedLines(lines: string[], start: number, end: number, stripDepth: number, rules: Rules): string {
@@ -466,33 +397,22 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockH
   const len = line.length;
   let pos = 0;
   let spaces = 0;
-  while (pos < len) {
+  for (; pos < len; pos++) {
     const c = line.charCodeAt(pos);
-    if (c === 32 /* ' ' */) {
-      spaces++;
-      pos++;
-    } else if (c === 9 /* '\t' */) {
-      spaces += 4;
-      pos++;
-    } else {
-      break;
-    }
+    if (c === 32) spaces++;
+    else if (c === 9) spaces += 4;
+    else break;
   }
-  if (pos >= len) {
-    return hasNewline || len === 0;
-  }
-  if (spaces > 3) {
-    return false;
-  }
+  if (pos >= len) return hasNewline || len === 0;
+  if (spaces > 3) return false;
+  const ro = rules.other;
   const c = line.charCodeAt(pos);
-  if (c === 35) return rules.other.headingBeginRegex(4).test(line); // #
-  if (c === 42 || c === 45) { // * -
-    return isBlockHr(line, rules, useFastBlockHr) || rules.other.blockquoteListItemStart.test(line);
-  }
-  if (c === 95) return isBlockHr(line, rules, useFastBlockHr); // _
-  if (c === 43 || (c >= 48 && c <= 57)) return rules.other.blockquoteListItemStart.test(line); // + 0-9
-  if (c === 96 || c === 126) return rules.other.blockquoteFenceOpen.test(line); // ` ~
-  if (c === 60) { // <
+  if (c === 35) return ro.headingBeginRegex(4).test(line);
+  if (c === 42 || c === 45) return isBlockHr(line, rules, useFastBlockHr) || ro.blockquoteListItemStart.test(line);
+  if (c === 95) return isBlockHr(line, rules, useFastBlockHr);
+  if (c === 43 || (c >= 48 && c <= 57)) return ro.blockquoteListItemStart.test(line);
+  if (c === 96 || c === 126) return ro.blockquoteFenceOpen.test(line);
+  if (c === 60) {
     htmlInterruptY ??= new RegExp(origHtmlInterrupt.source, 'y');
     htmlInterruptY.lastIndex = 0;
     return htmlInterruptY.test(hasNewline ? line + '\n' : line);
@@ -509,67 +429,44 @@ function stripNestedBlockMarkers(
   rules: Rules,
 ): string {
   if (useFastHr && useFastNestedMarker) {
-    const lineLen = line.length;
-    let trimEnd = lineLen;
-    while (trimEnd > 0 && line.charCodeAt(trimEnd - 1) === 32 /* ' ' */) {
-      trimEnd--;
-    }
-    const suffixChar = trimEnd > 0 ? line.charCodeAt(trimEnd - 1) : 0;
-    let hrRegionStart = lineLen;
-    let hrRemaining = 0;
-    if (suffixChar === 45 /* - */ || suffixChar === 95 /* _ */ || suffixChar === 42 /* * */) {
-      let k = trimEnd;
-      while (k > 0) {
+    let te = line.length;
+    while (te > 0 && line.charCodeAt(te - 1) === 32) te--;
+    const sc = te > 0 ? line.charCodeAt(te - 1) : 0;
+    let hrStart = line.length;
+    let hrRem = 0;
+    if (sc === 45 || sc === 95 || sc === 42) {
+      let k = te;
+      for (; k > 0; k--) {
         const c = line.charCodeAt(k - 1);
-        if (c === suffixChar) {
-          hrRemaining++;
-          k--;
-        } else if (c === 32 /* ' ' */) {
-          k--;
-        } else {
-          break;
-        }
+        if (c === sc) hrRem++;
+        else if (c !== 32) break;
       }
-      hrRegionStart = k;
+      hrStart = k;
     }
-
     let pos = 0;
-    while (pos < lineLen) {
-      if (pos >= hrRegionStart && hrRemaining >= 3) {
+    while (pos < line.length) {
+      if (pos >= hrStart && hrRem >= 3) {
         let sp = 0;
-        while (pos + sp < trimEnd && sp < hrMaxSpaces && line.charCodeAt(pos + sp) === 32 /* ' ' */) {
-          sp++;
-        }
-        if (pos + sp < trimEnd && line.charCodeAt(pos + sp) === suffixChar) {
-          break;
-        }
+        while (pos + sp < te && sp < hrMaxSpaces && line.charCodeAt(pos + sp) === 32) sp++;
+        if (pos + sp < te && line.charCodeAt(pos + sp) === sc) break;
       }
       nestedBlockMarkerSticky.lastIndex = pos;
-      const marker = nestedBlockMarkerSticky.exec(line);
-      if (!marker) {
-        break;
-      }
-      const nextPos = pos + marker[0].length;
-      if (nextPos > hrRegionStart) {
-        const countStart = pos > hrRegionStart ? pos : hrRegionStart;
-        for (let j = countStart; j < nextPos; j++) {
-          if (line.charCodeAt(j) === suffixChar) {
-            hrRemaining--;
-          }
-        }
-      }
-      pos = nextPos;
+      const m = nestedBlockMarkerSticky.exec(line);
+      if (!m) break;
+      const np = pos + m[0].length;
+      for (let j = pos > hrStart ? pos : hrStart; j < np; j++) if (line.charCodeAt(j) === sc) hrRem--;
+      pos = np;
     }
     return pos > 0 ? line.slice(pos) : line;
   }
 
-  let lastBlock = line;
-  let marker;
-  while (!(useFastHr ? isHrLine(lastBlock, hrMaxSpaces) : hrRegex.test(lastBlock))
-    && (marker = rules.other.nestedBlockMarker.exec(lastBlock))) {
-    lastBlock = lastBlock.slice(marker[0].length);
+  let lb = line;
+  let m;
+  while (!(useFastHr ? isHrLine(lb, hrMaxSpaces) : hrRegex.test(lb))
+    && (m = rules.other.nestedBlockMarker.exec(lb))) {
+    lb = lb.slice(m[0].length);
   }
-  return lastBlock;
+  return lb;
 }
 
 function computeListItemIndent(itemFirstRawLine: string, pedantic: boolean, rules: Rules): number {
@@ -727,13 +624,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (cap) {
       let text = cap[2].trim();
 
-      // remove trailing #s
       if (this.rules.other.endingHash.test(text)) {
         const trimmed = rtrim(text, '#');
-        if (this.options.pedantic) {
-          text = trimmed.trim();
-        } else if (!trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) {
-          // CommonMark requires a space or tab before trailing #s
+        if (this.options.pedantic || !trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) {
           text = trimmed.trim();
         }
       }
@@ -763,57 +656,47 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     lastItem: Tokens.ListItem,
     dedentedLines: string[],
   ): void {
+    const ro = this.rules.other;
+    const iq = this.lexer.inlineQueue;
+    const toks = lastItem.tokens;
     let offset = 0;
-    let lastChild = lastItem.tokens.at(-1);
+    let lastChild = toks.at(-1);
 
     if (lastChild?.type === 'blockquote' && this.#canContinue()) {
-      const innerBq = lastChild as Tokens.Blockquote;
-      offset = this.#continueBlockquote(innerBq, dedentedLines, 0, 0, true);
+      offset = this.#continueBlockquote(lastChild as Tokens.Blockquote, dedentedLines, 0, 0, true);
     } else if (lastChild?.type === 'list' && this.#canContinue(true)) {
-      const innerList = lastChild as Tokens.List;
-      offset = this.#continueList(innerList, dedentedLines, 0, 0);
+      offset = this.#continueList(lastChild as Tokens.List, dedentedLines, 0, 0);
     }
 
-    if (offset >= dedentedLines.length) {
-      return;
-    }
+    if (offset >= dedentedLines.length) return;
 
     const firstRemaining = dedentedLines[offset];
     let remainingStr = dedentedLines.slice(offset).join('\n');
-    lastChild = lastItem.tokens.at(-1);
+    lastChild = toks.at(-1);
     const prevWasList = lastChild?.type === 'list' ? lastChild as Tokens.List : undefined;
-    const startsWithBlank = this.rules.other.blankLine.test(firstRemaining);
+    const startsWithBlank = ro.blankLine.test(firstRemaining);
     let savedCheckbox: Tokens.Checkbox | undefined;
 
     if (!startsWithBlank && (lastChild?.type === 'html' || lastChild?.type === 'code' || lastChild?.type === 'table')) {
-      // Re-lex only the trailing leaf block (e.g. open HTML/fence, adjacent indented code, or GFM table rows).
       const oldChild = lastChild;
-      lastItem.tokens.pop();
+      toks.pop();
       if (oldChild.type === 'table') {
         const oldTable = oldChild as Tokens.Table;
-        const tableCellTokens = new Set<Token[]>();
-        for (const row of [oldTable.header, ...oldTable.rows]) {
-          for (const cell of row) {
-            tableCellTokens.add(cell.tokens);
-          }
-        }
-        const inlineQueue = this.lexer.inlineQueue;
-        while (inlineQueue.length > 0 && tableCellTokens.has(inlineQueue[inlineQueue.length - 1].tokens)) {
-          inlineQueue.pop();
-        }
+        const cells = new Set<Token[]>();
+        const addRow = (r: Tokens.TableCell[]) => r.forEach(c => cells.add(c.tokens));
+        addRow(oldTable.header);
+        oldTable.rows.forEach(addRow);
+        while (iq.length > 0 && cells.has(iq.at(-1)!.tokens)) iq.pop();
       }
       const oldRaw = oldChild.raw;
       remainingStr = (oldRaw.endsWith('\n') ? oldRaw : oldRaw + '\n') + remainingStr;
-      lastChild = lastItem.tokens.at(-1);
+      lastChild = toks.at(-1);
     } else if (!startsWithBlank && (lastChild?.type === 'text' || lastChild?.type === 'paragraph')) {
-      // Check if dedentedLines can promote the trailing paragraph/text into a setext heading or GFM table.
-      let needsRelex = !!(this.options.gfm && !this.options.pedantic && this.rules.other.tableDelimiter.test(firstRemaining));
+      let needsRelex = !!(this.options.gfm && !this.options.pedantic && ro.tableDelimiter.test(firstRemaining));
       if (!needsRelex) {
         for (let i = offset; i < dedentedLines.length; i++) {
           const dLine = dedentedLines[i];
-          if (this.rules.other.blankLine.test(dLine)) {
-            break;
-          }
+          if (ro.blankLine.test(dLine)) break;
           if (setextUnderlineWithTabs.test(dLine)) {
             needsRelex = true;
             break;
@@ -821,55 +704,47 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       }
       if (needsRelex) {
-        const oldText = lastItem.tokens.pop() as Tokens.Text | Tokens.Paragraph;
-        const inlineQueue = this.lexer.inlineQueue;
-        if (inlineQueue.length > 0 && inlineQueue[inlineQueue.length - 1].tokens === oldText.tokens) {
-          inlineQueue.pop();
-        }
+        const oldText = toks.pop() as Tokens.Text | Tokens.Paragraph;
+        if (iq.length > 0 && iq.at(-1)!.tokens === oldText.tokens) iq.pop();
         let oldRaw = oldText.raw;
         if (lastItem.task) {
-          if (lastItem.tokens.length === 0 && oldText.tokens && oldText.tokens[0]?.type === 'checkbox') {
+          if (toks.length === 0 && oldText.tokens?.[0]?.type === 'checkbox') {
             savedCheckbox = oldText.tokens[0] as Tokens.Checkbox;
-          } else if (lastItem.tokens.length === 1 && lastItem.tokens[0].type === 'checkbox') {
-            savedCheckbox = lastItem.tokens.pop() as Tokens.Checkbox;
+          } else if (toks.length === 1 && toks[0].type === 'checkbox') {
+            savedCheckbox = toks.pop() as Tokens.Checkbox;
             oldRaw = savedCheckbox.raw + oldRaw;
           }
         }
         remainingStr = (oldRaw.endsWith('\n') ? oldRaw : oldRaw + '\n') + remainingStr;
-        lastChild = lastItem.tokens.at(-1);
+        lastChild = toks.at(-1);
       }
-    } else if (startsWithBlank && lastItem.tokens.length > 0) {
-      // Preserve the blank-line separator between the existing item content and new lines
+    } else if (startsWithBlank && toks.length > 0) {
       remainingStr = '\n' + remainingStr;
     }
 
-    // Preserve loose-task checkbox stripping if Lexer.blockTokens merges new text
-    // into a first-item text/paragraph token whose `text` includes the checkbox prefix.
     const prevChild = (lastChild?.type === 'text' || lastChild?.type === 'paragraph')
       ? lastChild as Tokens.Text | Tokens.Paragraph
       : undefined;
     const prevChildWasParagraph = prevChild?.type === 'paragraph';
     const prevChildTextLen = prevChild ? prevChild.text.length : 0;
-    const prevInline = prevChild ? this.lexer.inlineQueue.at(-1) : undefined;
+    const prevInline = prevChild ? iq.at(-1) : undefined;
     const preserveInlinePrefix = !!(prevChild && prevInline && prevInline.tokens === prevChild.tokens && prevInline.src !== prevChild.text);
     const prevInlineSrc = preserveInlinePrefix && prevInline ? prevInline.src : '';
 
-    // Temporarily treat a loose-list trailing `paragraph` back as `text` while
-    // `blockTokens(..., top = false)` runs so continuation lines merge identically
-    // to `Tokenizer.list`'s first pass before loose conversion.
     if (prevChildWasParagraph && prevChild) {
       (prevChild as unknown as Tokens.Text).type = 'text';
     }
 
     const wasLoose = listToken.loose;
-    const oldTokenCount = lastItem.tokens.length;
-    const queueStart = this.lexer.inlineQueue.length;
-    const top = this.lexer.state.top;
-    this.lexer.state.top = false;
+    const oldTokenCount = toks.length;
+    const queueStart = iq.length;
+    const st = this.lexer.state;
+    const top = st.top;
+    st.top = false;
     try {
-      this.lexer.blockTokens(remainingStr, lastItem.tokens, false);
+      this.lexer.blockTokens(remainingStr, toks, false);
     } finally {
-      this.lexer.state.top = top;
+      st.top = top;
       if (prevChildWasParagraph && prevChild) {
         (prevChild as unknown as Tokens.Paragraph).type = 'paragraph';
       }
@@ -879,32 +754,23 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       prevInline.src = prevInlineSrc + prevChild.text.slice(prevChildTextLen);
     }
 
-    // Merge a directly following same-marker list back into prevWasList (e.g. indented sibling bullet)
-    if (prevWasList && !startsWithBlank && oldTokenCount < lastItem.tokens.length) {
-      const nextTok = lastItem.tokens[oldTokenCount];
-      if (nextTok.type === 'list') {
-        const nextList = nextTok as Tokens.List;
-        const sameKind = prevWasList.ordered === nextList.ordered && (
-          this.options.pedantic
-          || (prevWasList.ordered
-            ? firstLineOf(prevWasList.raw).trimStart().replace(/^\d+/, '')[0] === firstLineOf(nextList.raw).trimStart().replace(/^\d+/, '')[0]
-            : firstLineOf(prevWasList.raw).trimStart()[0] === firstLineOf(nextList.raw).trimStart()[0])
-        );
-        if (sameKind) {
-          prevWasList.items.push(...nextList.items);
-          prevWasList.raw += '\n' + nextList.raw;
-          if (prevWasList.loose || nextList.loose) {
-            convertListToLoose(prevWasList);
-          }
-          lastItem.tokens.splice(oldTokenCount, 1);
-        }
+    if (prevWasList && !startsWithBlank && oldTokenCount < toks.length && toks[oldTokenCount].type === 'list') {
+      const nextList = toks[oldTokenCount] as Tokens.List;
+      const markerOf = (raw: string) => {
+        const s = firstLineOf(raw).trimStart();
+        return prevWasList.ordered ? s.replace(/^\d+/, '')[0] : s[0];
+      };
+      if (prevWasList.ordered === nextList.ordered && (this.options.pedantic || markerOf(prevWasList.raw) === markerOf(nextList.raw))) {
+        prevWasList.items.push(...nextList.items);
+        prevWasList.raw += '\n' + nextList.raw;
+        if (prevWasList.loose || nextList.loose) convertListToLoose(prevWasList);
+        toks.splice(oldTokenCount, 1);
       }
     }
 
     if (!listToken.loose) {
-      for (let i = oldTokenCount; i < lastItem.tokens.length; i++) {
-        const tok = lastItem.tokens[i];
-        if (tok.type === 'space' && this.rules.other.anyLine.test(tok.raw)) {
+      for (let i = oldTokenCount; i < toks.length; i++) {
+        if (toks[i].type === 'space' && ro.anyLine.test(toks[i].raw)) {
           listToken.loose = true;
           break;
         }
@@ -912,14 +778,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
 
     if (savedCheckbox) {
-      const firstTok = lastItem.tokens[0];
+      const firstTok = toks[0];
       if (firstTok && (firstTok.type === 'text' || firstTok.type === 'paragraph')) {
-        stripTaskPrefix(firstTok as Tokens.Text | Tokens.Paragraph, this.lexer.inlineQueue, queueStart, this.rules.other.listReplaceTask);
-        if (listToken.loose) {
-          attachLooseCheckbox(lastItem, savedCheckbox);
-        } else {
-          lastItem.tokens.unshift(savedCheckbox);
-        }
+        stripTaskPrefix(firstTok as Tokens.Text | Tokens.Paragraph, iq, queueStart, ro.listReplaceTask);
+        if (listToken.loose) attachLooseCheckbox(lastItem, savedCheckbox);
+        else toks.unshift(savedCheckbox);
       } else {
         lastItem.task = false;
         delete lastItem.checked;
@@ -927,15 +790,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
 
     if (listToken.loose) {
-      if (!wasLoose) {
-        convertListToLoose(listToken);
-      } else {
-        for (let i = oldTokenCount; i < lastItem.tokens.length; i++) {
-          if (lastItem.tokens[i].type === 'text') {
-            lastItem.tokens[i].type = 'paragraph';
-          }
-        }
-      }
+      if (!wasLoose) convertListToLoose(listToken);
+      else for (let i = oldTokenCount; i < toks.length; i++) if (toks[i].type === 'text') toks[i].type = 'paragraph';
     }
   }
 
@@ -993,6 +849,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     pull?: LinePuller,
   ): number {
     const isBq = lastToken.type === 'blockquote';
+    const r = this.rules;
     let consumedCount: number;
     let textDelta: string | undefined;
     if (this.#canContinue(!isBq)) {
@@ -1005,16 +862,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
     } else {
       pull?.(Infinity);
-      const remaining = joinStrippedLines(lines, idx, lines.length, stripDepth + (isBq ? 1 : 0), this.rules);
+      const remaining = joinStrippedLines(lines, idx, lines.length, stripDepth + (isBq ? 1 : 0), r);
       const newText = lastToken.raw + '\n' + remaining;
       let newToken: Tokens.Blockquote | Tokens.List;
       if (isBq) {
-        const outerInBlockquote = this.lexer.state.inBlockquote;
-        this.lexer.state.inBlockquote = true;
+        const st = this.lexer.state;
+        const outerInBlockquote = st.inBlockquote;
+        st.inBlockquote = true;
         try {
           newToken = this.blockquote(newText)!;
         } finally {
-          this.lexer.state.inBlockquote = outerInBlockquote;
+          st.inBlockquote = outerInBlockquote;
         }
         const leftover = newText.substring(newToken.raw.length).replace(/^\n/, '');
         consumedCount = (lines.length - idx) - (leftover ? leftover.split('\n').length : 0);
@@ -1028,15 +886,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       bqToken.tokens[bqToken.tokens.length - 1] = newToken;
     }
     if (consumedCount > 0) {
-      const consumedRaw = joinStrippedLines(lines, idx, idx + consumedCount, stripDepth, this.rules);
+      const consumedRaw = joinStrippedLines(lines, idx, idx + consumedCount, stripDepth, r);
       bqToken.raw = joinLines(bqToken.raw, consumedRaw);
-      if (!isBq) {
-        bqToken.text = joinLines(bqToken.text, consumedRaw);
-      }
+      if (!isBq) bqToken.text = joinLines(bqToken.text, consumedRaw);
     }
-    if (isBq) {
-      bqToken.text += textDelta!;
-    }
+    if (isBq) bqToken.text += textDelta!;
     return idx + consumedCount;
   }
 
@@ -1049,86 +903,55 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     pull?: LinePuller,
   ): number {
     let idx = startIdx;
-    const ro = this.rules.other;
-    const useFastBlockHr = this.rules.block.hr === origHr;
+    const r = this.rules;
+    const ro = r.other;
+    const useFastBlockHr = r.block.hr === origHr;
 
     while (hasLine(lines, idx, pull)) {
-      const line = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
-
-      if (ro.blockquoteStart.test(line)) {
-        if (!allowQuoted) {
-          break;
-        }
-        const chunkLines: string[] = [];
-        while (hasLine(lines, idx, pull)) {
-          const stripped = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
-          if (ro.blockquoteStart.test(stripped)) {
-            chunkLines.push(stripped);
-            idx++;
-          } else {
-            break;
-          }
-        }
-        this.#appendBlockquoteChunk(bqToken, chunkLines, false);
-        continue;
-      }
-
-      const lastToken = bqToken.tokens.at(-1);
-      if (!lastToken
-        || isBlockquoteLeafTerminal(lastToken.type)
-        || lastToken.type === 'space'
-        || endsWithBlankLine(bqToken.text, this.rules)) {
-        break;
-      }
-
-      if (interruptsBlockquoteParagraph(line, this.rules, useFastBlockHr)) {
-        break;
-      }
-
-      if (lastToken.type === 'blockquote' || lastToken.type === 'list') {
-        const nextIdx = this.#continueNestedInBlockquote(
-          bqToken,
-          lastToken as Tokens.Blockquote | Tokens.List,
-          lines,
-          idx,
-          stripDepth,
-          allowQuoted,
-          pull,
-        );
-        if (nextIdx === idx) {
-          break;
-        }
-        idx = nextIdx;
+      const line = stripQuoteMarkers(lines[idx], stripDepth, r);
+      const isQuoted = ro.blockquoteStart.test(line);
+      if (isQuoted) {
+        if (!allowQuoted) break;
       } else {
-        // Mirror Tokenizer.blockquote: collect leading lazy lines plus any immediately
-        // following quoted lines at stripDepth in ONE chunk so blank quoted lines
-        // (e.g. `> > a\nb\n> >\n> > c`) preserve paragraph separation.
-        const chunkLines: string[] = [];
-        let inBq = false;
-        while (hasLine(lines, idx, pull)) {
-          const stripped = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
-          if (ro.blockquoteStart.test(stripped)) {
-            if (!allowQuoted) {
-              break;
-            }
-            chunkLines.push(stripped);
-            inBq = true;
-            idx++;
-          } else if (!inBq) {
-            if (interruptsBlockquoteParagraph(stripped, this.rules, useFastBlockHr)) {
-              break;
-            }
-            chunkLines.push(stripped);
-            idx++;
-          } else {
-            break;
-          }
-        }
-        if (chunkLines.length === 0) {
+        const lastToken = bqToken.tokens.at(-1);
+        if (!lastToken
+          || isBlockquoteLeafTerminal(lastToken.type)
+          || lastToken.type === 'space'
+          || endsWithBlankLine(bqToken.text, r)
+          || interruptsBlockquoteParagraph(line, r, useFastBlockHr)) {
           break;
         }
-        this.#appendBlockquoteChunk(bqToken, chunkLines, false, true);
+        if (lastToken.type === 'blockquote' || lastToken.type === 'list') {
+          const nextIdx = this.#continueNestedInBlockquote(
+            bqToken,
+            lastToken as Tokens.Blockquote | Tokens.List,
+            lines,
+            idx,
+            stripDepth,
+            allowQuoted,
+            pull,
+          );
+          if (nextIdx === idx) break;
+          idx = nextIdx;
+          continue;
+        }
       }
+
+      const chunkLines: string[] = [];
+      let inBq = isQuoted;
+      while (hasLine(lines, idx, pull)) {
+        const stripped = stripQuoteMarkers(lines[idx], stripDepth, r);
+        if (ro.blockquoteStart.test(stripped)) {
+          if (!allowQuoted) break;
+          inBq = true;
+        } else if (inBq || interruptsBlockquoteParagraph(stripped, r, useFastBlockHr)) {
+          break;
+        }
+        chunkLines.push(stripped);
+        idx++;
+      }
+      if (!chunkLines.length) break;
+      this.#appendBlockquoteChunk(bqToken, chunkLines, false, !isQuoted);
     }
 
     return idx;
@@ -1143,18 +966,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     pull?: LinePuller,
   ): number {
     const lastItem = listToken.items.at(-1);
-    if (!lastItem) {
-      return startIdx;
-    }
+    if (!lastItem) return startIdx;
 
     const pedantic = !!this.options.pedantic;
-    const ro = this.rules.other;
-    const itemIndent = computeListItemIndent(firstLineOf(lastItem.raw), pedantic, this.rules);
-    const matchers = makeListMatchers(this.rules, itemIndent, pedantic);
+    const r = this.rules;
+    const ro = r.other;
+    const itemIndent = computeListItemIndent(firstLineOf(lastItem.raw), pedantic, r);
+    const matchers = makeListMatchers(r, itemIndent, pedantic);
     const useFastBlockHr = matchers[8];
 
-    // Reconstruct Tokenizer.list's exact trailing state (`line`, `blankLine`, `lineIsLazy`)
-    // for `lastItem` so lazy continuation eligibility matches Tokenizer.list byte-for-byte.
     const getLastItemState = () => {
       const lastNl = lastItem.raw.lastIndexOf('\n');
       if (lastNl === -1) {
@@ -1163,15 +983,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const afterBullet = lastItem.raw.slice(bulletIndent);
         const line = pedantic
           ? expandTabs(afterBullet, bulletIndent)
-          : expandLeadingTabs(afterBullet, this.rules, bulletIndent);
-        return {
-          line,
-          blankLine: !line.trim(),
-          singleLine: true,
-          lineIsLazy: false,
-        };
+          : expandLeadingTabs(afterBullet, r, bulletIndent);
+        return { line, blankLine: !line.trim(), singleLine: true, lineIsLazy: false };
       }
-      const [nextLast, noTabs] = normListLine(lastItem.raw.slice(lastNl + 1), this.rules, pedantic);
+      const [nextLast, noTabs] = normListLine(lastItem.raw.slice(lastNl + 1), r, pedantic);
       return {
         line: noTabs.slice(itemIndent),
         blankLine: !nextLast.trim(),
@@ -1183,21 +998,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     let idx = startIdx;
 
     while (hasLine(lines, idx, pull)) {
-      const firstRaw = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
-      if (isBqLineInterrupted(firstRaw, stripDepth, this.rules, useFastBlockHr)) {
-        break;
-      }
-      const [firstNext, firstNoTabs] = normListLine(firstRaw, this.rules, pedantic);
-
-      if (endsListItem(firstNext, matchers, true)) {
-        break;
-      }
+      const firstRaw = stripQuoteMarkers(lines[idx], stripDepth, r);
+      if (isBqLineInterrupted(firstRaw, stripDepth, r, useFastBlockHr)) break;
+      const [firstNext, firstNoTabs] = normListLine(firstRaw, r, pedantic);
+      if (endsListItem(firstNext, matchers, true)) break;
 
       const firstIndent = firstNoTabs.search(ro.nonSpaceChar);
       const firstIsIndentedOrBlank = firstIndent >= itemIndent || !firstNext.trim();
 
-      // If called recursively down a nested-list spine and this line has enough
-      // indentation to belong to an ancestor list, yield back to it.
       if (minParentIndent < Infinity
         && (firstRaw.charCodeAt(0) === 32 || firstRaw.charCodeAt(0) === 9)
         && (firstIsIndentedOrBlank || firstIndent >= minParentIndent)) {
@@ -1205,34 +1013,24 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (firstIsIndentedOrBlank) {
-        // Case 1: Indented item body continuation (or blank line inside item).
-        // Collect all consecutive lines belonging to `lastItem` using Tokenizer.list's exact rules.
         let { line, blankLine, singleLine, lineIsLazy } = getLastItemState();
         const consumedRawLines: string[] = [];
         const dedentedLines: string[] = [];
 
         while (hasLine(lines, idx, pull)) {
-          const rawLine = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
-          if (isBqLineInterrupted(rawLine, stripDepth, this.rules, useFastBlockHr)) {
-            break;
-          }
-          const [nextLine, nextLineWithoutTabs] = normListLine(rawLine, this.rules, pedantic);
-
-          if (endsListItem(nextLine, matchers, true)) {
-            break;
-          }
+          const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
+          if (isBqLineInterrupted(rawLine, stripDepth, r, useFastBlockHr)) break;
+          const [nextLine, nextLineWithoutTabs] = normListLine(rawLine, r, pedantic);
+          if (endsListItem(nextLine, matchers, true)) break;
 
           if (nextLineWithoutTabs.search(ro.nonSpaceChar) >= itemIndent || !nextLine.trim()) {
             dedentedLines.push(nextLineWithoutTabs.slice(itemIndent));
             lineIsLazy = false;
           } else {
-            if (!canLazyContinueList(line, blankLine, singleLine, lineIsLazy, pedantic, matchers, this.rules)) {
-              break;
-            }
-            const continuation = isSetextLazyContinuation(pedantic, line, nextLine, this.rules)
+            if (!canLazyContinueList(line, blankLine, singleLine, lineIsLazy, pedantic, matchers, r)) break;
+            dedentedLines.push(isSetextLazyContinuation(pedantic, line, nextLine, r)
               ? `    ${nextLineWithoutTabs.replace(leadingUpToThreeSpaces, '')}`
-              : nextLine;
-            dedentedLines.push(continuation);
+              : nextLine);
             lineIsLazy = true;
           }
 
@@ -1243,145 +1041,87 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           idx++;
         }
 
-        if (consumedRawLines.length === 0) {
-          break;
-        }
-
-        // Trim trailing blank lines like Tokenizer.list's final trimEnd()
+        if (!consumedRawLines.length) break;
         const consumedRawStr = consumedRawLines.join('\n').trimEnd();
         const dedentedStr = dedentedLines.join('\n').trimEnd();
-        while (dedentedLines.length > 0 && !dedentedLines[dedentedLines.length - 1].trim()) {
-          dedentedLines.pop();
-        }
-        if (dedentedLines.length > 0) {
-          this.#appendDedentedLinesToItem(listToken, lastItem, dedentedLines);
-        }
+        while (dedentedLines.length > 0 && !dedentedLines.at(-1)!.trim()) dedentedLines.pop();
+        if (dedentedLines.length > 0) this.#appendDedentedLinesToItem(listToken, lastItem, dedentedLines);
         appendListRaw(listToken, lastItem, consumedRawStr, dedentedStr);
         continue;
       }
 
-      // Case 2: Unindented lazy line (< itemIndent, non-blank) — O(1) per line hot path.
       const lastChild = lastItem.tokens.at(-1);
-      if (!lastChild) {
-        break;
-      }
+      if (!lastChild) break;
       const itemState = getLastItemState();
-      if (!canLazyContinueList(itemState.line, itemState.blankLine, itemState.singleLine, itemState.lineIsLazy, pedantic, matchers, this.rules)) {
-        break;
-      }
+      if (!canLazyContinueList(itemState.line, itemState.blankLine, itemState.singleLine, itemState.lineIsLazy, pedantic, matchers, r)) break;
 
-      if (lastChild.type === 'blockquote') {
-        if (!this.#canContinue()) {
-          break;
+      if (lastChild.type === 'blockquote' || lastChild.type === 'list') {
+        const isBq = lastChild.type === 'blockquote';
+        if (!this.#canContinue(!isBq)) break;
+        const oldChildRawLen = lastChild.raw.length;
+        const nextIdx = isBq
+          ? this.#continueBlockquote(lastChild as Tokens.Blockquote, lines, idx, stripDepth, false, pull)
+          : this.#continueList(lastChild as Tokens.List, lines, idx, stripDepth, Math.min(itemIndent, minParentIndent), pull);
+        if (nextIdx === idx) break;
+        const consumedRaw = joinStrippedLines(lines, idx, nextIdx, stripDepth, r);
+        if (isBq) {
+          lastItem.raw += '\n' + consumedRaw;
+          lastItem.text += lastChild.raw.slice(oldChildRawLen);
+          listToken.raw += '\n' + consumedRaw;
+        } else {
+          appendListRaw(listToken, lastItem, consumedRaw);
         }
-        const innerBq = lastChild as Tokens.Blockquote;
-        const oldChildRawLen = innerBq.raw.length;
-        const nextIdx = this.#continueBlockquote(innerBq, lines, idx, stripDepth, false, pull);
-        if (nextIdx === idx) {
-          break;
-        }
-        const consumedRaw = joinStrippedLines(lines, idx, nextIdx, stripDepth, this.rules);
-        lastItem.raw += '\n' + consumedRaw;
-        lastItem.text += innerBq.raw.slice(oldChildRawLen);
-        listToken.raw += '\n' + consumedRaw;
         idx = nextIdx;
         continue;
       }
 
-      if (lastChild.type === 'list') {
-        if (!this.#canContinue(true)) {
-          break;
-        }
-        const nextMinParent = itemIndent < minParentIndent ? itemIndent : minParentIndent;
-        const nextIdx = this.#continueList(lastChild as Tokens.List, lines, idx, stripDepth, nextMinParent, pull);
-        if (nextIdx === idx) {
-          break;
-        }
-        appendListRaw(listToken, lastItem, joinStrippedLines(lines, idx, nextIdx, stripDepth, this.rules));
-        idx = nextIdx;
-        continue;
-      }
+      if (lastChild.type !== 'text' && lastChild.type !== 'paragraph') break;
 
-      if (lastChild.type !== 'text' && lastChild.type !== 'paragraph') {
-        break;
-      }
-
-      // Collect consecutive unindented lazy lines directly into `lastChild` in O(1) per line.
       const addedRawLines: string[] = [];
       const addedTextLines: string[] = [];
       let prevLine = itemState.line;
 
       while (hasLine(lines, idx, pull)) {
-        const rawLine = stripQuoteMarkers(lines[idx], stripDepth, this.rules);
-        if (isBqLineInterrupted(rawLine, stripDepth, this.rules, useFastBlockHr)) {
-          break;
-        }
-        const firstCode = rawLine.charCodeAt(0);
-        const hasLeadingWs = firstCode === 32 || firstCode === 9;
-        const nextLine = pedantic && hasLeadingWs
-          ? rawLine.replace(ro.listReplaceNesting, '  ')
-          : rawLine;
-        const nextLineWithoutTabs = !pedantic && hasLeadingWs
-          ? expandLeadingTabs(nextLine, this.rules)
-          : nextLine;
-
-        if (endsListItem(nextLine, matchers, true)) {
-          break;
-        }
-
-        if (hasLeadingWs) {
-          const lineIndent = nextLineWithoutTabs.search(ro.nonSpaceChar);
-          if (lineIndent === -1 || lineIndent >= itemIndent || lineIndent >= minParentIndent) {
-            break;
-          }
-        } else if (rawLine.length === 0) {
-          break;
-        }
-
-        const addedLine = isSetextLazyContinuation(pedantic, prevLine, nextLine, this.rules)
-          ? nextLineWithoutTabs.replace(leadingUpToThreeSpaces, '')
-          : nextLine;
-
+        const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
+        if (isBqLineInterrupted(rawLine, stripDepth, r, useFastBlockHr)) break;
+        const [nextLine, nextLineWithoutTabs] = normListLine(rawLine, r, pedantic);
+        if (endsListItem(nextLine, matchers, true)) break;
+        const li = nextLineWithoutTabs.search(ro.nonSpaceChar);
+        if (li === -1 || li >= itemIndent || li >= minParentIndent) break;
         addedRawLines.push(rawLine);
-        addedTextLines.push(addedLine);
+        addedTextLines.push(isSetextLazyContinuation(pedantic, prevLine, nextLine, r)
+          ? nextLineWithoutTabs.replace(leadingUpToThreeSpaces, '')
+          : nextLine);
         prevLine = nextLineWithoutTabs.slice(itemIndent);
         idx++;
       }
 
-      if (addedRawLines.length === 0) {
-        break;
-      }
-
-      const addedRawStr = addedRawLines.join('\n');
+      if (!addedRawLines.length) break;
       const addedTextStr = addedTextLines.join('\n');
       const child = lastChild as Tokens.Text | Tokens.Paragraph;
       child.raw += (child.raw.endsWith('\n') ? '' : '\n') + addedTextStr;
       child.text += '\n' + addedTextStr;
-
       const lastInline = this.lexer.inlineQueue.at(-1);
-      if (lastInline && lastInline.tokens === child.tokens) {
-        lastInline.src += '\n' + addedTextStr;
-      }
-
-      appendListRaw(listToken, lastItem, addedRawStr, addedTextStr);
+      if (lastInline && lastInline.tokens === child.tokens) lastInline.src += '\n' + addedTextStr;
+      appendListRaw(listToken, lastItem, addedRawLines.join('\n'), addedTextStr);
     }
 
     return idx;
   }
 
   blockquote(src: string): Tokens.Blockquote | undefined {
-    const stockBq = this.rules.block.blockquote === origBlockquote
-      && this.rules.other.blockquoteStart === origBlockquoteStart;
-    const useFastBlockHr = this.rules.block.hr === origHr;
+    const r = this.rules;
+    const ro = r.other;
+    const stockBq = r.block.blockquote === origBlockquote
+      && ro.blockquoteStart === origBlockquoteStart;
+    const useFastBlockHr = r.block.hr === origHr;
     const len = src.length;
     let lines: string[];
     let pull: LinePuller | undefined;
     if (stockBq) {
       let s = 0;
       while (s < 3 && src.charCodeAt(s) === 32) s++;
-      if (src.charCodeAt(s) !== 62) { // '>'
-        return;
-      }
+      if (src.charCodeAt(s) !== 62) return;
       lines = [];
       let pos = 0;
       let canLazy = false;
@@ -1391,10 +1131,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const ln = nl === -1 ? src.slice(pos) : src.slice(pos, nl);
           if (origBlockquoteStart.test(ln)) {
             const after = ln.replace(BQ_STRIP_ONE, '');
-            canLazy = !this.rules.other.blankLine.test(after)
+            canLazy = !ro.blankLine.test(after)
               && !(lines.length === 0 && after.startsWith('    '));
             lines.push(ln);
-          } else if (canLazy && !interruptsBlockquoteParagraph(ln, this.rules, useFastBlockHr, nl !== -1)) {
+          } else if (canLazy && !interruptsBlockquoteParagraph(ln, r, useFastBlockHr, nl !== -1)) {
             lines.push(ln);
           } else {
             pos = len;
@@ -1405,10 +1145,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         return targetIdx < lines.length;
       };
     } else {
-      const cap = this.rules.block.blockquote.exec(src);
-      if (!cap) {
-        return;
-      }
+      const cap = r.block.blockquote.exec(src);
+      if (!cap) return;
       lines = rtrim(cap[0], '\n').split('\n');
     }
 
@@ -1425,8 +1163,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const chunkStart = idx;
 
       for (; hasLine(lines, idx, pull); idx++) {
-        // get lines up to a continuation
-        if (this.rules.other.blockquoteStart.test(lines[idx])) {
+        if (ro.blockquoteStart.test(lines[idx])) {
           inBlockquote = true;
         } else if (inBlockquote) {
           break;
@@ -1436,10 +1173,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       this.#appendBlockquoteChunk(bqToken, lines.slice(chunkStart, idx), true);
 
       const lastToken = bqToken.tokens.at(-1);
-      if (isBlockquoteLeafTerminal(lastToken?.type) || !hasLine(lines, idx, pull)) {
-        // blockquote continuation cannot be preceded by a code block, heading, hr, html block or table
-        break;
-      }
+      if (isBlockquoteLeafTerminal(lastToken?.type) || !hasLine(lines, idx, pull)) break;
 
       if (lastToken?.type === 'blockquote' || lastToken?.type === 'list') {
         idx = this.#continueNestedInBlockquote(
@@ -1452,19 +1186,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           pull,
         );
         if (lastToken.type === 'blockquote') {
-          // A leftover line that starts with '>' still belongs to this
-          // blockquote; any other leftover line ends it.
-          if (hasLine(lines, idx, pull) && this.rules.other.blockquoteStart.test(lines[idx])) {
-            continue;
-          }
+          if (hasLine(lines, idx, pull) && ro.blockquoteStart.test(lines[idx])) continue;
           break;
         }
-        // A lazy line the list did not take is not a paragraph continuation,
-        // e.g. after an empty list item, so it ends the blockquote.
-        if (hasLine(lines, idx, pull) && !this.rules.other.blockquoteStart.test(lines[idx])) {
-          break;
-        }
-        continue;
+        if (hasLine(lines, idx, pull) && !ro.blockquoteStart.test(lines[idx])) break;
       }
     }
 
@@ -1472,17 +1197,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   list(src: string): Tokens.List | undefined {
-    let cap = this.rules.block.list.exec(src);
+    const r = this.rules;
+    const ro = r.other;
+    const pedantic = !!this.options.pedantic;
+    let cap = r.block.list.exec(src);
     if (cap) {
-      // Inside a list item, paragraph lines are lexed as text tokens, so a list after one would
-      // interrupt the paragraph. Only a non-empty list starting with a bullet or 1 can do that
-      if (!this.options.pedantic && this.lexer.state.lastToken?.type === 'text'
-        && !this.rules.other.listInterruptsParagraph.test(src)) {
+      if (!pedantic && this.lexer.state.lastToken?.type === 'text' && !ro.listInterruptsParagraph.test(src)) {
         return;
       }
 
-      // src is only consumed from the front, so every raw below is a slice of
-      // listSrc rather than a string built up line by line
       const listSrc = src;
       const taken = () => listSrc.length - src.length;
       let bull = cap[1].trim();
@@ -1497,29 +1220,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         items: [],
       };
 
-      bull = isordered ? `\\d{1,9}\\${bull.slice(-1)}` : `\\${bull}`;
+      bull = isordered ? `\\d{1,9}\\${bull.slice(-1)}` : (pedantic ? '[*+-]' : `\\${bull}`);
 
-      if (this.options.pedantic) {
-        bull = isordered ? bull : '[*+-]';
-      }
-
-      // Get next list item
-      const ro = this.rules.other;
-      const pedantic = !!this.options.pedantic;
       const itemRegex = ro.listItemRegex(bull);
-      const useFastBlockHr = this.rules.block.hr === origHr;
+      const useFastBlockHr = r.block.hr === origHr;
       let endsWithBlankLine = false;
-      // Check if current bullet point can start a new List Item
       while (src) {
         let endEarly = false;
         let itemContents = '';
-        if (!(cap = itemRegex.exec(src))) {
-          break;
-        }
-
-        if (useFastBlockHr ? isHrLine(cap[0], 3) : this.rules.block.hr.test(src)) { // End list if bullet was actually HR (possibly move into itemRegex?)
-          break;
-        }
+        if (!(cap = itemRegex.exec(src))) break;
+        if (useFastBlockHr ? isHrLine(cap[0], 3) : r.block.hr.test(src)) break;
 
         const itemStart = taken();
         src = src.substring(cap[0].length);
@@ -1528,7 +1238,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const bulletIndent = cap[1].length;
         let line = pedantic
           ? expandTabs(firstLine, bulletIndent)
-          : expandLeadingTabs(firstLine, this.rules, bulletIndent);
+          : expandLeadingTabs(firstLine, r, bulletIndent);
         let nextLine = firstLineOf(src);
         let blankLine = !line.trim();
 
@@ -1539,69 +1249,52 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         } else if (blankLine) {
           indent = bulletIndent + 1;
         } else {
-          indent = line.search(ro.nonSpaceChar); // Find first non-space char
-          indent = indent > 4 ? 1 : indent; // Treat indented code blocks (> 4 spaces) as having only 1 indent
+          indent = line.search(ro.nonSpaceChar);
+          indent = indent > 4 ? 1 : indent;
           itemContents = line.slice(indent);
           indent += bulletIndent;
         }
 
-        if (blankLine && ro.blankLine.test(nextLine)) { // Items begin with at most one blank line
+        if (blankLine && ro.blankLine.test(nextLine)) {
           src = src.substring(nextLine.length + 1);
           endEarly = true;
         }
 
         if (!endEarly) {
-          const matchers = makeListMatchers(this.rules, indent, pedantic);
-
-          // A lazy line continues a paragraph, so it is not checked for the start of a block
+          const matchers = makeListMatchers(r, indent, pedantic);
           let lineIsLazy = false;
 
-          // Check if following lines should be included in List Item
           while (src) {
             const rawLine = firstLineOf(src);
-            const [normNext, nextLineWithoutTabs] = normListLine(rawLine, this.rules, pedantic);
+            const [normNext, nextLineWithoutTabs] = normListLine(rawLine, r, pedantic);
             nextLine = normNext;
 
-            if (endsListItem(nextLine, matchers, true)) {
-              break;
-            }
+            if (endsListItem(nextLine, matchers, true)) break;
 
-            if (nextLineWithoutTabs.search(ro.nonSpaceChar) >= indent || !nextLine.trim()) { // Dedent if possible
+            if (nextLineWithoutTabs.search(ro.nonSpaceChar) >= indent || !nextLine.trim()) {
               itemContents += '\n' + nextLineWithoutTabs.slice(indent);
               lineIsLazy = false;
             } else {
-              if (!canLazyContinueList(line, blankLine, !itemContents.includes('\n'), lineIsLazy, pedantic, matchers, this.rules)) {
+              if (!canLazyContinueList(line, blankLine, !itemContents.includes('\n'), lineIsLazy, pedantic, matchers, r)) {
                 break;
               }
-
-              // A lazy continuation can look like a setext underline after
-              // list indentation is removed. Keep it in the paragraph.
-              const continuation = isSetextLazyContinuation(pedantic, line, nextLine, this.rules)
+              itemContents += '\n' + (isSetextLazyContinuation(pedantic, line, nextLine, r)
                 ? `    ${nextLineWithoutTabs.replace(leadingUpToThreeSpaces, '')}`
-                : nextLine;
-              itemContents += '\n' + continuation;
+                : nextLine);
               lineIsLazy = true;
             }
 
             blankLine = !nextLine.trim();
-
             src = src.substring(rawLine.length + 1);
             line = nextLineWithoutTabs.slice(indent);
           }
         }
 
-        // The loops above appended a '\n' the source may not have had. It could
-        // only land on the item that exhausts src, whose raw is trimmed below,
-        // and after which nothing reads endsWithBlankLine
         const raw = listSrc.slice(itemStart, taken());
 
         if (!list.loose) {
-          // If the previous item ended with a blank line, the list is loose
-          if (endsWithBlankLine) {
-            list.loose = true;
-          } else if (ro.doubleBlankLine.test(raw)) {
-            endsWithBlankLine = true;
-          }
+          if (endsWithBlankLine) list.loose = true;
+          else if (ro.doubleBlankLine.test(raw)) endsWithBlankLine = true;
         }
 
         list.items.push({
@@ -1614,39 +1307,29 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         });
       }
 
-      // Do not consume newlines at end of final item. Alternatively, make itemRegex *start* with any newlines to simplify/speed up endsWithBlankLine logic
       const lastItem = list.items.at(-1);
-      if (lastItem) {
-        lastItem.raw = lastItem.raw.trimEnd();
-        lastItem.text = lastItem.text.trimEnd();
-      } else {
-        // not a list since there were no items
-        return;
-      }
+      if (!lastItem) return;
+      lastItem.raw = lastItem.raw.trimEnd();
+      lastItem.text = lastItem.text.trimEnd();
       list.raw = listSrc.slice(0, taken()).trimEnd();
 
-      // Item child tokens handled here at end because we needed to have the final item to trim it first
-      // First pass: tokenize items and finalize list.loose from spacers before placing checkboxes
-      // Where each item's inline queue entries start, so the checkbox is removed from its own text
+      const iq = this.lexer.inlineQueue;
       const queueStarts: number[] = [];
       for (const item of list.items) {
         this.lexer.state.top = false;
-        queueStarts.push(this.lexer.inlineQueue.length);
+        queueStarts.push(iq.length);
         item.tokens = this.lexer.blockTokens(item.text, []);
-
         if (!list.loose) {
           list.loose = item.tokens.some(t => t.type === 'space' && ro.anyLine.test(t.raw));
         }
       }
 
-      // Second pass: place task checkboxes using the final list.loose
       for (let i = 0; i < list.items.length; i++) {
         const item = list.items[i];
         const itemToken = item.tokens[0];
         if (item.task && (itemToken?.type === 'text' || itemToken?.type === 'paragraph')) {
-          // Remove checkbox markdown from item tokens
           item.text = item.text.replace(ro.listReplaceTask, '');
-          stripTaskPrefix(itemToken as Tokens.Text | Tokens.Paragraph, this.lexer.inlineQueue, queueStarts[i], ro.listReplaceTask);
+          stripTaskPrefix(itemToken as Tokens.Text | Tokens.Paragraph, iq, queueStarts[i], ro.listReplaceTask);
 
           const taskRaw = ro.listTaskCheckbox.exec(item.raw);
           if (taskRaw) {
@@ -1656,21 +1339,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               checked: taskRaw[0] !== '[ ]',
             };
             item.checked = checkboxToken.checked;
-            if (list.loose) {
-              attachLooseCheckbox(item, checkboxToken);
-            } else {
-              item.tokens.unshift(checkboxToken);
-            }
+            if (list.loose) attachLooseCheckbox(item, checkboxToken);
+            else item.tokens.unshift(checkboxToken);
           }
         } else if (item.task) {
           item.task = false;
         }
       }
 
-      // Set all items to loose if list is loose
-      if (list.loose) {
-        convertListToLoose(list);
-      }
+      if (list.loose) convertListToLoose(list);
 
       return list;
     }
@@ -1698,22 +1375,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   def(src: string): Tokens.Def | undefined {
-    const cap = this.rules.block.def.exec(src);
+    const r = this.rules;
+    const cap = r.block.def.exec(src);
     if (cap) {
-      // outside angle brackets a link destination holds only balanced parentheses
-      if (!this.rules.other.startAngleBracket.test(cap[2]) && findClosingBracket(cap[2], '()') !== -1) {
-        return;
-      }
-
-      const tag = normalizeLabel(cap[1]);
-      const href = cap[2] ? cap[2].replace(this.rules.other.hrefBrackets, '$1').replace(this.rules.inline.anyPunctuation, '$1') : '';
-      const title = cap[3] ? cap[3].substring(1, cap[3].length - 1).replace(this.rules.inline.anyPunctuation, '$1') : cap[3];
+      if (!r.other.startAngleBracket.test(cap[2]) && findClosingBracket(cap[2], '()') !== -1) return;
+      const ap = r.inline.anyPunctuation;
       return {
         type: 'def',
-        tag,
+        tag: normalizeLabel(cap[1]),
         raw: rtrim(cap[0], '\n'),
-        href,
-        title,
+        href: cap[2] ? cap[2].replace(r.other.hrefBrackets, '$1').replace(ap, '$1') : '',
+        title: cap[3] ? cap[3].substring(1, cap[3].length - 1).replace(ap, '$1') : cap[3],
       };
     }
   }
@@ -1723,6 +1395,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     let parsed: [string[], string[]] | undefined;
     const tableRule = this.rules.block.table;
     if (this.options.gfm && !this.options.pedantic && (tableRule === origTable || !(tableRule instanceof RegExp))) {
+      if (tableRule === origTable) {
+        const nl = src.indexOf('\n');
+        if (nl === -1) return;
+        TBL_L2.lastIndex = nl + 1;
+        if (!TBL_L2.test(src)) return;
+      }
       const header = ro.tableHeader.exec(src);
       if (!header || !(parsed = parseTableHeader(header[1], header[2], ro))) {
         return;
@@ -1866,23 +1544,19 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   link(src: string): Tokens.Link | Tokens.Image | undefined {
-    // The link regex backtracks quadratically over unterminated-link inputs
-    // like '[a](b'.repeat(n): at every '[' its greedy unquoted-href run
-    // re-partitions the whole remainder while hunting for a ')' that never
-    // comes. inlineTokens anchors one paren scan per run in
-    // state.linkParenPossible; when it is false the regex cannot match, so
-    // bail out before running it.
-    if (this.lexer.state.linkParenPossible === false) {
-      return undefined;
-    }
+    const st = this.lexer.state;
+    if (st.linkParenPossible === false) return undefined;
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
+    const r = this.rules;
+    const ri = r.inline;
+    const pedantic = !!this.options.pedantic;
     let cap: string[] | null = null;
-    const pedLine = this.options.pedantic
+    const pedLine = pedantic
       && this.link === _Tokenizer.prototype.link
       && !this.lexer.options.extensions?.inline
-      && this.rules.inline.link === origPedanticLink
-      ? this.lexer.state.pedParenLine
+      && ri.link === origPedanticLink
+      ? st.pedParenLine
       : undefined;
     if (pedLine) {
       const open = (pedLabelOpen ??= new RegExp(origPedanticLink.source.slice(0, -7))).exec(src);
@@ -1906,109 +1580,70 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const c = src.charCodeAt(j);
           if (c === 92) {
             if (++j === close) return;
-          } else if (c === 40) {
-            return;
-          }
+          } else if (c === 40) return;
         }
         cap = [src.slice(0, close + 1), open[1], src.slice(openEnd, close)];
       }
     }
-    cap ??= this.rules.inline.link.exec(src);
+    cap ??= ri.link.exec(src);
     if (cap) {
-      const pedantic = !!this.options.pedantic;
-      const ro = this.rules.other;
-      const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
-        return;
-      }
+      const ro = r.other;
+      const isImg = cap[0].charCodeAt(0) === 33;
+      if (!pedantic && isLabelEndInsideToken(src, cap[1], isImg ? 2 : 1, r)) return;
 
       const trimmedUrl = cap[2].trim();
       if (!pedantic && ro.startAngleBracket.test(trimmedUrl)) {
-        // commonmark requires matching angle brackets
-        if (!(ro.endAngleBracket.test(trimmedUrl))) {
-          return;
-        }
-
-        // ending angle bracket cannot be escaped
-        const rtrimSlash = rtrim(trimmedUrl.slice(0, -1), '\\');
-        if ((trimmedUrl.length - rtrimSlash.length) % 2 === 0) {
-          return;
-        }
+        if (!ro.endAngleBracket.test(trimmedUrl)
+          || (trimmedUrl.length - rtrim(trimmedUrl.slice(0, -1), '\\').length) % 2 === 0) return;
       } else {
-        // find closing parenthesis
         const lastParenIndex = findClosingBracket(cap[2], '()');
-        if (lastParenIndex === -2) {
-          // more open parens than closed
-          return;
-        }
-
+        if (lastParenIndex === -2) return;
         if (lastParenIndex > -1) {
-          const start = cap[0].indexOf('!') === 0 ? 5 : 4;
-          const linkLen = start + cap[1].length + lastParenIndex;
           cap[2] = cap[2].substring(0, lastParenIndex);
-          cap[0] = cap[0].substring(0, linkLen).trim();
+          cap[0] = cap[0].substring(0, (isImg ? 5 : 4) + cap[1].length + lastParenIndex).trim();
           cap[3] = '';
         }
       }
-      // The ')' that ends the match is the link closer only when it is not
-      // escaped. `[foo](/url\)` has no closer; that paren is destination text.
-      const unescaped = rtrim(cap[0].slice(0, -1), '\\');
-      if ((cap[0].length - unescaped.length) % 2 === 0) {
-        return;
-      }
+      if ((cap[0].length - rtrim(cap[0].slice(0, -1), '\\').length) % 2 === 0) return;
       let href = cap[2];
       let title = '';
       if (pedantic) {
-        // split pedantic href and title
         const link = ro.pedanticHrefTitle.exec(href);
-
         if (link) {
           href = link[1];
           title = link[3];
         }
-      } else {
-        title = cap[3] ? cap[3].slice(1, -1) : '';
+      } else if (cap[3]) {
+        title = cap[3].slice(1, -1);
       }
 
       href = href.trim();
       if (ro.startAngleBracket.test(href)) {
-        if (pedantic && !(ro.endAngleBracket.test(trimmedUrl))) {
-          // pedantic allows starting angle bracket without ending angle bracket
-          href = href.slice(1);
-        } else {
-          href = href.slice(1, -1);
-        }
+        href = pedantic && !ro.endAngleBracket.test(trimmedUrl) ? href.slice(1) : href.slice(1, -1);
       }
-      const anyPunct = this.rules.inline.anyPunctuation;
+      const anyPunct = ri.anyPunctuation;
       return outputLink(cap, {
         href: href ? href.replace(anyPunct, '$1') : href,
         title: title ? title.replace(anyPunct, '$1') : title,
-      }, cap[0], this.lexer, this.rules);
+      }, cap[0], this.lexer, r);
     }
   }
 
   reflink(src: string, links: Links): Tokens.Link | Tokens.Image | Tokens.Text | undefined {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    let cap;
-    if ((cap = this.rules.inline.reflink.exec(src))
-      || (cap = this.rules.inline.nolink.exec(src))) {
-      const labelStart = cap[0].charAt(0) === '!' ? 2 : 1;
-      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], labelStart, this.rules)) {
-        return;
-      }
-
+    const r = this.rules;
+    const ri = r.inline;
+    const cap = ri.reflink.exec(src) || ri.nolink.exec(src);
+    if (cap) {
+      if (!this.options.pedantic && isLabelEndInsideToken(src, cap[1], cap[0].charCodeAt(0) === 33 ? 2 : 1, r)) return;
       const label = normalizeLabel(cap[2] || cap[1]);
       const link = Object.hasOwn(links, label) ? links[label] : undefined;
       if (!link) {
         const text = cap[0].charAt(0);
-        return {
-          type: 'text',
-          raw: text,
-          text,
-        };
+        return { type: 'text', raw: text, text };
       }
-      return outputLink(cap, link, cap[0], this.lexer, this.rules);
+      return outputLink(cap, link, cap[0], this.lexer, r);
     }
   }
 
@@ -2077,10 +1712,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (src.charCodeAt(0) !== 96) return; // `
     const cap = this.rules.inline.code.exec(src);
     if (cap) {
-      let text = cap[2].replace(this.rules.other.newLineCharGlobal, ' ');
-      const hasNonSpaceChars = this.rules.other.nonSpaceChar.test(text);
-      const hasSpaceCharsOnBothEnds = this.rules.other.startingSpaceChar.test(text) && this.rules.other.endingSpaceChar.test(text);
-      if (hasNonSpaceChars && hasSpaceCharsOnBothEnds) {
+      const ro = this.rules.other;
+      let text = cap[2].replace(ro.newLineCharGlobal, ' ');
+      if (ro.nonSpaceChar.test(text) && ro.startingSpaceChar.test(text) && ro.endingSpaceChar.test(text)) {
         text = text.substring(1, text.length - 1);
       }
       return {
@@ -2105,13 +1739,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   del(src: string, maskedSrc: string, prevChar = ''): Tokens.Del | undefined {
     if (src.charCodeAt(0) !== 126) return; // ~
-    const match = this.rules.inline.delLDelim.exec(src);
-    if (!match) return;
-    if (match[1] && prevChar && !this.rules.inline.punctuation.exec(prevChar)) return;
+    const ri = this.rules.inline;
+    const match = ri.delLDelim.exec(src);
+    if (!match || (match[1] && prevChar && !ri.punctuation.exec(prevChar))) return;
 
     let lLength = 1;
     while (lLength < match[0].length && match[0].charCodeAt(lLength) === 126) lLength++;
-    const hit = scanDelimClose(this, maskedSrc, maskedSrc.length - src.length, 2, lLength, this.rules.inline.delRDelim);
+    const hit = scanDelimClose(this, maskedSrc, maskedSrc.length - src.length, 2, lLength, ri.delRDelim);
     if (!hit) return;
     const raw = src.slice(0, hit[0]);
     const text = raw.slice(lLength, -lLength);
@@ -2127,14 +1761,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (src.charCodeAt(0) !== 60) return; // <
     const cap = this.rules.inline.autolink.exec(src);
     if (cap) {
-      let text, href;
-      if (cap[2] === '@') {
-        text = cap[1];
-        href = 'mailto:' + text;
-      } else {
-        text = cap[1];
-        href = text;
-      }
+      const text = cap[1];
+      const href = cap[2] === '@' ? 'mailto:' + text : text;
 
       return {
         type: 'link',
