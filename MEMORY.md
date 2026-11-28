@@ -2,14 +2,14 @@
 
 ## Branch & Operating Rules (D1–D19 + `SUBAGENT_POLICY.md`)
 - **Branch**: `ai-lab/marked-perf-security` (branched off `master` @ `393e1dc`, synced to `github` = `https://github.com/hezhaoqian1/marked.git`).
-- **Heartbeat Task (D18)**: `bd209d96-b6c4-4587-a6a5-46e0c5c5541a/task-2221` (`*/15 * * * *`, `IsDaemon: true`; rebuilt post-restart). Keep long-lived; if nothing requires action on heartbeat, end the turn immediately with ZERO tool calls and NO progress recap (`HEARTBEAT_OK`). Update `HOURLY_BRIEF.md` ONLY on new commits, milestones, or decisions.
+- **Heartbeat Task (D18)**: `bd209d96-b6c4-4587-a6a5-46e0c5c5541a/task-2825` (`*/15 * * * *`, `IsDaemon: true`; rebuilt after 03:59 server restart). Keep long-lived; if nothing requires action on heartbeat, end the turn immediately with ZERO tool calls and NO progress recap (`HEARTBEAT_OK`). Update `HOURLY_BRIEF.md` ONLY on new commits, milestones, or decisions.
 - **Subagent Policy (`D:\oss-labs\SUBAGENT_POLICY.md`, Effective 2026-11-29)**:
   - **One long-lived session per role, reused across commits — DO NOT rotate by time or per milestone!**
   - Only rotate a role session in 3 cases: (1) context pressure/compaction/forgetting prior interfaces, (2) stuck for 2 consecutive rounds with zero verifiable output, (3) role completely switches track. Before rotating, write a concise handoff note in `MEMORY.md` (done w/ commit hashes, undone w/ paths, pitfalls, next steps, repro commands).
   - **Active Long-Lived Role Sessions**:
     - **Pre-Commit Auditor (`research`, read-only)**: `880cf4fd-56f8-4c1e-a43b-214d8b6a7f29` (deep context on `src/Lexer.ts`, `src/Tokenizer.ts`, `src/Parser.ts`, `src/Renderer.ts`, `src/Instance.ts`, `src/rules.ts`, `src/helpers.ts`; just issued first-pass `VERDICT: APPROVE` on Commit #20 `8cbc5ac`). Reuse via `send_message` for subsequent pre-commit diff audits!
 - **Pre-Commit & Push Gate (D7 / D10 / D11 / D13 / D18)**:
-  - Hard D10/D15 bundle ceiling: `lib/marked.esm.js` gzipped MUST NOT exceed **`23,596 B`** (`<= +10.0%` over `21,451 B` baseline at `20e15f0`). Current HEAD `8cbc5ac` sits at **`23,583 B` gz (`13 B` headroom)**, raw **`66,891 B`** (`-4,202 B` vs baseline).
+  - Hard D10/D15 bundle ceiling: `lib/marked.esm.js` gzipped MUST NOT exceed **`23,596 B`** (`<= +10.0%` over `21,451 B` baseline at `20e15f0`). Current HEAD `d6e6ac6` sits at **`23,596 B` gz (`0 B` headroom)**, raw **`65,647 B`** (`-5,446 B` vs baseline).
   - Every `src/` commit requires: (1) full serialized gate (`npm.cmd run build` + specs 2053/2053 + unit 275/276 + all lab suites + umd/cjs/types/lint), (2) D13 3-metric benchmark (`realistic-1mb` interleaved + `small-doc-bench.js` 1/5/20 KB + 5-proc cold-start vs `scratch\baseline-20e15f0`), (3) read-only auditor explicit `VERDICT: APPROVE`.
   - Commit WITHOUT `--no-verify`, then push to `github` (`ai-lab/marked-perf-security`). **NEVER force push** and **NEVER push to `origin` (`markedjs/marked`)**.
 - **Windows & D1 Resource Rules**:
@@ -43,19 +43,20 @@
 
 ## Next Checklist (Post-ReDoS Closure)
 
-**Current Status (`2026-11-29 02:30 +08:00`)**:
-- **ReDoS track 100% CLOSED** (`P0-1..P0-6` + `P1-1..P1-6` including all 18 Pedantic `P1-4` closer-bypass variants; `redos-inline-check` 24/24 LINEAR, `redos-scan` 62/62 = `0 SEVERE, 0 QUADRATIC`, `redos-regression` 26/26 PASS, `differential-oracle` 6/6 PASS / 0/2,028 diffs).
-- **Theme #2 (User-Visible Speed)** already landed `1.29×–1.63×` 1 MB & `1.05×–1.33×` small-doc gains (`a776449` + `8cbc5ac`).
-- **Gzip headroom**: **`13 B`** (`23,583 B` vs `23,596 B` hard cap; raw `66,891 B` = `-4,202 B` vs baseline).
-- **Working tree**: 100% clean (0 dirty/untracked files after Commit #21).
+**Current Status (`2026-11-29 04:02 +08:00`)**:
+- **Theme #1 (ReDoS) 100% CLOSED** (`P0-1..P0-6` + `P1-1..P1-6` incl. all 18 Pedantic `P1-4` closer-bypasses; `redos-inline-check` 24/24 LINEAR, `redos-scan` 62/62 = `0 SEVERE, 0 QUADRATIC`, `redos-regression` 26/26 PASS, `differential-oracle` 6/6 PASS / 0/2,028 diffs).
+- **Theme #2 (End-to-End Throughput, Official `test/bench.js` vs `commonmark.js` & GC)** IN PROGRESS:
+  - Landed `f2b298c` (#22) + `d6e6ac6` (#23): official `test/bench.js` dropped from `+62%` baseline to **`+9% slower than commonmark`** (`2005ms` vs `1837ms`, **`2.08×` faster than `markdown-it`**); 1 MB + 1/5/20 KB + cold-start **17/17 WINS** (`realistic-1mb` GFM `1.53×`, `stress-prose-1mb` GFM `1.99×` / CM `110.66 MB/s`, `stress-table-1mb` GFM `1.62×`, `comment-5kb` CM `1.52×`, cold-start `0.81×`).
+- **Gzip headroom**: **`0 B`** (`23,596 B` vs `23,596 B` hard cap; raw `65,647 B` = `-5,446 B` vs baseline). MUST pair clean compaction before adding any bytes in Commit #24!
+- **Working tree**: 100% clean (0 dirty/untracked files after docs commit).
 
 ### Pending Items
-1. **GitHub Push Sync (User Action)**: 6 local verified commits (`7d7facd`, `5cb8631`, `6c3826c`, `a776449`, `8cbc5ac` + docs/oracle #21) awaiting `gh auth refresh -h github.com && git push github ai-lab/marked-perf-security`.
-2. **Next Main Theme (Pending User Direction)**:
-   - Controlled end-to-end multi-engine scorecard (Node 1/5/10 MB + Headless Chromium + Small-doc vs `commonmark.js` & `markdown-it`) and next user-visible optimization/feature track (with clean gzip compaction paired whenever >13 B needed).
+1. **GitHub Push Sync (User Action)**: Local verified commits (`7d7facd`..HEAD) awaiting `gh auth refresh -h github.com && git push github ai-lab/marked-perf-security`.
+2. **Theme #2 Batch C (Commit #24)**:
+   - Reclaim gzip headroom cleanly first, then land per-span `URL_CUE` fast-text (`stress-inline-1mb` / `realistic-1mb`), `inlineTokens` direct char-code dispatch, and zero-closure `Tokenizer.table` body loop -> push `test/bench.js` **FASTER than `commonmark.js` (`< 0%`)**!
+   - Follow with controlled multi-engine scorecard (`bakeoff.js` 1/5/10 MB + `browser-bench.js` Headless Chromium + `test/bench.js` + `small-doc-bench.js` vs `commonmark.js` & `markdown-it`).
 3. **Low-Priority Minor Polish Notes**:
    - `src/helpers.ts`: `emStrongMask` length-shrinking `Math.max(0, windowStart)` clamp (contract requires length preservation); `builtIn[1]` `'y'` vs `'yu'` (equivalent for ASCII `*`/`_`).
-   - `src/Tokenizer.ts`: cold-path `[oldTable.header, ...oldTable.rows]` spread in trailing table re-lex.
    - `src/Lexer.ts`: contrived manual mix of `pedantic: true` + manually mutating `rules.block.lheading = origLheadingGfm` would share `nextBlank` between `lhSep[0]` and `lhSep[1]` (impossible in standard presets).
 
 ---
@@ -81,4 +82,6 @@
 18. `6c3826c` — `fix(block): linearize P1-3/P1-6 lheading ReDoS and add #maskBlocks fast skip` (**local, pending push**; `68,226 B` raw `-2,867 B` / `23,473 B` gz `+9.43%`, `123 B` headroom; `6fde96e5` APPROVE)
 19. `a776449` — `perf: fast-path plain inline spans, inlineText, tab expansion, and Parser.parse` (**local, pending push**; `67,807 B` raw `-3,286 B` / `23,587 B` gz `+9.96%`, `9 B` headroom; 1 MB GFM `1.28×` / CM `1.39×`, bakeoff GFM `1.16×` / CM `1.25×`, cold-start `0.66×`; `1d3c0d4d` APPROVE)
 20. `8cbc5ac` — `fix(pedantic): linearize all P1-4 lheading closer-bypasses and compact Parser/Renderer/Instance (-4 B gz)` (**local, pending push**; `66,891 B` raw `-4,202 B` / **`23,583 B` gz** `+9.94%`, `-4 B` vs `a776449`, **`13 B` headroom**; 100% ReDoS closure incl. all 18 Pedantic P1-4 closer-bypasses; `redos-scan` 62/62 = `0 SEVERE, 0 QUADRATIC`, 24/24 LINEAR; 1 MB interleaved GFM `1.29×` / CM `1.38×` / prose `1.57×`/`1.63×` / list `1.57×`/`1.43×`, small-doc `comment-5kb` `1.33×`/`1.29×`, `chat-1kb` `1.05×`/`1.11×`, cold-start `0.96×`; `880cf4fd` APPROVE)
-21. *(HEAD)* — `docs(lab): track lab briefs, subagent policy, and refresh AGENTS.md oracle hash` (**local, pending push**; docs + `test/lab/oracle-hashes.json` `AGENTS.md` entry synced to `baseline-20e15f0`, restoring `differential-oracle` 6/6 PASS / 0/2,028 diffs; 0 `src/` changes, working tree 100% clean)
+21. `034e3bd` — `docs(lab): track lab briefs, subagent policy, and refresh AGENTS.md oracle hash` (**local, pending push**; docs + `test/lab/oracle-hashes.json` `AGENTS.md` entry synced to `baseline-20e15f0`, restoring `differential-oracle` 6/6 PASS / 0/2,028 diffs)
+22. `f2b298c` — `perf: replace WeakMap closer-hint stack, fast-path text rendering, and remove per-parse closures (-3 B gz)` (**local, pending push**; `66,944 B` raw / `23,580 B` gz `+9.92%`, `16 B` headroom; `realistic-1mb` GFM `1.45×`, `stress-table-1mb` GFM `1.64×`, cold-start `0.59×`; `880cf4fd` APPROVE)
+23. `d6e6ac6` — `perf(block): add IS_BLK first-char skip, O(1) table fast-reject, and compact Tokenizer/helpers` (**local, pending push**; `65,647 B` raw `-5,446 B` / **`23,596 B` gz** `+10.00%`, `0 B` headroom; official `test/bench.js` **`+9%` vs `commonmark.js`** & `2.08×` faster than `markdown-it`, 17/17 1 MB + small-doc + cold-start wins; `880cf4fd` APPROVE)

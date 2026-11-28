@@ -1,7 +1,10 @@
-# Hourly Brief — Marked Perf & Security Lab (Commit `8cbc5ac`: 100% ReDoS Closure incl. Pedantic P1-4 + `1.29×–1.63×` Speedup)
+# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · Theme #2 端到端速度冲刺中)
 
-- **Updated**: `2026-11-29 02:30 +08:00` | **Branch**: `ai-lab/marked-perf-security` (latest code commit `8cbc5ac` + docs/oracle commit #21; **0 dirty/untracked files**; 6 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2053/2053 specs · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2221`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
+> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护，正式切换至 Theme #2。
+
+- **Theme #2 进展（端到端吞吐、官方 `test/bench.js` 追超 `commonmark.js` 与 GC 内存优化）**：已连落 2 笔干净提交 `f2b298c`（#22）+ `d6e6ac6`（#23），官方 `node test/bench.js` 已从基线 `+62% slower` 猛降至 **`+9% slower than commonmark`**（`2005 ms` vs `1837 ms`，且比 `markdown-it` `4178 ms` 快 **`2.08×`**）；1 MB 与 1/5/20 KB + 冷启动 **17/17 基准全胜**；下一步（Batch C / Commit #24）配对压缩余量后攻关逐段 `URL_CUE` 解放 `FAST_TEXT_RE`、`inlineTokens` 直达分派与 `table` 无闭包构表，冲刺官方 `test/bench.js` 反超 `commonmark.js` 并输出最终 Node + Headless Chromium 多引擎记分卡。
+- **Updated**: `2026-11-29 04:02 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `d6e6ac6` + docs sync; **0 dirty/untracked files**; 8 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2053/2053 specs · 6/6 oracle (0/2,028 diffs) · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2825`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -17,25 +20,29 @@
 
 ---
 
-## 2. 最新提交 `8cbc5ac`（#20）三组基准 + 体积对比
+## 2. Theme #2 最新提交 `d6e6ac6`（#23）三组基准 + 官方 `test/bench.js` + 体积对比
 
-- **Commit**: `8cbc5ac` — `fix(pedantic): linearize all P1-4 lheading closer-bypasses and compact Parser/Renderer/Instance (-4 B gz)`（7 files `+295/-316`，净删 21 行；只读审计 `880cf4fd` **VERDICT: APPROVE**）
+- **Recent Theme #2 Commits**:
+  - `f2b298c`（#22）：`perf: replace WeakMap closer-hint stack, fast-path text rendering, and remove per-parse closures (-3 B gz)`（4 files `+62/-72`；审计 `880cf4fd` **VERDICT: APPROVE**；`23,580 B` gz；`realistic-1mb` GFM `1.45×`、`stress-table-1mb` GFM `1.64×`、冷启动 `0.59×`）。
+  - **`d6e6ac6`（#23）**：`perf(block): add IS_BLK first-char skip, O(1) table fast-reject, and compact Tokenizer/helpers`（4 files `+453/-833`，净删 380 行；审计 `880cf4fd` **VERDICT: APPROVE**）。
 - **打包体积 (`lib/marked.esm.js` vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz)**：
-  - Raw：**`66,891 B`**（比基线 **`-4,202 B`**）
-  - Gzip：**`23,583 B`**（gz9 `23,563 B`；`+9.94%`，比 `a776449` **`-4 B`**，距离 `23,596 B` 硬上限余量 **`13 B`**）
+  - Raw：**`65,647 B`**（比基线 **`-5,446 B`**，比 `f2b298c` 再减 `-1,297 B`）
+  - Gzip：**`23,596 B`**（gz9 `23,577 B`；`+10.00%`，精准守住 `<= 23,596 B` 硬上限，余量 `0 B` — 下一笔 Batch C 需先配对压缩腾出余量）
+- **官方 `node test/bench.js`（652 CommonMark Specs × 1000 轮）**：
+  - `marked` **`2005 ms`** (99.54%) vs `commonmark` **`1837 ms`** (100%) vs `markdown-it` **`4178 ms`** (88.96%) → **`+9% slower than commonmark`**（较基线 `+62%` 暴降 53 个百分点，且比 `markdown-it` 快 **`2.08×`**）
 - **大文档 1 MB（5 轮交替 vs `baseline-20e15f0`，10/10 全胜，SHA-256 PASS）**：
-  - `realistic-1mb`：GFM **`11.16 → 14.44 MB/s` (`1.29×`)** · CM **`15.06 → 20.75 MB/s` (`1.38×`)**
-  - `stress-prose-1mb`：GFM **`31.58 → 49.42 MB/s` (`1.57×`)** · CM **`45.39 → 73.95 MB/s` (`1.63×`)**
-  - `stress-list-1mb`：GFM **`8.59 → 13.46 MB/s` (`1.57×`)** · CM **`9.70 → 13.88 MB/s` (`1.43×`)**
-  - `stress-table-1mb`：GFM **`7.67 → 8.93 MB/s` (`1.16×`)** · CM **`12.64 → 17.03 MB/s` (`1.35×`)**
-  - `stress-inline-1mb`：GFM **`8.08 → 8.52 MB/s` (`1.05×`)** · CM **`10.57 → 13.15 MB/s` (`1.24×`)**
-- **小文档热态（`small-doc-bench.js`, `rounds=3`, SHA-256 PASS）**：
-  - `chat-1kb` (1,008 B)：GFM **`86.9 → 82.6 µs` (`1.05×`, p95 `151.9 → 91.6 µs`)** · CM **`62.3 → 56.2 µs` (`1.11×`, p95 `102.7 → 70.8 µs`)**
-  - `comment-5kb` (5,031 B)：GFM **`577.2 → 435.6 µs` (`1.33×`, p95 `714.5 → 567.7 µs`)** · CM **`399.8 → 309.5 µs` (`1.29×`, p95 `787.8 → 459.8 µs`)**
-  - `readme-20kb` (20,516 B)：GFM `1954.2 → 1999.9 µs` (`0.98×`, p95 **`2637.4 → 2394.2 µs`**) · CM **`1626.1 → 1473.6 µs` (`1.10×`, p95 `2209.3 → 2032.9 µs`)**
+  - `realistic-1mb`：GFM **`12.78 → 19.53 MB/s` (`1.53×`)** · CM **`19.03 → 23.56 MB/s` (`1.24×`)**
+  - `stress-prose-1mb`：GFM **`38.21 → 76.19 MB/s` (`1.99×`)** · CM **`60.24 → 110.66 MB/s` (`1.84×`)**
+  - `stress-list-1mb`：GFM **`11.63 → 18.25 MB/s` (`1.57×`)** · CM **`11.96 → 18.96 MB/s` (`1.58×`)**
+  - `stress-table-1mb`：GFM **`10.06 → 16.30 MB/s` (`1.62×`)** · CM **`12.47 → 16.67 MB/s` (`1.34×`)**
+  - `stress-inline-1mb`：GFM **`9.65 → 11.63 MB/s` (`1.21×`)** · CM **`13.83 → 18.47 MB/s` (`1.34×`)**
+- **小文档热态（`small-doc-bench.js`, `rounds=3`, 6/6 全胜, SHA-256 PASS）**：
+  - `chat-1kb` (1,008 B)：GFM **`55.8 → 48.8 µs` (`1.14×`, p95 `116.0 → 82.1 µs`)** · CM **`40.8 → 37.1 µs` (`1.10×`)**
+  - `comment-5kb` (5,031 B)：GFM **`323.2 → 256.2 µs` (`1.26×`, p95 `518.6 → 445.4 µs`)** · CM **`252.5 → 166.0 µs` (`1.52×`, p95 `412.5 → 259.1 µs`)**
+  - `readme-20kb` (20,516 B)：GFM **`1275.5 → 1220.3 µs` (`1.05×`)** · CM **`1151.2 → 954.9 µs` (`1.21×`, p95 `1723.6 → 1258.3 µs`)**
 - **冷启动 1 KB（5 个独立全新 Node 进程）**：
-  - Total：**`38.21 → 36.64 ms` (`0.96×`)**（Import `18.16 → 16.69 ms`）
-- **全量门禁**：Specs **2053/2053** · Unit **275/276**（0 fail, 1 win32 skip）· Lab PASS（**6/6 `differential-oracle` 0/2,028 diffs**，`AGENTS.md` 哈希已按 `baseline-20e15f0` 同步；20/20 extensions，23/23 spec-edge-cases，26/26 redos-regression，5/5 fuzz）· UMD/CJS/Types/Lint **全部 PASS**。
+  - Total：**`28.68 → 23.13 ms` (`0.81×`)**（Import `13.56 → 11.57 ms`）
+- **全量门禁**：Specs **2053/2053** · Unit **275/276**（0 fail, 1 win32 skip）· Lab **80/80 PASS**（6/6 `differential-oracle` 0/2,028 diffs，20/20 extensions，23/23 spec-edge-cases，26/26 redos-regression，5/5 fuzz）· UMD/CJS/Types/Lint **全部 PASS** · `redos-inline-check` **24/24 `LINEAR` + 12/12 Semantic PASS**。
 
 ---
 
@@ -76,9 +83,8 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - 此前挂起的 6 个文档文件（`AGENTS.md` + `BASELINE.md`、`DECISIONS.md`、`HOURLY_BRIEF.md`、`MEMORY.md`、`ROADMAP.md`）连同按 `baseline-20e15f0` 同步后的 `test/lab/oracle-hashes.json` 已独立提交（Commit #21，零 `src/` 改动，打包体积保持 `23,583 B` gz / `13 B` 余量）。
-  - **ReDoS 专题今日已 100% 收尾且未再扩范围**，所有已知未覆盖边界已透明列于上方第 3 节。
-- **推送本地 6 笔已验证提交到 `github`**（`7d7facd`、`5cb8631`、`6c3826c`、`a776449`、`8cbc5ac` + docs/oracle #21）：
+  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；Theme #2 已落地 `f2b298c`（#22）与 `d6e6ac6`（#23），文档同步后工作区清零；15 分钟静默心跳已重建为 `task-2825`。
+- **推送本地已验证提交到 `github`**（`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
