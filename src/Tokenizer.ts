@@ -93,15 +93,16 @@ function outputLink(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, ra
   const text = unescapeLinkLabel(cap[1], rules);
   const isImage = cap[0].charAt(0) === '!';
 
-  const outerInLink = lexer.state.inLink;
-  const outerLinkEmitted = lexer.state.linkEmitted;
-  const outerInRawBlock = lexer.state.inRawBlock;
-  lexer.state.inLink = true;
-  lexer.state.linkEmitted = false;
+  const st = lexer.state;
+  const outerInLink = st.inLink;
+  const outerLinkEmitted = st.linkEmitted;
+  const outerInRawBlock = st.inRawBlock;
+  st.inLink = true;
+  st.linkEmitted = false;
   const tokens = lexer.inlineTokens(text);
-  const textHasLink = lexer.state.linkEmitted;
-  lexer.state.linkEmitted = outerLinkEmitted;
-  lexer.state.inLink = outerInLink;
+  const textHasLink = st.linkEmitted;
+  st.linkEmitted = outerLinkEmitted;
+  st.inLink = outerInLink;
 
   if (!isImage) {
     // CommonMark: "Links may not contain other links, at any level of nesting."
@@ -110,10 +111,10 @@ function outputLink(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, ra
     if (textHasLink) {
       // these tokens are discarded, so undo the raw-block state they opened;
       // leaving it set would suppress escaping for the text that is re-scanned
-      lexer.state.inRawBlock = outerInRawBlock;
+      st.inRawBlock = outerInRawBlock;
       return;
     }
-    lexer.state.linkEmitted = true;
+    st.linkEmitted = true;
   }
 
   return {
@@ -366,7 +367,7 @@ function isHrLine(str: string, maxSpaces: number, lineEnd?: number): boolean {
 }
 
 function expandLeadingTabs(line: string, rules: Rules, indent = 0): string {
-  return line.replace(rules.other.leadingSpaceTab, ws => expandTabs(ws, indent));
+  return line.includes('\t') ? line.replace(rules.other.leadingSpaceTab, ws => expandTabs(ws, indent)) : line;
 }
 
 function parseTableHeader(row1: string, row2: string, ro: Rules['other']): [string[], string[]] | undefined {
@@ -956,15 +957,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     bqToken.raw = joinLines(bqToken.raw, chunkRaw);
     bqToken.text = joinLines(bqToken.text, chunkText);
 
-    const top = this.lexer.state.top;
-    const outerInBlockquote = this.lexer.state.inBlockquote;
-    this.lexer.state.top = true;
-    this.lexer.state.inBlockquote = true;
+    const st = this.lexer.state;
+    const top = st.top;
+    const outerInBlockquote = st.inBlockquote;
+    st.top = true;
+    st.inBlockquote = true;
     try {
       this.lexer.blockTokens(chunkText, bqToken.tokens, forceMergeParagraph || !ro.blankLine.test(firstLineOf(chunkText)));
     } finally {
-      this.lexer.state.top = top;
-      this.lexer.state.inBlockquote = outerInBlockquote;
+      st.top = top;
+      st.inBlockquote = outerInBlockquote;
     }
   }
 

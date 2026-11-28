@@ -618,3 +618,108 @@ describe('D19 Commit #18 block lheading guard & #maskBlocks fast-skip regression
     assert.strictEqual(ped.parse('a\n\u2028\n---'), '<p>a\n\u2028</p>\n<hr>\n');
   });
 });
+
+describe('Commit #19 inline plain-span, FAST_TEXT_RE, tab-skip, and Parser guards', () => {
+  it('preserves plain-span entity decoding, raw-block escaping, hard breaks, and CM tilde parity', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const cm = new Marked(COMMONMARK);
+    const brk = new Marked(GFM_BREAKS);
+
+    // Whole-span plain-text exit still decodes numeric character references
+    assert.strictEqual(gfm.parse('hello &#8212; world'), '<p>hello — world</p>\n');
+    assert.strictEqual(cm.parse('hello &#65; world'), '<p>hello A world</p>\n');
+    // Raw-block escaping preserves numeric references verbatim on whole-span & FAST_TEXT_RE
+    const lx = new Lexer(DEFAULT_GFM);
+    lx.state.inRawBlock = true;
+    const rawToks = lx.inlineTokens('hello &#65; world');
+    assert.strictEqual(rawToks.length, 1);
+    assert.strictEqual(rawToks[0].text, 'hello &#65; world');
+    assert.strictEqual(rawToks[0].escaped, true);
+    assert.strictEqual(gfm.parse('<pre>a &#65; b</pre>'), '<pre>a &#65; b</pre>');
+    assert.strictEqual(gfm.parse('<span><pre>a &#65; b</pre></span>'), '<p><span><pre>a &#65; b</pre></span></p>\n');
+
+    // Hard breaks (normal 2-space, backslash, and breaks: true single newline)
+    assert.strictEqual(gfm.parse('line1  \nline2'), '<p>line1<br>line2</p>\n');
+    assert.strictEqual(gfm.parse('line1\\\nline2'), '<p>line1<br>line2</p>\n');
+    assert.strictEqual(brk.parse('line1\nline2'), '<p>line1<br>line2</p>\n');
+
+    // CommonMark tilde text + adjacent emphasis parity with FAST_TEXT_RE
+    assert.strictEqual(cm.parse('foo ~bar~ baz'), '<p>foo ~bar~ baz</p>\n');
+    assert.strictEqual(cm.parse('a~_b_'), '<p>a~<em>b</em></p>\n');
+    assert.strictEqual(cm.parse('x ```~foo'), '<p>x ```~foo</p>\n');
+
+    // List tab expansion parity with and without tabs
+    assert.strictEqual(gfm.parse('- \tfoo\n\tbar'), '<ul>\n<li>foo\nbar</li>\n</ul>\n');
+    assert.strictEqual(gfm.parse('-   foo\n    bar'), '<ul>\n<li>foo\nbar</li>\n</ul>\n');
+    assert.strictEqual(gfm.parse('-   foo\n  bar'), '<ul>\n<li>foo\n  bar</li>\n</ul>\n');
+
+    // Audit #19: st.emSkip must not leak across nested outputLink bailout or t.url match
+    // ('ü' is Unicode alphanumeric so emStrong sets emSkip=2 on '__', while ASCII email url starts at '__')
+    assert.strictEqual(
+      gfm.parse('[[y](u) </a> ü__a@b_c.com](v)'),
+      '<p>[<a href="u">y</a> </a> ü<a href="mailto:__a@b_c.com">__a@b_c.com</a>](v)</p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('ü__a@b_c.com _d_'),
+      '<p>ü<a href="mailto:__a@b_c.com">__a@b_c.com</a> <em>d</em></p>\n',
+    );
+  });
+
+  it('honors custom tokenizer overrides, live rules mutations, and Parser unknown/prototype tokens', () => {
+    // Custom tokenizer.escape / link / reflink / inlineText on 100% plain input
+    for (const method of ['escape', 'link', 'reflink']) {
+      const m = new Marked(DEFAULT_GFM);
+      m.use({
+        tokenizer: {
+          [method](src) {
+            if (src.startsWith('MAGIC')) {
+              return { type: 'text', raw: 'MAGIC', text: 'HIT' };
+            }
+          },
+        },
+      });
+      assert.strictEqual(m.parse('MAGIC'), '<p>HIT</p>\n', 'custom tokenizer.' + method + ' must not be bypassed');
+    }
+
+    // Live in-place rules.inline.{text,br,url} mutations on plain input
+    const lxUrl = new Lexer(DEFAULT_GFM);
+    const inRules = lxUrl.options.tokenizer.rules.inline;
+    const origUrl = inRules.url;
+    try {
+      inRules.url = /^CUSTOMURL/;
+      const toks = lxUrl.lex('CUSTOMURL');
+      assert.strictEqual(toks[0].tokens[0].type, 'link');
+      assert.strictEqual(toks[0].tokens[0].href, 'CUSTOMURL');
+    } finally {
+      inRules.url = origUrl;
+    }
+
+    // Mixed rules: CM inlineText paired with GFM url must still autolink URLs
+    const lxMix = new Lexer(DEFAULT_GFM);
+    const mixRules = lxMix.options.tokenizer.rules.inline;
+    const origText = mixRules.text;
+    try {
+      mixRules.text = Lexer.rules.inline.normal.text;
+      const toks = lxMix.lex('https://example.com');
+      assert.strictEqual(toks[0].tokens[0].type, 'link');
+    } finally {
+      mixRules.text = origText;
+    }
+
+    // Parser.parse must reject prototype keys (constructor, toString, __proto__) as unknown tokens
+    const parser = new Parser(DEFAULT_GFM);
+    for (const badType of ['constructor', 'toString', 'valueOf', '__proto__', 'unknown_xyz']) {
+      assert.throws(() => parser.parse([{ type: badType, raw: '' }]), /Token with .* type was not found/);
+    }
+    const silentParser = new Parser({ ...DEFAULT_GFM, silent: true });
+    const origErr = console.error;
+    const errs = [];
+    console.error = (msg) => errs.push(msg);
+    try {
+      assert.strictEqual(silentParser.parse([{ type: 'constructor', raw: '' }]), '');
+      assert.strictEqual(errs.length, 1);
+    } finally {
+      console.error = origErr;
+    }
+  });
+});

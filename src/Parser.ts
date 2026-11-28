@@ -4,34 +4,32 @@ import { _defaults } from './defaults.ts';
 import type { MarkedToken, Token, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
-const BUILTIN_BLOCK_TYPES = new Set([
-  'space',
-  'hr',
-  'heading',
-  'code',
-  'table',
-  'blockquote',
-  'list',
-  'checkbox',
-  'html',
-  'def',
-  'paragraph',
-  'text',
-]);
+const BUILTIN_BLOCK_TYPES = new Set('space,hr,heading,code,table,blockquote,list,checkbox,html,def,paragraph,text'.split(','));
 
-const BUILTIN_INLINE_TYPES = new Set([
-  'escape',
-  'html',
-  'link',
-  'image',
-  'checkbox',
-  'strong',
-  'em',
-  'codespan',
-  'br',
-  'del',
-  'text',
-]);
+const BUILTIN_INLINE_TYPES = new Set('escape,html,link,image,checkbox,strong,em,codespan,br,del,text'.split(','));
+
+function renderExtension<P, R>(
+  parser: _Parser<P, R>,
+  rendererExt: NonNullable<NonNullable<MarkedOptions<P, R>['extensions']>['renderers']>,
+  token: Token,
+  builtins: Set<string>,
+): R | '' | undefined {
+  if (Object.hasOwn(rendererExt, token.type) && rendererExt[token.type]) {
+    const ret = rendererExt[token.type].call({ parser }, token as Tokens.Generic);
+    if (ret !== false || !builtins.has(token.type)) {
+      return ret === false ? '' : ret ?? '';
+    }
+  }
+}
+
+function unknownToken<P>(silent: boolean | undefined, type: string): P {
+  const errMsg = 'Token with "' + type + '" type was not found.';
+  if (silent) {
+    console.error(errMsg);
+    return '' as P;
+  }
+  throw new Error(errMsg);
+}
 
 /**
  * Parsing & Compiling
@@ -70,7 +68,8 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    * Parse Loop
    */
   parse(tokens: Token[]): ParserOutput {
-    this.renderer.parser = this;
+    const r = this.renderer;
+    r.parser = this;
     const rendererExt = this.options.extensions?.renderers;
     let out = '';
 
@@ -78,76 +77,19 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
       const anyToken = tokens[i];
 
       // Run any renderer extensions
-      if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
-        const genericToken = anyToken as Tokens.Generic;
-        const ret = rendererExt[genericToken.type].call({ parser: this }, genericToken);
-        if (ret !== false || !BUILTIN_BLOCK_TYPES.has(genericToken.type)) {
-          out += ret === false ? '' : ret ?? '';
+      if (rendererExt) {
+        const ret = renderExtension(this, rendererExt, anyToken, BUILTIN_BLOCK_TYPES);
+        if (ret !== undefined) {
+          out += ret;
           continue;
         }
       }
 
       const token = anyToken as MarkedToken;
-
-      switch (token.type) {
-        case 'space': {
-          out += this.renderer.space(token);
-          break;
-        }
-        case 'hr': {
-          out += this.renderer.hr(token);
-          break;
-        }
-        case 'heading': {
-          out += this.renderer.heading(token);
-          break;
-        }
-        case 'code': {
-          out += this.renderer.code(token);
-          break;
-        }
-        case 'table': {
-          out += this.renderer.table(token);
-          break;
-        }
-        case 'blockquote': {
-          out += this.renderer.blockquote(token);
-          break;
-        }
-        case 'list': {
-          out += this.renderer.list(token);
-          break;
-        }
-        case 'checkbox': {
-          out += this.renderer.checkbox(token);
-          break;
-        }
-        case 'html': {
-          out += this.renderer.html(token);
-          break;
-        }
-        case 'def': {
-          out += this.renderer.def(token);
-          break;
-        }
-        case 'paragraph': {
-          out += this.renderer.paragraph(token);
-          break;
-        }
-        case 'text': {
-          out += this.renderer.text(token);
-          break;
-        }
-
-        default: {
-          const errMsg = 'Token with "' + token.type + '" type was not found.';
-          if (this.options.silent) {
-            console.error(errMsg);
-            return '' as ParserOutput;
-          } else {
-            throw new Error(errMsg);
-          }
-        }
+      if (BUILTIN_BLOCK_TYPES.has(token.type)) {
+        out += (r[token.type as keyof _Renderer] as (t: MarkedToken) => RendererOutput)(token);
+      } else {
+        return unknownToken(this.options.silent, token.type);
       }
     }
 
@@ -166,10 +108,10 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
       const anyToken = tokens[i];
 
       // Run any renderer extensions
-      if (rendererExt && Object.hasOwn(rendererExt, anyToken.type) && rendererExt[anyToken.type]) {
-        const ret = rendererExt[anyToken.type].call({ parser: this }, anyToken);
-        if (ret !== false || !BUILTIN_INLINE_TYPES.has(anyToken.type)) {
-          out += ret === false ? '' : ret ?? '';
+      if (rendererExt) {
+        const ret = renderExtension(this, rendererExt, anyToken, BUILTIN_INLINE_TYPES);
+        if (ret !== undefined) {
+          out += ret;
           continue;
         }
       }
@@ -222,13 +164,7 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
           break;
         }
         default: {
-          const errMsg = 'Token with "' + token.type + '" type was not found.';
-          if (this.options.silent) {
-            console.error(errMsg);
-            return '' as ParserOutput;
-          } else {
-            throw new Error(errMsg);
-          }
+          return unknownToken(this.options.silent, token.type);
         }
       }
     }

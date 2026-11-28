@@ -27,6 +27,7 @@ import {
   beginEmStrongDelCloserScan,
   cachedLastCloser,
   canMatchTagAt,
+  decodeNumericCharacterReferences,
   endEmStrongDelCloserScan,
   findClosingBackticks,
   isBuiltInEmStrongRDelim,
@@ -39,6 +40,10 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
 const NOT_EMAIL_LOCAL_RE = /[^A-Za-z0-9._+-]/;
 const ESC_OR_TICKS_RE = /\\[\p{P}\p{S}]|`+/gu;
+const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
+const FAST_TEXT_RE = /^(`+|~+|[^`~])[^\\<!\[`*~_]*/;
+const IS_TOK: number[] = [];
+for (const c of '\\<![*_`~') IS_TOK[c.charCodeAt(0)] = 1;
 const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
 const lhSep: (RegExp | undefined)[] = [];
 function nextMatch(re: RegExp, s: string, p: number, c: number): number {
@@ -67,13 +72,37 @@ function appendToBlockText(
   inlineQueue.at(-1)!.src = lastToken.text;
 }
 
-function pushRawText(tokens: Token[], raw: string, escaped: boolean): void {
+function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean): void {
+  const text = !escaped && decode ? decodeNumericCharacterReferences(raw) : raw;
   const lastToken = tokens.at(-1);
   if (lastToken?.type === 'text') {
     lastToken.raw += raw;
-    lastToken.text += raw;
+    lastToken.text += text;
   } else {
-    tokens.push({ type: 'text', raw, text: raw, escaped } as Tokens.Text);
+    tokens.push({ type: 'text', raw, text, escaped } as Tokens.Text);
+  }
+}
+
+function pushOrMergeText(tokens: Token[], token: Tokens.Generic): void {
+  const lastToken = tokens.at(-1);
+  if (token.type === 'text' && lastToken?.type === 'text') {
+    lastToken.raw += token.raw;
+    lastToken.text += token.text;
+  } else {
+    tokens.push(token);
+  }
+}
+
+function runExtensions<P, R>(
+  lexer: _Lexer<P, R>,
+  exts: ((this: { lexer: _Lexer<P, R> }, src: string, tokens: Token[]) => Tokens.Generic | undefined | void)[] | undefined,
+  src: string,
+  tokens: Token[],
+): Tokens.Generic | undefined {
+  if (!exts) return;
+  for (let i = 0; i < exts.length; i++) {
+    const token = exts[i].call({ lexer }, src, tokens);
+    if (token) return token;
   }
 }
 
@@ -233,7 +262,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Preprocessing
    */
   lex(src: string) {
-    src = src.replace(other.carriageReturn, '\n');
+    if (src.includes('\r')) {
+      src = src.replace(other.carriageReturn, '\n');
+    }
 
     this.blockTokens(src, this.tokens);
 
@@ -269,6 +300,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let nextBlank = -1;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
+    const ext = this.options.extensions;
     const t = this.tokenizer;
     const mergeAdjacentParagraphs = this.options.gfm && !this.options.pedantic
       && t.paragraph === _Tokenizer.prototype.paragraph;
@@ -285,14 +317,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       this.state.lastToken = tokens.at(-1);
       let token: Tokens.Generic | undefined;
 
-      if (this.options.extensions?.block?.some((extTokenizer) => {
-        if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          return true;
-        }
-        return false;
-      })) {
+      if (ext?.block && (token = runExtensions(this, ext.block, src, tokens))) {
+        src = src.substring(token.raw.length);
+        tokens.push(token);
         continue;
       }
 
@@ -364,7 +391,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       // top-level paragraph
       // prevent paragraph consuming extensions by clipping 'src' to extension start
-      const cutSrc = clipToExtensionStart(this, src, this.options.extensions?.startBlock);
+      const cutSrc = clipToExtensionStart(this, src, ext?.startBlock);
       if (this.state.top && (token = t.paragraph(cutSrc))) {
         const lastToken = tokens.at(-1);
         // A table-shaped header rejected by the table tokenizer is still
@@ -449,54 +476,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    */
   inlineTokens(src: string, tokens: Token[] = []): Token[] {
     this.tokenizer.lexer = this;
-    // One paren scan per inline run, shared with Tokenizer.link: without a
-    // ')' ahead the link regex cannot match, and skipping it avoids its
-    // quadratic backtracking over unterminated-link inputs like
-    // `'[a](b'.repeat(n)`. Extension tokenizers can pass generated text to
-    // nested runs, so each run must check its own source.
-    const prevLinkParenPossible = this.state.linkParenPossible;
-    const prevPedParenLine = this.state.pedParenLine;
-    this.state.linkParenPossible = src.includes(')');
-    this.state.pedParenLine = this.options.pedantic && this.state.linkParenPossible ? [src, 0, 0, 0] : undefined;
-    try {
-      return this.#inlineTokensInner(src, tokens);
-    } finally {
-      // Restore the outer run's flag for the rest of its loop.
-      this.state.linkParenPossible = prevLinkParenPossible;
-      this.state.pedParenLine = prevPedParenLine;
-    }
-  }
-
-  #inlineTokensInner(src: string, tokens: Token[]): Token[] {
-    // The masked source is only read by emStrong and del, which need a *, _ or
-    // ~ to start. Skip building it for a run without one, unless a custom
-    // tokenizer or an emStrongMask hook may read it.
-    const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
-    const maskedSrc = hasDelimiter
-      || this.options.hooks?.emStrongMask
-      || this.tokenizer.emStrong !== _Tokenizer.prototype.emStrong
-      || this.tokenizer.del !== _Tokenizer.prototype.del
-      ? this.#maskSrc(src)
-      : src;
-
-    // Without a delimiter no opener can match, so nothing reads the closer scan.
-    if (!hasDelimiter) {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
-    }
-
-    // One scan of this maskedSrc for the last emphasis, strong, and
-    // strikethrough closers, shared by every opener in the pass. Popped
-    // when the pass ends so the source is not retained (#4099).
-    beginEmStrongDelCloserScan(this.tokenizer, maskedSrc);
-    try {
-      return this.#tokenizeInlines(src, maskedSrc, tokens);
-    } finally {
-      endEmStrongDelCloserScan(this.tokenizer);
-    }
-  }
-
-  #tokenizeInlines(src: string, maskedSrc: string, tokens: Token[]): Token[] {
-    const fullSrc = src;
     const t = this.tokenizer;
     const st = this.state;
     const p = _Tokenizer.prototype;
@@ -508,6 +487,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const rLDelim = ri.emStrongLDelim;
     const stockInline = !ext?.inline
       && !ext?.startInline
+      && t.escape === p.escape && t.link === p.link && t.reflink === p.reflink
       && t.tag === p.tag && ri.tag === origTag
       && t.codespan === p.codespan && ri.code === origInlineCode
       && t.br === p.br && (rBr === origBrNormal || rBr === origBrBreaks)
@@ -519,167 +499,188 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && isBuiltInEmStrongRDelim(ri.emStrongRDelimAst)
       && isBuiltInEmStrongRDelim(ri.emStrongRDelimUnd, true)
       && (rDel === origDelRDelim || rDel === origNoopTest);
+    const maskHook = this.options.hooks?.emStrongMask;
     const stockUrlGfm = stockInline && ri.url === origGfmUrl;
-    const lastCode = fullSrc.charCodeAt(fullSrc.length - 1);
-    const trailingWsStart = stockInline
-      && (lastCode <= 32 || lastCode >= 0xa0)
-      && fullSrc.includes('\n')
-      ? fullSrc.trimEnd().length
-      : fullSrc.length;
-    let htmlHints: HtmlCloserHints | null = null;
-    let btState: BacktickState | null = null;
-    let noEmailBefore = 0;
-    let lastAt = -2;
-    let keepPrevChar = false;
-    let prevChar = '';
-    let srcLength = Infinity;
-    while (src) {
-      if (src.length < srcLength) {
-        srcLength = src.length;
-      } else {
-        this.infiniteLoopError(src.charCodeAt(0));
-        break;
-      }
+    const hasHardBr = rBr === origBrNormal && rTxt !== origInlineTextBreaks
+      ? src.includes('  \n')
+      : src.includes('\n');
+    const hasUrlCue = stockInline && (stockUrlGfm || rTxt !== origInlineTextNormal) && URL_CUE_RE.test(src);
+    const useFastText = stockInline && !hasHardBr && !hasUrlCue;
+    const hasEntity = useFastText && src.includes('&#');
+    if (useFastText && !maskHook && src && !IS_TOK[src.charCodeAt(0)] && FAST_TEXT_RE.exec(src)![0].length === src.length) {
+      pushRawText(tokens, src, st.inRawBlock, hasEntity);
+      return tokens;
+    }
+    // One paren scan per inline run, shared with Tokenizer.link: without a
+    // ')' ahead the link regex cannot match, and skipping it avoids its
+    // quadratic backtracking over unterminated-link inputs like
+    // `'[a](b'.repeat(n)`. Extension tokenizers can pass generated text to
+    // nested runs, so each run must check its own source.
+    const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
+    const maskedSrc = hasDelimiter
+      || maskHook
+      || t.emStrong !== p.emStrong
+      || t.del !== p.del
+      ? this.#maskSrc(src)
+      : src;
+    const prevLinkParenPossible = st.linkParenPossible;
+    const prevPedParenLine = st.pedParenLine;
+    st.linkParenPossible = src.includes(')');
+    st.pedParenLine = this.options.pedantic && st.linkParenPossible ? [src, 0, 0, 0] : undefined;
+    if (hasDelimiter) beginEmStrongDelCloserScan(t, maskedSrc);
+    try {
+      const fullSrc = src;
+      const lastCode = fullSrc.charCodeAt(fullSrc.length - 1);
+      const trailingWsStart = stockInline
+        && (lastCode <= 32 || lastCode >= 0xa0)
+        && fullSrc.includes('\n')
+        ? fullSrc.trimEnd().length
+        : fullSrc.length;
+      let htmlHints: HtmlCloserHints | null = null;
+      let btState: BacktickState | null = null;
+      let noEmailBefore = 0;
+      let lastAt = -2;
+      let keepPrevChar = false;
+      let prevChar = '';
+      let srcLength = Infinity;
+      while (src) {
+        if (src.length < srcLength) {
+          srcLength = src.length;
+        } else {
+          this.infiniteLoopError(src.charCodeAt(0));
+          break;
+        }
 
-      const pos = fullSrc.length - src.length;
+        const pos = fullSrc.length - src.length;
 
-      if (!keepPrevChar) {
-        prevChar = '';
-      }
-      keepPrevChar = false;
+        if (!keepPrevChar) {
+          prevChar = '';
+        }
+        keepPrevChar = false;
 
-      let token: Tokens.Generic | undefined;
+        let token: Tokens.Generic | undefined;
 
-      // extensions
-      if (ext?.inline?.some((extTokenizer) => {
-        if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
+        // extensions
+        if (ext?.inline && (token = runExtensions(this, ext.inline, src, tokens))) {
           src = src.substring(token.raw.length);
           tokens.push(token);
-          return true;
-        }
-        return false;
-      })) {
-        continue;
-      }
-
-      // escape, tag, link
-      const firstCode = src.charCodeAt(0);
-      if (token = t.escape(src)
-        || ((!stockInline || (firstCode === 60 && canMatchTagAt(fullSrc, pos, htmlHints ??= [-2, -2, -2, -2]))) ? t.tag(src) : undefined)
-        || t.link(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // reflink, nolink
-      if (token = t.reflink(src, this.tokens.links)) {
-        src = src.substring(token.raw.length);
-        const lastToken = tokens.at(-1);
-        if (token.type === 'text' && lastToken?.type === 'text') {
-          lastToken.raw += token.raw;
-          lastToken.text += token.text;
-        } else {
-          tokens.push(token);
-        }
-        continue;
-      }
-
-      // #4099 follow-up: for a run of `*`, `_`, or `~` with no possible closer
-      // anywhere ahead in maskedSrc, consume the whole run as literal text in
-      // one step while preserving raw-block escaping state.
-      if (stockInline && (firstCode === 42 || firstCode === 95 || firstCode === 126)) {
-        const slot: 0 | 1 | 2 = firstCode === 42 ? 0 : (firstCode === 95 ? 1 : 2);
-        const maskPos = maskedSrc.length - src.length;
-        if (cachedLastCloser(t, maskedSrc, slot) <= maskPos) {
-          let runEnd = 1;
-          while (runEnd < src.length && src.charCodeAt(runEnd) === firstCode) runEnd++;
-          prevChar = src[0];
-          pushRawText(tokens, src.substring(0, runEnd), st.inRawBlock);
-          src = src.substring(runEnd);
-          keepPrevChar = true;
           continue;
         }
-      }
 
-      // em & strong, code, br, del (gfm), autolink
-      st.emSkip = 0;
-      if (token = t.emStrong(src, maskedSrc, prevChar)
-        || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) ? t.codespan(src) : undefined)
-        || ((!stockInline || pos < trailingWsStart) ? t.br(src) : undefined)
-        || t.del(src, maskedSrc, prevChar)
-        || t.autolink(src)) {
-        src = src.substring(token.raw.length);
-        tokens.push(token);
-        continue;
-      }
-
-      // url (gfm)
-      if (!st.inLink) {
-        let canUrl = !stockUrlGfm;
-        if (!canUrl) {
-          const c0 = firstCode | 32;
-          if ((c0 === 104 || c0 === 102 || c0 === 119 || c0 === 109 || c0 === 120) && URL_PREFIX_RE.test(src)) {
-            canUrl = true;
-          } else if (pos >= noEmailBefore) {
-            if (lastAt === -2) lastAt = fullSrc.lastIndexOf('@');
-            canUrl = pos < lastAt;
-          }
-        }
-        if (canUrl) {
-          if (token = t.url(src)) {
+        const firstCode = src.charCodeAt(0);
+        if (!stockInline || IS_TOK[firstCode] || (hasHardBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
+          // escape, tag, link
+          if (token = t.escape(src)
+            || ((!stockInline || (firstCode === 60 && canMatchTagAt(fullSrc, pos, htmlHints ??= [-2, -2, -2, -2]))) ? t.tag(src) : undefined)
+            || t.link(src)) {
             src = src.substring(token.raw.length);
             tokens.push(token);
             continue;
           }
-          if (stockUrlGfm && pos >= noEmailBefore) {
-            const m = NOT_EMAIL_LOCAL_RE.exec(src);
-            noEmailBefore = pos + (m ? m.index + 1 : src.length);
+
+          // reflink, nolink
+          if (token = t.reflink(src, this.tokens.links)) {
+            src = src.substring(token.raw.length);
+            pushOrMergeText(tokens, token);
+            continue;
+          }
+
+          // #4099 follow-up: for a run of `*`, `_`, or `~` with no possible closer
+          // anywhere ahead in maskedSrc, consume the whole run as literal text in
+          // one step while preserving raw-block escaping state.
+          if (stockInline && (firstCode === 42 || firstCode === 95 || firstCode === 126)) {
+            const slot: 0 | 1 | 2 = firstCode === 42 ? 0 : (firstCode === 95 ? 1 : 2);
+            const maskPos = maskedSrc.length - src.length;
+            if (cachedLastCloser(t, maskedSrc, slot) <= maskPos) {
+              let runEnd = 1;
+              while (runEnd < src.length && src.charCodeAt(runEnd) === firstCode) runEnd++;
+              prevChar = src[0];
+              pushRawText(tokens, src.substring(0, runEnd), st.inRawBlock);
+              src = src.substring(runEnd);
+              keepPrevChar = true;
+              continue;
+            }
+          }
+
+          // em & strong, code, br, del (gfm), autolink
+          st.emSkip = 0;
+          if (token = t.emStrong(src, maskedSrc, prevChar)
+            || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) ? t.codespan(src) : undefined)
+            || ((!stockInline || pos < trailingWsStart) ? t.br(src) : undefined)
+            || t.del(src, maskedSrc, prevChar)
+            || t.autolink(src)) {
+            src = src.substring(token.raw.length);
+            tokens.push(token);
+            continue;
           }
         }
-      }
 
-      // text
-      if (stockInline && st.emSkip > 1) {
-        const skip = st.emSkip;
-        st.emSkip = 0;
-        pushRawText(tokens, src.substring(0, skip), st.inRawBlock);
-        src = src.substring(skip);
-        if (firstCode !== 95) {
-          prevChar = '*';
+        // url (gfm)
+        if (!st.inLink && (!stockUrlGfm || hasUrlCue)) {
+          let canUrl = !stockUrlGfm;
+          if (!canUrl) {
+            const c0 = firstCode | 32;
+            if ((c0 === 104 || c0 === 102 || c0 === 119 || c0 === 109 || c0 === 120) && URL_PREFIX_RE.test(src)) {
+              canUrl = true;
+            } else if (pos >= noEmailBefore) {
+              if (lastAt === -2) lastAt = fullSrc.lastIndexOf('@');
+              canUrl = pos < lastAt;
+            }
+          }
+          if (canUrl) {
+            if (token = t.url(src)) {
+              src = src.substring(token.raw.length);
+              tokens.push(token);
+              continue;
+            }
+            if (stockUrlGfm && pos >= noEmailBefore) {
+              const m = NOT_EMAIL_LOCAL_RE.exec(src);
+              noEmailBefore = pos + (m ? m.index + 1 : src.length);
+            }
+          }
         }
-        keepPrevChar = true;
-        continue;
-      }
-      if (stockInline && pos >= trailingWsStart) {
-        pushRawText(tokens, src, st.inRawBlock);
-        break;
-      }
-      // prevent inlineText consuming extensions by clipping 'src' to extension start
-      const cutSrc = clipToExtensionStart(this, src, ext?.startInline);
-      if (token = t.inlineText(cutSrc)) {
-        src = src.substring(token.raw.length);
-        if (token.raw.slice(-1) !== '_') { // Track prevChar before string of ____ started
-          prevChar = token.raw.slice(-1);
+
+        // text
+        if (stockInline && (firstCode === 42 || firstCode === 95) && st.emSkip! > 1) {
+          const skip = st.emSkip!;
+          st.emSkip = 0;
+          pushRawText(tokens, src.substring(0, skip), st.inRawBlock);
+          src = src.substring(skip);
+          if (firstCode !== 95) {
+            prevChar = '*';
+          }
+          keepPrevChar = true;
+          continue;
         }
-        keepPrevChar = true;
-        const lastToken = tokens.at(-1);
-        if (lastToken?.type === 'text') {
-          lastToken.raw += token.raw;
-          lastToken.text += token.text;
+        if (stockInline && pos >= trailingWsStart) {
+          pushRawText(tokens, src, st.inRawBlock);
+          break;
+        }
+        let raw: string;
+        if (useFastText) {
+          raw = FAST_TEXT_RE.exec(src)![0];
+          pushRawText(tokens, raw, st.inRawBlock, hasEntity);
+        } else if (token = t.inlineText(clipToExtensionStart(this, src, ext?.startInline))) {
+          raw = token.raw;
+          pushOrMergeText(tokens, token);
         } else {
-          tokens.push(token);
+          this.infiniteLoopError(firstCode);
+          break;
         }
-        continue;
+        src = src.substring(raw.length);
+        if (raw.slice(-1) !== '_') { // Track prevChar before string of ____ started
+          prevChar = raw.slice(-1);
+        }
+        keepPrevChar = true;
       }
 
-      if (src) {
-        this.infiniteLoopError(src.charCodeAt(0));
-        break;
-      }
+      return tokens;
+    } finally {
+      if (hasDelimiter) endEmStrongDelCloserScan(t);
+      // Restore the outer run's flag for the rest of its loop.
+      st.linkParenPossible = prevLinkParenPossible;
+      st.pedParenLine = prevPedParenLine;
     }
-
-    return tokens;
   }
 
   /**
