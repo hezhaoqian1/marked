@@ -234,11 +234,12 @@ describe('D12 Anti-Faking Surprise Audit #2 regression guards', () => {
   it('D12 Hazard #4B: preserves stock unescapeLinkLabel HTML and token.text with escaped backticks before "\\["', () => {
     const gfm = new Marked(DEFAULT_GFM);
 
-    // Lone trailing backtick is rejected by _inlineLabel (not a link)
+    // Lone trailing backtick is allowed in link labels per CommonMark §6.1 / §6.3 (Round 22)
     const loneSrc = '[\\`a \\[b\\] `](x)';
-    assert.strictEqual(gfm.parse(loneSrc), '<p>[`a [b] `](x)</p>\n');
-    const loneToks = gfm.lexer(loneSrc);
-    assert.strictEqual(loneToks[0]?.tokens?.[0]?.type, 'text');
+    assert.strictEqual(gfm.parse(loneSrc), '<p><a href="x">`a [b] `</a></p>\n');
+    const loneTok = gfm.lexer(loneSrc)[0]?.tokens?.[0];
+    assert.strictEqual(loneTok?.type, 'link');
+    assert.strictEqual(loneTok?.text, '\\`a [b] `');
 
     // Escaped backtick followed by a later backtick exercises unescapeLinkLabel directly
     const codeTailSrc = '[\\`a \\[b\\] `c`](x)';
@@ -2286,6 +2287,89 @@ describe('CommonMark §4.3 / §5.1 blockquote lazy continuation with quoted sete
     const payloads = [
       ['repeated lazy blockquote setext headings', n => '> foo\nbar\n> ===\n\n'.repeat(n), 4000, 120],
       ['single lazy blockquote with many lines before quoted setext', n => '> foo\n' + 'bar\n'.repeat(n) + '> ===', 8000, 120],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
+
+describe('CommonMark §6.1 / §6.3 code-span and unmatched-backtick precedence in link labels', () => {
+  it('handles unmatched backticks, multi-backtick code spans, reflinks, standalone tokenizer calls, and custom rules', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(m.parse('[foo ` bar](/u)'), '<p><a href="/u">foo ` bar</a></p>\n');
+      assert.strictEqual(m.parse('[``a ` ] b``](/u)'), '<p><a href="/u"><code>a ` ] b</code></a></p>\n');
+      assert.strictEqual(m.parse('![``a ` ] b``](/img)'), '<p><img src="/img" alt="a ` ] b"></p>\n');
+      assert.strictEqual(m.parse('[r]: /u\n\n[x ``a ` ] b`` y][r]'), '<p><a href="/u">x <code>a ` ] b</code> y</a></p>\n');
+      assert.strictEqual(m.parse('[r]: /u\n\n[foo ` bar][r]'), '<p><a href="/u">foo ` bar</a></p>\n');
+      assert.strictEqual(m.parse('[foo ``bar `](/u) baz``'), '<p>[foo <code>bar `](/u) baz</code></p>\n');
+      assert.strictEqual(m.parse('[r]: /u\n\n[foo ``bar `][r] baz``'), '<p>[foo <code>bar `][r] baz</code></p>\n');
+      assert.strictEqual(m.parse('*a [b ` c*](/u) d*'), '<p><em>a <a href="/u">b ` c*</a> d</em></p>\n');
+      assert.strictEqual(m.parse('*a [``b ` ] c*``](/u) d*'), '<p><em>a <a href="/u"><code>b ` ] c*</code></a> d</em></p>\n');
+      assert.strictEqual(m.parse('*a [foo ``bar `](/u) *baz`` d*'), '<p><em>a [foo <code>bar `](/u) *baz</code> d</em></p>\n');
+      assert.strictEqual(m.parse('[r]: /u\n\n*[``a ` [b](c) ``*][r]'), '<p>*<a href="/u"><code>a ` [b](c) </code>*</a></p>\n');
+      assert.strictEqual(m.parse('[`a\\`](/u)'), '<p><a href="/u"><code>a\\</code></a></p>\n');
+      assert.strictEqual(m.parse('[a `\\`](/u)'), '<p><a href="/u">a <code>\\</code></a></p>\n');
+      assert.strictEqual(m.parse('[a](/u "foo `\\"` bar")'), '<p><a href="/u" title="foo `&quot;` bar">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/u "`")`")'), '<p><a href="/u" title="`">a</a>`&quot;)</p>\n');
+      assert.strictEqual(m.parse('[a](http://x/`a)b`)'), '<p><a href="http://x/%60a">a</a>b`)</p>\n');
+      assert.strictEqual(m.parse('[``a ` b``]: /u\n\n*[``a ` b``]*'), '<p><em><a href="/u"><code>a ` b</code></a></em></p>\n');
+      // Blocking #1/#3 guards: backticks/HTML inside completed link destinations/titles must not pair across subsequent links or trigger maskRefs severed-HTML jump
+      assert.strictEqual(m.parse('[a](/u "`") [b](/v "`")'), '<p><a href="/u" title="`">a</a> <a href="/v" title="`">b</a></p>\n');
+      assert.strictEqual(m.parse('[a](http://x/`foo) [b](http://y/bar`)'), '<p><a href="http://x/%60foo">a</a> <a href="http://y/bar%60">b</a></p>\n');
+      assert.strictEqual(m.parse('[first](/u "tick `") [middle](/m) [last](/v "tick `")'), '<p><a href="/u" title="tick `">first</a> <a href="/m">middle</a> <a href="/v" title="tick `">last</a></p>\n');
+      assert.strictEqual(m.parse('[a](/u "foo `") [b](/v) and `code`'), '<p><a href="/u" title="foo `">a</a> <a href="/v">b</a> and <code>code</code></p>\n');
+      assert.strictEqual(m.parse('*x [a](/u "`") [b*](/v "`") y*'), '<p><em>x <a href="/u" title="`">a</a> <a href="/v" title="`">b*</a> y</em></p>\n');
+      assert.strictEqual(m.parse('[a](/u "<a") [b](/v ">")'), '<p><a href="/u" title="&lt;a">a</a> <a href="/v" title="&gt;">b</a></p>\n');
+      assert.strictEqual(m.parse('[[a](/u)](/v "`") [b](/w "`")'), '<p>[<a href="/u">a</a>](/v &quot;<code>&quot;) [b](/w &quot;</code>&quot;)</p>\n');
+      assert.strictEqual(m.parse('[x ``y]: /u\n[r*]: /v\n\n*[a][x ``y ]`` [r*] > *b*'), '<p>*<a href="/u">a</a>`` <a href="/v">r*</a> &gt; <em>b</em></p>\n');
+    }
+
+    // Pedantic mode keeps code-span brackets inside links & reflinks intact, including inside emphasis (Blocking #2)
+    const ped = new Marked(PEDANTIC);
+    assert.strictEqual(ped.parse('[foo `a ] b`](/u)'), '<p><a href="/u">foo <code>a ] b</code></a></p>\n');
+    assert.strictEqual(ped.parse('[r]: /u\n\n[foo `a ] b`][r]'), '<p><a href="/u">foo <code>a ] b</code></a></p>\n');
+    assert.strictEqual(ped.parse('*a [b `]` c*](/u) d*'), '<p><em>a <a href="/u">b <code>]</code> c*</a> d</em></p>\n');
+    assert.strictEqual(ped.parse('[r]: /u\n\n*a [b `]` c*][r] d*'), '<p><em>a <a href="/u">b <code>]</code> c*</a> d</em></p>\n');
+    assert.strictEqual(ped.parse('*a [b ` c*](/u) d*'), '<p><em>a <a href="/u">b ` c*</a> d</em></p>\n');
+    assert.strictEqual(ped.parse('[a](/u "`") [b](/v "`")'), '<p><a href="/u" title="`">a</a> <a href="/v" title="`">b</a></p>\n');
+
+    // Standalone tokenizer.link / tokenizer.reflink calls (without inlineTokens pre-populated htmlMasked)
+    const lex = new gfm.Lexer(gfm.defaults);
+    const linkTok = lex.tokenizer.link('[``a ` ] b``](/u)');
+    assert.strictEqual(linkTok?.type, 'link');
+    assert.strictEqual(linkTok?.text, '``a ` ] b``');
+    assert.strictEqual(linkTok?.href, '/u');
+    const refTok = lex.tokenizer.reflink('[x ``a ` ] b`` y][r]', { r: { href: '/u', title: null } });
+    assert.strictEqual(refTok?.type, 'link');
+    assert.strictEqual(refTok?.text, 'x ``a ` ] b`` y');
+
+    // Custom rules.inline.blockSkip with a positional capturing group must not crash #maskBlocks
+    const lexCustomSkip = new gfm.Lexer(gfm.defaults);
+    lexCustomSkip.tokenizer.rules.inline.blockSkip = /(CUSTOM\*SKIP)/g;
+    assert.strictEqual(
+      gfm.Parser.parse(lexCustomSkip.lex('*a CUSTOM*SKIP b*')),
+      '<p><em>a CUSTOM*SKIP b</em></p>\n',
+    );
+  });
+
+  it('stays strictly linear O(n) on adversarial unmatched-backtick and nested-code-span link inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated unmatched backticks inside unclosed bracket', n => '[' + '`a '.repeat(n) + '](/u)', 4000, 120],
+      ['repeated multi-backtick code spans with brackets in link label', n => '[' + '``a ` ] ``'.repeat(n) + '](/u)', 4000, 120],
+      ['unclosed bracket with alternating backtick runs', n => '[' + '`a``b```c'.repeat(n), 4000, 120],
+      ['repeated links with backticks in titles', n => '[a](/u "`") '.repeat(n), 4000, 120],
+      ['unclosed double-quote link titles with trailing backtick', n => '[a](u "x '.repeat(n) + '`)', 4000, 120],
+      ['unclosed paren link titles with trailing backtick', n => '[a](u (x '.repeat(n) + '`)', 4000, 120],
     ];
     for (const [name, gen, n, maxMs] of payloads) {
       gfm.parse(gen(200));

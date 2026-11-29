@@ -276,7 +276,7 @@ function getMaxCloseable(index: DelimIndex, classId: number, isDel?: boolean): I
 }
 
 export function setEmSkip(
-  state: { emSkip?: number } | undefined,
+  state: { _e?: number } | undefined,
   maskedSrc: string,
   start: number,
   len: number,
@@ -287,7 +287,7 @@ export function setEmSkip(
   for (let i = 0; i < len; i++) {
     if (maskedSrc.charCodeAt(start + i) !== code) return;
   }
-  state.emSkip = skip;
+  state._e = skip;
 }
 
 /**
@@ -306,7 +306,7 @@ export function scanDelimClose(
   openerCanClose = false,
   midRun = false,
   pedantic = false,
-  state?: { emSkip?: number },
+  state?: { _e?: number },
 ): [number, number] | undefined {
   const frame = activeCloserFrame && activeCloserFrame[6] === tokenizer && activeCloserFrame[0] === maskedSrc
     ? activeCloserFrame
@@ -331,17 +331,13 @@ export function scanDelimClose(
     }
     if (hasDbl) {
       builtIn[1].lastIndex = windowStart;
-      const orphan = builtIn[1].exec(maskedSrc);
-      if (orphan) scanStart += orphan[0].length;
+      scanStart += builtIn[1].exec(maskedSrc)?.[0].length ?? 0;
     }
   }
 
-  let index = scanReg && frame && frame[8]?.[slot] === scanReg ? frame[7]?.[slot] : undefined;
+  let index = scanReg && frame?.[8]?.[slot] === scanReg ? frame[7]?.[slot] : undefined;
   let k = 0, delimTotal = lLength, midDelimTotal = 0, hops = 0, checkIndex = !!index;
-  const haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart);
-  const reg = scanReg ?? endReg;
-  const limit = scanReg ? lastCloser : lastCloser - windowStart;
-  const baseOffset = scanReg ? -srcStart : lLength;
+  const haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart), reg = scanReg ?? endReg, limit = scanReg ? lastCloser : lastCloser - windowStart, baseOffset = scanReg ? -srcStart : lLength;
   if (!index) reg.lastIndex = scanReg ? scanStart : 0;
 
   for (;;) {
@@ -590,15 +586,18 @@ export function matchHtmlOrAutolinkLen(
  * - mode 1: replace HTML/autolinks containing `[` or `]` with same-length `<a...a>` for `#maskSrc` / `linkInText`
  * - mode 2: unescape `\[` and `\]` outside code spans and (when `skipHtml`) HTML/autolinks
  */
+let linkTailRe: RegExp | undefined;
+
 export function scanLinkSpans(
   src: string,
-  ri: { code: RegExp; tag: RegExp; autolink: RegExp },
+  ri: { code: RegExp; tag: RegExp; autolink: RegExp; link?: RegExp },
   mode: 0 | 1 | 2,
   skipHtml = true,
 ): string {
-  if (mode === 2 ? !src.includes('\\') : (!src.includes('<') || !src.includes('['))) return src;
+  if (mode === 2 ? !src.includes('\\') : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
   const stockCode = ri.code === origInGfm.code, doHtml = skipHtml && (mode < 2 || src.includes('<'));
-  let bt: BacktickState | null = null, hints: HtmlCloserHints | null = null, out = '', last = 0;
+  const skipLinkTail = mode < 2 && (ri.link === origInGfm.link || !skipHtml);
+  let bt: BacktickState | null = null, hints: HtmlCloserHints | null = null, out = '', last = 0, depth = 0, lastParen = -2;
   for (let i = 0; i < src.length; i++) {
     const c = src.charCodeAt(i);
     if (c === 92) {
@@ -609,27 +608,44 @@ export function scanLinkSpans(
       } else {
         i++;
       }
-    } else if (c === 96) {
-      const end = stockCode
-        ? findClosingBackticks(src, i, bt ??= [null, 0])
-        : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i;
-      if (end > i) i = end - 1;
-      else while (src.charCodeAt(i + 1) === 96) i++;
-    } else if (doHtml && c === 60) {
-      const len = matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]);
-      if (len) {
-        if (mode < 2) {
-          const seg = src.slice(i, i + len);
-          const rep = mode
-            ? (seg.search(HTML_LABEL_SPECIAL_RE) >= 0 ? '<' + 'a'.repeat(len - 2) + '>' : seg)
-            : seg.replace(HTML_LABEL_SPECIAL_RE, 'a');
-          if (rep !== seg) {
-            out += src.slice(last, i) + rep;
-            last = i + len;
-          }
-        }
-        i += len - 1;
+    } else if (skipLinkTail && c === 91) {
+      depth++;
+    } else if (skipLinkTail && c === 93 && depth > 0) {
+      depth--;
+      if (src.charCodeAt(i + 1) === 40 && (lastParen === -2 ? (lastParen = src.lastIndexOf(')')) : lastParen) > i + 1) {
+        const lt = linkTailRe ??= new RegExp(origInGfm.link.source.slice(origInGfm.link.source.indexOf('\\]\\(') + 2), 'y');
+        lt.lastIndex = i + 1;
+        const tm = lt.exec(src);
+        if (tm) i += tm[0].length;
       }
+    } else if (c === 96 || (doHtml && c === 60)) {
+      let start = i, end = 0, maskEnd = 0;
+      if (c === 96) {
+        end = stockCode
+          ? findClosingBackticks(src, i, bt ??= [null, 0])
+          : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i;
+        if (end <= i) {
+          while (src.charCodeAt(i + 1) === 96) i++;
+          continue;
+        }
+        while (start < end && src.charCodeAt(start) === 96) start++;
+        maskEnd = end - (start - i);
+      } else {
+        const len = matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]);
+        if (!len) continue;
+        end = maskEnd = i + len;
+      }
+      if (mode < 2 && maskEnd > start) {
+        const seg = src.slice(start, maskEnd);
+        const rep = c === 60 && mode
+          ? (seg.search(HTML_LABEL_SPECIAL_RE) >= 0 ? '<' + 'a'.repeat(maskEnd - start - 2) + '>' : seg)
+          : seg.replace(HTML_LABEL_SPECIAL_RE, c === 96 ? 'b' : 'a');
+        if (rep !== seg) {
+          out += src.slice(last, start) + rep;
+          last = maskEnd;
+        }
+      }
+      i = end - 1;
     }
   }
   return last ? out + src.slice(last) : src;

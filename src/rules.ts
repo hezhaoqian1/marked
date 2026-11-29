@@ -192,7 +192,7 @@ const html = edit(
   + ')',
   'comment', _comment,
   'tag', _tag,
-  'attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/,
+  'attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?/,
 );
 
 const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string, ...extra: (string | RegExp)[]) => edit(
@@ -335,9 +335,9 @@ const _notPunctuationOrSpaceGfmStrongEm = /(?:[^\s\p{P}\p{S}]|~)/u;
 // sequences em should skip over [title](link), `code`, <html>
 const blockSkip = edit(
   /link|precode-code|html/,
-  'link', /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/,
-  'precode-', supportsLookbehind ? '(?<!`)()' : '(^^|[^`])',
-  'code', /(?<b>`+)[^`]+\k<b>(?!`)/,
+  'link', /\[[^\[\]]*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/,
+  'precode-', supportsLookbehind ? '(?<!`)' : '(?<p>^^|[^`])',
+  'code', /(?<a>`+)[^`]+\k<a>(?!`)/,
   'html', /<(?! )/,
   'g',
 );
@@ -420,14 +420,14 @@ const autolink = edit(
 
 const _inlineComment = edit(_comment, '(?:-->|$)', '-->');
 const tag = edit(
-  '^comment'
-  + '|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // self-closing tag
-  + '|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>' // open tag
-  + '|^<\\?[\\s\\S]*?\\?>' // processing instruction, e.g. <?php ?>
-  + '|^<![a-zA-Z][^>]*>' // declaration, e.g. <!DOCTYPE html>
-  + '|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>', // CDATA section
+  '^(?:comment'
+  + '|</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // self-closing tag
+  + '|<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>' // open tag
+  + '|<\\?[\\s\\S]*?\\?>' // processing instruction, e.g. <?php ?>
+  + '|<![a-zA-Z][^>]*>' // declaration, e.g. <!DOCTYPE html>
+  + '|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>)', // CDATA section
   'comment', _inlineComment,
-  'attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/,
+  'attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/,
 );
 
 // One matched pair of brackets, holding no bracket of its own.
@@ -436,7 +436,7 @@ const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
 // cannot follow, so it stops at a fixed one. Two levels is what the spec suite
 // asks for: a third and a fourth flip no further example.
 const _inlineLabel = edit(
-  /(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/,
+  /(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|[^\[\]\\])*?/,
   'brackets', _inlineLabelBrackets,
 );
 
@@ -477,7 +477,7 @@ const nolink = edit(/^!?\[(ref)\](?:\[\])?/, 'ref', _blockLabel);
 // inside the square brackets."
 const _boundedBlockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
 const _boundedInlineLabel = edit(
-  /(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\]))){0,999}?[^\[\]\\`]*?/,
+  /(?:[^\[\]\\]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S])){0,999}?[^\[\]\\]*?/,
   'brackets', _inlineLabelBrackets,
 );
 
