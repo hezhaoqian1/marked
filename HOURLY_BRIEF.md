@@ -1,7 +1,14 @@
-# Hourly Brief — Marked Perf & Security Lab (审计 #2 完整闭环 `6c791c1` · `3efd4cc2` APPROVE · 切入 Round 22)
+# Hourly Brief — Marked Perf & Security Lab (Round 22 `0e8b50d` 落地 · 链接代码片段/反引号优先级修复 & `880cf4fd` APPROVE)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **27/27 PASS**，现由回归门禁长期守护。
 
+- **用户可感知边缘场景 Round 22 已落地（`0e8b50d`, #73；`880cf4fd` `VERDICT: APPROVE`）**：
+  - **修复内容**：对齐 CommonMark 0.31.2 §6.1 / §6.3 **链接 / 图片 / 引用链接标签内代码片段与未配对反引号优先级**（修复 `[foo \` bar](/u)`、``[``a ` ] b``](/u)``、``![``a ` ] b``](/img)``、``[r]: /u\n\n[x ``a ` ] b`` y][r]``、``[foo ``bar `](/u) baz`` ``、``*a [b ` c*](/u) d*`` 等高频缺陷，并统一 `pedantic` 模式下 `link`/`reflink`/`blockSkip`/`reflinkSearch` 的代码片段遮罩）。在 `src/helpers.ts` `scanLinkSpans` 中使用 `'b'` 遮罩闭合代码片段内的 `[\[\]`]`（与 mode-1 HTML `'a'` 区分防 `maskRefs` 误跳），并通过懒编译 sticky `linkTailRe` 跳过已完成链接目标/标题 `(...)`（防止 `[a](/u "`") [b](/v "`")` 跨链接反引号误配对，严格 O(n)）；在 `src/rules.ts` 移除 `_inlineLabel`/`_boundedInlineLabel`/`blockSkip` 冗余反引号分支并使用命名捕获 `(?<p>...)`；同步合入 `1e84e384` 蓝图多项 API-safe Tier-1 安全减负（`hasSetext` 内联、`blockquote()` 并入 `#continueBlockquote(..., outer)` 保持 O(n) ConsString 防护、精简 `execMaskedLink`/`#mkSpan`/`hasLooseSpace`/`attribute` 正则、缩短 5 个分支内部 `Lexer.state` 字段）。
+  - **三组硬指标（vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz）**：
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,340 B` raw（较 `6c791c1` 再减 `-16 B`，`-8,753 B` / `-12.31%` vs 基线） / `23,595 B` gz（`gz9 23,579 B`，`+10.00%`，守住 `<= 23,596 B` 硬上限）**；UMD `63,220 B` raw / `24,009 B` gz。
+    - **大文档 1 MB（交替对比基线，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`7.47 vs 5.45 MB/s (1.37×)`** / CM **`12.66 vs 10.41 (1.22×)`** · `prose` **`3.48×`/`2.46×`** · `list` **`1.40×`/`1.42×`** · `table` **`1.40×`/`1.07×`** · `inline` **`1.20×`/`0.93×`**。
+    - **小文档热态 & 5 进程冷启动（Hash 全 PASS）**：`chat-1kb` **`12.68 vs 7.84 MB/s (1.62×)`** / **`17.51 vs 12.37 (1.42×)`** · `comment-5kb` **`1.16×`/`1.30×`** · `readme-20kb` **`1.02×`/`0.96×`** · 5 进程冷启动 1 KB **`42.68 vs 35.98 ms (1.19×)`**（仍快于 `commonmark.js` `60.94 ms` 与 `markdown-it` `79.19 ms`）。
+  - **全门禁**：`recheck --safe`（9 条改动正则）+ `vuln.js` `0 ms` · `lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2101/2101**（含新增 28 组 `link_codespan_precedence`）· Unit **275/276**（0 fail）· Lab **131/131**（Oracle 6/6 且 0/28 仓库文档 diff、Extensions 20/20、Edge-cases 73/73、ReDoS **27/27**、Fuzz 5/5）· `redos-inline-check` ALL LINEAR · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
 - **质量回溯严审 #2 最终闭环已落地（`6c791c1`, #71；`3efd4cc2` `VERDICT: APPROVE`）**：
   - **收口 2 项跟进回归（仅改 `src/Lexer.ts` 与 `test/lab/spec-edge-cases.test.js`）**：将 `linkInText` 的 `blockSkip` 扫描统一并入重载 `#maskBlocks(src, findLink?: boolean)`，修复 `pedantic` 模式下 `blockSkip` 的 `/<(?! )/` 未跳过 HTML 标签/注释/自动链接的问题（10k->20k 重复未闭合 `<a ` 全线性）；在 `blockTokens` 引入 `push(tok)` 同步 `ext.block` 的 `lastEndsNl`；配合等价微精简使原始体积再减 `-60 B`。
   - **三组硬指标（vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz）**：
@@ -51,8 +58,8 @@
   - **Round 17 (`2a77997`, #59)**：CommonMark 0.31.2 §6.5 尖括号邮箱自动链接单段域名支持（`-5 B` gz，`recheck` 2/2 safe，`880cf4fd` APPROVE）。
   - **Round 18 (`27449b1`, #61)**：CommonMark 0.31.2 §6.3 行内链接与图片目标非 ASCII 空白保留（`0 B` raw，17/17 基准全胜，`880cf4fd` APPROVE）。
   - **Round 19 (`ae281f7`, #63)**：CommonMark 0.31.2 §4.3 / §5.2 Setext 标题列表打断与 ASCII 空行边界对齐（`-117 B` raw / `-5 B` gz，17/17 基准全胜，`recheck` 6/6 safe，`880cf4fd` APPROVE）。
-  - **下一轮并行推进计划（已写入 `MEMORY.md`）**：Edge-Case Scout `57fe5f60` 已确认官方剩余 3 CM / 8 GFM `shouldFail` 均非核心缺陷，并排出 5 项高感知 `CM == MI != MK` 真实场景清单；立即推进 **Round 22（链接/图片/引用链接标签内代码片段与未配对反引号优先级，预计净回收 `-15..-35 B` gz）**，同时等待 Perf & Gzip Scout `1e84e384` 返回 `>= 150 B` 减负与性能回血蓝图。
-- **Updated**: `2026-11-30 02:31 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `6c791c1` + docs sync; **0 dirty/untracked files**; 56 local commits awaiting user `gh auth refresh -h github.com` to push)
+  - **下一轮推进方向（已写入 `MEMORY.md`）**：Perf & Gzip Scout `1e84e384` 已交回完整剖析蓝图（剩余 `T5/T11` + `P1–P6` 性能回血，专治 `inline-1mb CM` / `readme-20kb` / `CM-652`）；Edge-Case Scout `57fe5f60` 排好 Round 23（列表内代码块字面 `\t` 保留，修复 Go/Makefile 缩进破坏）、Round 24（列表尾随 NBSP/全角空格幽灵 `<p>` 修复）、Round 25（GFM 多行 `<a>`/`</a>` 与 `*~~(foo)~~` 修复）与 Round 26（引用块列表懒延续拆分修复）。
+- **Updated**: `2026-11-30 03:21 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `0e8b50d` + docs sync; **0 dirty/untracked files**; 58 local commits awaiting user `gh auth refresh -h github.com` to push)
 - **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2099/2099 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-7202`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
