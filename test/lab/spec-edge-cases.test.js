@@ -1918,3 +1918,61 @@ describe('CommonMark §6.5 angle-bracket email autolink single-label domains', (
     }
   });
 });
+
+describe('CommonMark §6.3 inline link and image destination non-ASCII whitespace preservation', () => {
+  it('preserves leading, trailing, and sole NBSP/ideographic spaces in non-pedantic link/image destinations in parity with def', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(m.parse('[a](/foo\u00a0)'), '<p><a href="/foo%C2%A0">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/路径\u3000)'), '<p><a href="/%E8%B7%AF%E5%BE%84%E3%80%80">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](\u00a0/foo\u00a0 "t")'), '<p><a href="%C2%A0/foo%C2%A0" title="t">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](\u00a0)'), '<p><a href="%C2%A0">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](\u3000)'), '<p><a href="%E3%80%80">a</a></p>\n');
+      // NBSP around angle brackets must remain a bare destination, not an angle-bracketed one
+      assert.strictEqual(m.parse('[a](\u00a0</u>\u00a0)'), '<p><a href="%C2%A0%3C/u%3E%C2%A0">a</a></p>\n');
+      assert.strictEqual(m.parse('![alt](/img\u00a0)'), '<p><img src="/img%C2%A0" alt="alt"></p>\n');
+      assert.strictEqual(m.parse('![alt](\u00a0</img>\u00a0)'), '<p><img src="%C2%A0%3C/img%3E%C2%A0" alt="alt"></p>\n');
+      // ASCII spaces/tabs around destinations are still stripped by rules.inline.link
+      assert.strictEqual(m.parse('[a]( /foo )'), '<p><a href="/foo">a</a></p>\n');
+      assert.strictEqual(m.parse('[a]( </foo\u00a0> )'), '<p><a href="/foo%C2%A0">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](   )'), '<p><a href="">a</a></p>\n');
+      // Exact parity with link reference definitions (`def`)
+      for (const dest of ['/foo\u00a0', '/路径\u3000', '\u00a0/foo\u00a0', '\u00a0</u>\u00a0', '\u00a0']) {
+        assert.strictEqual(m.parse(`[a](${dest})`), m.parse(`[a]: ${dest}\n\n[a]`));
+      }
+    }
+
+    // AST tokens preserve raw unencoded Unicode whitespace in href
+    const linkTok = cm.lexer('[a](/foo\u00a0)')[0].tokens[0];
+    assert.strictEqual(linkTok.type, 'link');
+    assert.strictEqual(linkTok.href, '/foo\u00a0');
+    const imgTok = cm.lexer('![alt](/图片\u3000)')[0].tokens[0];
+    assert.strictEqual(imgTok.type, 'image');
+    assert.strictEqual(imgTok.href, '/图片\u3000');
+
+    // Pedantic mode retains legacy .trim() and angle-bracket handling
+    assert.strictEqual(ped.parse('[a](  /foo  )'), '<p><a href="/foo">a</a></p>\n');
+    assert.strictEqual(ped.parse('[a](  <foo>  )'), '<p><a href="foo">a</a></p>\n');
+    assert.strictEqual(ped.parse('[a](  <foo  )'), '<p><a href="foo">a</a></p>\n');
+    assert.strictEqual(ped.parse('[a](\u00a0/foo\u00a0)'), '<p><a href="/foo">a</a></p>\n');
+  });
+
+  it('stays strictly linear O(n) on long non-ASCII-space inline link destinations', () => {
+    const cm = new Marked(COMMONMARK);
+    const payloads = [
+      ['long NBSP-padded bare link destination', n => '[a](/x' + '\u00a0'.repeat(n) + ')', 16000, 100],
+      ['NBSP-wrapped angle brackets link destination', n => '[a](\u00a0<' + 'x'.repeat(n) + '>\u00a0)', 16000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      cm.parse(gen(200));
+      const t0 = performance.now();
+      cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});

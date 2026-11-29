@@ -1349,9 +1349,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const ro = r.other;
       const isImg = cap[0].charCodeAt(0) === 33;
 
-      const trimmedUrl = cap[2].trim();
-      if (!pedantic && ro.startAngleBracket.test(trimmedUrl)) {
-        if (!ro.endAngleBracket.test(trimmedUrl) || oddTrailingBs(trimmedUrl)) return;
+      const rawUrl = cap[2];
+      if (!pedantic && ro.startAngleBracket.test(rawUrl)) {
+        if (!ro.endAngleBracket.test(rawUrl) || oddTrailingBs(rawUrl)) return;
       } else {
         const lastParenIndex = findClosingBracket(cap[2], '()');
         if (lastParenIndex === -2) return;
@@ -1370,13 +1370,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           href = link[1];
           title = link[3];
         }
+        href = href.trim();
       } else if (cap[3]) {
         title = cap[3].slice(1, -1);
       }
 
-      href = href.trim();
       if (ro.startAngleBracket.test(href)) {
-        href = pedantic && !ro.endAngleBracket.test(trimmedUrl) ? href.slice(1) : href.slice(1, -1);
+        href = pedantic && !ro.endAngleBracket.test(rawUrl.trim()) ? href.slice(1) : href.slice(1, -1);
       }
       const anyPunct = ri.anyPunctuation;
       return outputLink(cap, {
