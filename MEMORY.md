@@ -2,15 +2,15 @@
 
 ## Branch & Operating Rules (D1–D19 + `SUBAGENT_POLICY.md`)
 - **Branch**: `ai-lab/marked-perf-security` (branched off `master` @ `393e1dc`, synced to `github` = `https://github.com/hezhaoqian1/marked.git`).
-- **Heartbeat Task (D18)**: `bd209d96-b6c4-4587-a6a5-46e0c5c5541a/task-4029` (`*/15 * * * *`, `IsDaemon: true`; rebuilt after 08:56 server restart). Keep long-lived; if nothing requires action on heartbeat, end the turn immediately with ZERO tool calls and NO progress recap (`HEARTBEAT_OK`). Update `HOURLY_BRIEF.md` ONLY on new commits, milestones, or decisions.
+- **Heartbeat Task (D18)**: `bd209d96-b6c4-4587-a6a5-46e0c5c5541a/task-4856` (`*/15 * * * *`, `IsDaemon: true`; rebuilt after 12:36 server restart). Keep long-lived; if nothing requires action on heartbeat, end the turn immediately with ZERO tool calls and NO progress recap (`HEARTBEAT_OK`). Update `HOURLY_BRIEF.md` ONLY on new commits, milestones, or decisions.
 - **Subagent Policy (`D:\oss-labs\SUBAGENT_POLICY.md`, Effective 2026-11-29)**:
   - **One long-lived session per role, reused across commits — DO NOT rotate by time or per milestone!**
   - Only rotate a role session in 3 cases: (1) context pressure/compaction/forgetting prior interfaces, (2) stuck for 2 consecutive rounds with zero verifiable output, (3) role completely switches track. Before rotating, write a concise handoff note in `MEMORY.md` (done w/ commit hashes, undone w/ paths, pitfalls, next steps, repro commands).
   - **Active Long-Lived Role Sessions**:
-    - **Pre-Commit Auditor (`research`, read-only)**: `880cf4fd-56f8-4c1e-a43b-214d8b6a7f29` (deep context on `src/Lexer.ts`, `src/Tokenizer.ts`, `src/Parser.ts`, `src/Renderer.ts`, `src/Instance.ts`, `src/rules.ts`, `src/helpers.ts`; `VERDICT: APPROVE` on Commits #20–#31). Reuse via `send_message` for pre-commit diff audits!
+    - **Pre-Commit Auditor (`research`, read-only)**: `880cf4fd-56f8-4c1e-a43b-214d8b6a7f29` (deep context on `src/Lexer.ts`, `src/Tokenizer.ts`, `src/Parser.ts`, `src/Renderer.ts`, `src/Instance.ts`, `src/rules.ts`, `src/helpers.ts`; `VERDICT: APPROVE` on Commits #20–#31 and #35 `dfb7ee8`). Reuse via `send_message` for pre-commit diff audits!
     - **Retrospective Quality Auditor (`research`, read-only)**: `3efd4cc2-0b78-4727-a995-4d38f292acb8` (performed full retrospective audit of `8cbc5ac`..`d6764cc`, identified 10 genuine bugs across ReDoS/O(n²), Spec, Extension/API, and Bundle budget, and verified all 10 closed with `VERDICT: APPROVE` on `b498402`). Reuse via `send_message` for periodic quality audits!
 - **Pre-Commit & Push Gate (D7 / D10 / D11 / D13 / D18)**:
-  - Hard D10/D15 bundle ceiling: `lib/marked.esm.js` gzipped MUST NOT exceed **`23,596 B`** (`<= +10.0%` over `21,451 B` baseline at `20e15f0`). Current HEAD `b498402` sits at **`23,584 B` gz (`+12 B` headroom)**, raw **`62,631 B`** (`-8,462 B` vs baseline).
+  - Hard D10/D15 bundle ceiling: `lib/marked.esm.js` gzipped MUST NOT exceed **`23,596 B`** (`<= +10.0%` over `21,451 B` baseline at `20e15f0`). Current HEAD `dfb7ee8` sits at **`23,590 B` gz (`+6 B` headroom)**, raw **`62,693 B`** (`-8,400 B` vs baseline).
   - Every `src/` commit requires: (1) full serialized gate (`npm.cmd run build` + specs 2053/2053 + unit 275/276 + all lab suites + umd/cjs/types/lint), (2) D13 3-metric benchmark (`realistic-1mb` interleaved + `small-doc-bench.js` 1/5/20 KB + 5-proc cold-start vs `scratch\baseline-20e15f0`), (3) read-only auditor explicit `VERDICT: APPROVE`.
   - Commit WITHOUT `--no-verify`, then push to `github` (`ai-lab/marked-perf-security`). **NEVER force push** and **NEVER push to `origin` (`markedjs/marked`)**.
 - **Windows & D1 Resource Rules**:
@@ -44,31 +44,33 @@
 
 ## Next Checklist (Post-ReDoS Closure)
 
-**Current Status (`2026-11-29 12:24 +08:00`)**:
+**Current Status (`2026-11-29 13:15 +08:00`)**:
 - **Theme #1 (ReDoS) 100% CLOSED** (`P0-1..P0-6` + `P1-1..P1-6` incl. all 18 Pedantic `P1-4` closer-bypasses; `redos-inline-check` 24/24 LINEAR, `redos-scan` 62/62 = `0 SEVERE, 0 QUADRATIC`, `redos-regression` 26/26 PASS).
 - **Retrospective Quality Audit #1 — 10/10 Findings Fixed & COMMITTED (`b498402`, #33)**:
-  - Audited `8cbc5ac`..`d6764cc` via independent read-only subagent `3efd4cc2-0b78-4727-a995-4d38f292acb8`; reproduced and closed all 10 actionable bugs (#1/#2 critical O(n²) in `execMaskedLink`/`#maskSrc`/`Tokenizer.url`; #3/#5 HTML backtick & escaped-backtick precedence in `scanLinkSpans`; #4 per-lexer `state.urlNoWww` isolation; #6/#11 severed Mode-1 HTML tail restore + `lastIndex` reset + collapsed `[label][]` reflinks; #7/#8 forged-entity `&\#65;`/`&#65\;`/`&amp\;` guard & custom `anyPunctuation` flags/groups; #9 `Lexer.lexInline` CRLF normalization; #10 non-hot gzip compaction reclaiming `+12 B` headroom without touching exported `rules.other` keys).
-  - Re-audited by `3efd4cc2` -> **`VERDICT: APPROVE`**.
-  - Metrics: `lib/marked.esm.js` = **`62,631 B` raw (`-8,462 B` / `-11.90%` vs baseline) / `23,584 B` gz (`gz9 23,570 B`, `+9.94%`, `+12 B` headroom, `-11 B` vs `d6764cc`)**; specs **2063/2063**; unit **275/276**; lab **92/92** (oracle 6/6 with ONLY `docs-350-399` & `docs-450-499` updated for Doc #383 & #462 matching `commonmark.js`, extensions 20/20, edge-cases 35/35, redos-regression 26/26, fuzz 5/5); `redos-inline-check` 24/24 LINEAR; `redos-scan` 62/62 (`0 SEVERE/0 QUADRATIC`); 8/8 golden SHA-256; 1 MB interleaved **10/10 wins** (`1.05×–4.50×`); small-doc `chat-1kb` `1.53×/1.50×`, `comment-5kb` `1.37×/1.57×`, `readme-20kb` `0.98×/0.99×`; cold-start 1 KB `34.68 ms`.
-- **User-Perceptible Edge-Case Theme (Rounds 1–4 Landed; Round 5 Paused in Stash — Do NOT start new themes this round)**:
+  - Audited `8cbc5ac`..`d6764cc` via independent read-only subagent `3efd4cc2-0b78-4727-a995-4d38f292acb8`; reproduced and closed all 10 actionable bugs, verified with `VERDICT: APPROVE`.
+- **User-Perceptible Edge-Case Theme (Rounds 1–5 Landed)**:
   - **Round 1 COMMITTED (`8a9ea36`, #25)**: Inline HTML tags/comments/CDATA/PIs/declarations and autolinks take precedence over link/image label brackets (`[`, `]`, `` ` ``) and `\[`/`\]` escapes (CommonMark §6.3/§6.4/§6.6/§6.7).
   - **Round 2 COMMITTED (`598b09f`, #27)**: Single-pass backslash-escape + numeric character reference (`&#...;` / `&#x...;`) decoding in link/image `href`/`title`, link reference definitions (`def`), and fenced code info strings (`fences`).
   - **Round 3 COMMITTED (`687ca64`, #29)**: GFM §6.9 extended `www.` autolink preceding-boundary enforcement after `text`/`escape` tokens.
   - **Round 4 COMMITTED (`d6764cc`, #31)**: CommonMark §4.7 / §6.3 blank-line rejection in link reference definition titles (`"..."`, `'...'`, `(...)`), link labels (`_blockLabel`), and `parseInline` link titles.
-- **Gzip headroom**: **`+12 B`** (`23,584 B` vs `23,596 B` hard cap; raw `62,631 B` = `-8,462 B` vs baseline).
+  - **Round 5 COMMITTED (`dfb7ee8`, #35)**: GFM §4.10 full tab (`\t`) support in table delimiter rows (`gfmTableHeader`, keeping strict ` {0,3}` leading space cap), alignment cells (`tableAlign*`), setext-interrupting table headers (`lheadingGfm`), and tab-only/mixed blank-line termination (`gfmTable`). `src/rules.ts` 7 lines ONLY; `recheck --safe` 8/8 `// safe`; `880cf4fd` `VERDICT: APPROVE`; `lib/marked.esm.js` = `62,693 B` raw (`-8,400 B`) / **`23,590 B` gz (`+6 B` headroom)**; specs **2065/2065**, unit 275/276, lab **94/94** (0/500 oracle diffs), 24/24 LINEAR, 62/62 scan (`0 SEVERE/0 QUADRATIC`), 8/8 golden SHA-256, 17/17 benchmark wins vs `20e15f0`.
+- **Gzip headroom**: **`+6 B`** (`23,590 B` vs `23,596 B` hard cap; raw `62,693 B` = `-8,400 B` vs baseline).
 - **Working tree**: 100% clean (0 dirty/untracked files after docs commit).
 
-### Remaining Backlog Checklist (Deferred — Not Touched This Round)
-1. **GitHub Push Sync (User Action Required)**: 19 local verified commits (`7d7facd`..HEAD) awaiting `gh auth refresh -h github.com && git push github ai-lab/marked-perf-security`.
-2. **Stashed Round 5 WIP (Paused, Ready When Resumed)**: `stash@{0}: On ai-lab/marked-perf-security: wip: round 5 gfm autolink domain validation` — GFM §6.9 extended `www.` / URL valid-domain validation (`www.example`, `www.foo_bar.com`, `www.foo.bar_baz`, `www.-->`, `www.a..b.com`, `https://foo_bar.com`). Rebase onto `b498402` when user authorizes next feature round.
-3. **Non-Blocking Residual Edge-Case from Audit #1 (`3efd4cc2` note)**:
+### Remaining Backlog Checklist
+1. **GitHub Push Sync (User Action Required)**: 21 local verified commits (`7d7facd`..HEAD) awaiting `gh auth refresh -h github.com && git push github ai-lab/marked-perf-security`.
+2. **Next Edge-Case Round Candidates (One Clean Round at a Time)**:
+   - **Round 6 Top Candidate (High User Value, `~+2 B` gz)**: **CommonMark 0.31.2 §4.7 Link Reference Definition (`def`) Tabs** (`src/rules.ts:177`) — currently `def` uses ` *` / ` +` instead of `[ \t]*` / `[ \t]+` after `:`, between destination and title, and before trailing newline (`[a]:\t/u`, `[a]: /u\t"t"`, `[a]: /u\t`, `[a]: /u "t"\t` all fail today!).
+   - **Future Edge-Case Candidates**: GFM `MAILTO:` / `XMPP:` case-insensitive extended autolink schemes (`src/rules.ts:496`); CommonMark §6.8/§6.9 soft-break trailing/leading whitespace trimming (check spec/oracle impact first).
+   - **Stashed GFM Autolink Domain Validation (`stash@{0}`)**: `stash@{0}: On ai-lab/marked-perf-security: wip: round 5 gfm autolink domain validation` — deferred because valid-domain validation costs `+189` to `+288 B` gz vs `+6 B` headroom; keep intact until gzip budget is freed.
+3. **Perf Bisect Discovery (High Priority When Switching Back to Perf)**:
+   - Interleaved cross-commit bisect (`scratch/bisect-perf.mjs` over `20e15f0..b498402`) showed `d6e6ac6` ran `CM-652 x60` in **`252.6 ms`** and `readme-20kb x100` in **`126.6 ms`** (vs `20e15f0` `340.5 ms`), whereas Commit #25 (`8a9ea36`) regressed `CM-652` to **`347.7 ms` (+38%)** and `readme-20kb` to **`150.7 ms` (+19%)** (shifting official `test/bench.js` from `+9%` vs `commonmark.js` to `+59%`).
+   - Root causes to fix in a future perf round: `sameProps` / `isStockInline` megamorphic keyed property lookup in `src/Lexer.ts` + `scanLinkSpans` / `st.htmlMasked` setup + sequential block/inline dispatch in `Lexer.ts`, alongside Theme #2 Batch C (`URL_CUE` fast-text, direct char-code dispatch, zero-closure `Tokenizer.table` body loop) -> target beating `commonmark.js` (`< 0%`) while reclaiming gzip headroom!
+4. **Non-Blocking Residual Edge-Case from Audit #1 (`3efd4cc2` note)**:
    - `src/Lexer.ts` `#maskSrc`: if a second link/reflink sits inside a severed HTML comment (`*[x][<!--][r*]-->` with `[<!--]: /u` and `[r*]: /v`), `scanLinkSpans` pre-masked the unsevered comment so only the first reflink is masked during the emphasis pass (pre-existing limitation, non-regression).
-4. **Theme #2 Batch C Perf Backlog**:
-   - Per-span `URL_CUE` fast-text (`stress-inline-1mb` / `realistic-1mb`), `inlineTokens` direct char-code dispatch, and zero-closure `Tokenizer.table` body loop -> target `test/bench.js` faster than `commonmark.js` (`< 0%`), followed by full multi-engine scorecard (`bakeoff.js`, `browser-bench.js`, `test/bench.js`, `small-doc-bench.js`).
 5. **Low-Priority Minor Polish Notes**:
    - `src/helpers.ts`: `emStrongMask` length-shrinking `Math.max(0, windowStart)` clamp (contract requires length preservation); `builtIn[1]` `'y'` vs `'yu'` (equivalent for ASCII `*`/`_`).
    - `src/Lexer.ts`: contrived manual mix of `pedantic: true` + manually mutating `rules.block.lheading = origLheadingGfm` would share `nextBlank` between `lhSep[0]` and `lhSep[1]` (impossible in standard presets).
-   - `test/lab/small-doc-bench.js`: `readme-20kb` warm median sits near parity (`0.98×–0.99×`, ~1–2% noise); worth profiling in Batch C if we touch `inlineTokens`.
 
 ---
 
@@ -106,3 +108,5 @@
 31. `d6764cc` — `fix(block): reject blank lines in link reference definition titles` (**local, pending push**; Edge-Case Theme Round 4; `src/rules.ts` 5 lines changed; `63,213 B` raw `-7,880 B` / **`23,595 B` gz** `+9.99%`, `+1 B` headroom, gz9 `23,574 B`; `recheck --safe` 4/4 safe; specs 2061/2061, unit 275/276, lab 88/88, 0/500 oracle diffs, 24/24 LINEAR, 62/62 scan `0 SEVERE/0 QUADRATIC`, 8/8 golden SHA-256, 10/10 1 MB interleaved wins `1.01×–3.17×`, 6/6 warm small-doc wins `1.28×–1.90×`, cold-start 1 KB `34.22 ms`; `880cf4fd` APPROVE)
 32. `7023961` — `docs(lab): update HOURLY_BRIEF and MEMORY for Round 4 commit d6764cc` (**local, pending push**)
 33. `b498402` — `fix: resolve retrospective quality audit O(n^2), re-entrancy, HTML/NCR, and CRLF defects` (**local, pending push**; Retrospective Quality Audit #1 closure — all 10 findings from `3efd4cc2` fixed with repro-first tests + `VERDICT: APPROVE`; `62,631 B` raw `-8,462 B` / **`23,584 B` gz** `gz9 23,570 B`, `+9.94%`, `+12 B` headroom, `-11 B` vs `d6764cc`; specs 2063/2063, unit 275/276, lab 92/92, oracle updated ONLY for Doc #383 & #462 matching `commonmark.js`, 24/24 LINEAR, 62/62 scan `0 SEVERE/0 QUADRATIC`, 8/8 golden SHA-256, 10/10 1 MB interleaved wins `1.05×–4.50×`, small-doc `chat-1kb` `1.53×/1.50×` / `comment-5kb` `1.37×/1.57×` / `readme-20kb` `0.98×/0.99×`, cold-start 1 KB `34.68 ms`)
+34. `6a2cbc4` — `docs(lab): update HOURLY_BRIEF and MEMORY for quality audit fix b498402` (**local, pending push**)
+35. `dfb7ee8` — `fix(block): support tabs in GFM table delimiters, alignments, and blank-line termination` (**local, pending push**; Edge-Case Theme Round 5; `src/rules.ts` 7 lines ONLY; `recheck --safe` 8/8 safe; `62,693 B` raw `-8,400 B` / **`23,590 B` gz** `gz9 23,573 B`, `+9.97%`, `+6 B` headroom; specs 2065/2065, unit 275/276, lab 94/94, 0/500 oracle diffs, 24/24 LINEAR, 62/62 scan `0 SEVERE/0 QUADRATIC`, 8/8 golden SHA-256, 10/10 1 MB interleaved wins `1.08×–3.33×`, 6/6 warm small-doc wins `1.17×–1.53×`, cold-start 1 KB `51.12 vs 55.10 ms` (`0.93×`); `880cf4fd` APPROVE)

@@ -1,31 +1,29 @@
-# Hourly Brief — Marked Perf & Security Lab (质量回溯严审 #1 10 项问题全部闭环落地 `b498402` · 暂停新主题)
+# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 5 落地 `dfb7ee8` · GFM §4.10 表格制表符 `\t` 支持)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **质量回溯严审 #1 — 全部 10 项真问题先补复现再修复，已干净落地（`b498402`，#33）**：
-  - **独立只读审计（`3efd4cc2-0b78-4727-a995-4d38f292acb8`）**：对最近 7 笔核心提交（`8cbc5ac`..`d6764cc`）逐项严审，检出 **10 项真问题**（2 项 CRITICAL O(n²)、3 项 HIGH Spec/扩展、4 项 MEDIUM Spec/扩展/体积、1 项 LOW Spec），全部先补失败复现测试、修复后重审拿到 **`VERDICT: APPROVE`**。
-  - **关键修复**：
-    1. **#1 [CRITICAL O(n²)]** `src/Tokenizer.ts` / `src/Lexer.ts`：消除 `execMaskedLink` 与 `#maskSrc` 中等长不同字符串的 O(n) 比较，且 `!mRef` 拼接加 `mSrc` 差异与 `ri.reflink.test(cap[0] + '[a]')` 守护（16k 样本 `87.9→31.5 ms`、`176.6→35.7 ms`）。
-    2. **#2 [CRITICAL O(n²)]** `src/Tokenizer.ts` `url()`：被阻止 `www.` 邮箱回退改为单 `@` 前缀 `/^[\w.+-]+@[\w.-]+/`（16k `@www.+` `524.2→18.3 ms`）。
-    3. **#3 / #5 [HIGH Spec]** `src/helpers.ts` `scanLinkSpans`：Mode 1 对 HTML/注释/自动链接内的反引号 `` ` `` 也做遮蔽（顺带把 Fuzz Doc #383 & #462 修至与 `commonmark.js` 逐字节一致）；Mode 2 补 `else { i++; }` 跳过转义反引号 `` \` ``，保住代码跨度内 `\[`/`\]`。
-    4. **#4 [HIGH Extension]** `src/Lexer.ts` / `src/Tokenizer.ts`：删除模块全局 `urlNoWww`，迁入 `Lexer.state.urlNoWww` 并在 `inlineTokens` `try/finally` 保存恢复，隔离重入与独立 `Tokenizer` 实例。
-    5. **#6 / #11 [MEDIUM / LOW Spec]** `src/Lexer.ts` `#maskSrc` / `#resolveRef` / `linkInText`：改为显式 `reflinkSearch.exec` 循环，O(n) 还原被截断的 Mode-1 HTML 尾部，重置 `matchAll` 前 `lastIndex`，并正确遮蔽折叠引用链接 `[label][]`。
-    6. **#7 / #8 [MEDIUM Spec/Extension]** `src/helpers.ts` `decodeNumericCharacterReferences`：拦截 `&\#65;` / `&#65\;` / `&amp\;` 伪造实体，并兼容无 `g`/带 `y`/任意捕获组数（含命名组）的自定义 `rules.inline.anyPunctuation`。
-    7. **#9 [MEDIUM Spec]** `src/Lexer.ts` `lexInline`：通过 `normCr` 统一归一化 `\r\n|\r → \n`，阻止 `parseInline` 链接标题跨 CRLF 空行。
-    8. **#10 [Bundle]** 非热路径零行为压缩（`trimCell` 原生 `.trim()`、`imageTextTokens`、`stepListLine`、`swapCloserFrame`、`lastToken` 复用、`Instance` 统一 hook/fallback），未动任何 `rules.other` 导出键。
+- **用户可感知边缘场景 Round 5 — GFM §4.10 表格制表符 `\t` 完整支持已落地（`dfb7ee8`，#35）**：
+  - **修复问题**：此前在 GFM 表格中，分隔行用 `\t` 对齐（`| ---\t| :---:\t|`）、对齐标记带 `\t` 留白（`\t:---` / `---:\t`）、用带 `\t` 分隔行的表格打断 Setext 标题，或表格后出现纯制表符/混合空行（`\t\n` / ` \t \n`）时，`marked` 会整表失效、丢失列对齐、吞进 Setext 标题，或把空行吞成伪空行 `<tr><td></td></tr>` 并连带吞掉后续段落。
+  - **极简改动（仅 `src/rules.ts` 7 行，零其它核心文件改动）**：
+    - `gfmTableHeader`（行 36）：保持严格的 ` {0,3}` 行首空格上限（确保 `\t| --- |` / 4 空格缩进仍按 CommonMark §4.4 视为缩进代码块），并将管道与对齐符号周边留白扩展为 `[ \t]*`。
+    - `other.tableAlignChars` / `tableAlignRight` / `tableAlignCenter` / `tableAlignLeft`（行 86, 88–90）：` *` → `[ \t]*`。
+    - `lheadingGfm`（行 171）：`[:\- ]` → `[:\- \t]`，让含 `\t` 分隔行的表格正确打断 Setext 标题。
+    - `gfmTable`（行 268）：`(?! *\n|...)` → `(?![ \t]*\n|...)`，使纯 `\t` 与混合空白行正确终止表格。
+  - **测试与审计**：新增 `test/specs/new/table_tabs.{md,html}`（12 组 `renderExact` 场景），更新 `test/lab/spec-edge-cases.test.js` Test #6 并补齐 Round 5 AST / 预设隔离 / O(n) 对抗制表符表格测试；`recheck --safe` **8/8 `// safe`**；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**。
   - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,631 B` raw（`-8,462 B` / `-11.90%` vs 基线；`-582 B` vs `d6764cc`） / `23,584 B` gz（`gz9 23,570 B`，`+9.94%`，较 `23,596 B` 硬上限留出 `+12 B` 余量，比 `d6764cc` 反减 `-11 B`）**；UMD `63,511 B` raw / `23,978 B` gz。
-    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`9.76 MB/s (1.31×)`** / CM **`17.87 MB/s (1.31×)`** · `prose` GFM **`163.27 MB/s (4.50×)`** / CM **`216.50 MB/s (3.26×)`** · `list` **`1.42×`/`1.15×`** · `table` **`1.36×`/`1.61×`** · `inline` **`1.12×`/`1.05×`**。
-    - **小文档热态 & 冷启动**：`chat-1kb` **`58.2 / 46.3 us` (`1.53×`/`1.50×`)** · `comment-5kb` **`351.4 / 257.1 us` (`1.37×`/`1.57×`)** · `readme-20kb` **`1689.4 / 1367.0 us` (`0.98×`/`0.99×`)** · 5 进程冷启动 1 KB **`34.68 ms`**（快于 `commonmark.js 45.40 ms`、`markdown-it 90.84 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2063/2063** · Unit **275/276** · Lab **92/92**（Oracle 6/6 仅同步 Doc #383 & #462、Extensions 20/20、Edge-cases 35/35、ReDoS 26/26、Fuzz 5/5）· `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
-- **用户可感知边缘场景专题（Round 1–4 已落地；Round 5 暂存 stash，本轮不碰新主题）**：
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,693 B` raw（`-8,400 B` / `-11.82%` vs 基线；`+62 B` vs `b498402`） / `23,590 B` gz（`gz9 23,573 B`，`+9.97%`，较 `23,596 B` 硬上限留出 `+6 B` 余量）**；UMD `63,573 B` raw / `23,980 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.24×`** / CM **`1.21×`** · `prose` GFM **`3.33×`** / CM **`2.41×`** · `list` **`1.59×`/`1.38×`** · `table` **`1.29×`/`1.40×`** · `inline` **`1.22×`/`1.08×`**。
+    - **小文档热态（6/6 全胜）& 5 进程冷启动（1/1 胜）**：`chat-1kb` **`1.33×`/`1.36×`** · `comment-5kb` **`1.41×`/`1.53×`** · `readme-20kb` **`1.39×`/`1.17×`** · 冷启动 1 KB **`51.12 vs 55.10 ms` (`0.93×`)**（快于 `commonmark.js 62.57 ms`、`markdown-it 101.56 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2065/2065** · Unit **275/276** · Lab **94/94**（Oracle 6/6 0/500 差异且 `oracle-hashes.json` 零改动、Extensions 20/20、Edge-cases 37/37、ReDoS 26/26、Fuzz 5/5）· `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+- **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
   - **Round 3 (`687ca64`, #29)**：GFM §6.9 扩展 `www.` 自动链接前导边界强制检查。
   - **Round 4 (`d6764cc`, #31)**：CommonMark §4.7 / §6.3 链接引用定义标题/标签及 `parseInline` 标题拒绝跨空行。
-  - **待办清单（已写入 `MEMORY.md`）**：GitHub 推送重新鉴权、`stash@{0}` Round 5 域名校验、截断 HTML 注释内嵌套第二链接残留、Theme #2 Batch C 提速项。
-- **Updated**: `2026-11-29 12:24 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `b498402` + docs sync; **0 dirty/untracked files**; 19 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2063/2063 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4029`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **质量回溯严审 #1 (`b498402`, #33)**：只读审计 `3efd4cc2` 检出 10 项真问题（O(n²) / 重入隔离 / HTML 反引号与 NCR / CRLF / 体积压缩）全部先补复现测试并闭环，获 **`VERDICT: APPROVE`**。
+  - **下一轮候选（已写入 `MEMORY.md`）**：Round 6 优先 **CommonMark 0.31.2 §4.7 链接引用定义 (`def`) 制表符 `\t` 支持**（`src/rules.ts:177`，预计 `~+2 B` gz）；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待后续性能专题收回。
+- **Updated**: `2026-11-29 13:15 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `dfb7ee8` + docs sync; **0 dirty/untracked files**; 21 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2065/2065 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4856`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -97,15 +95,15 @@
 3. **用户自定义 / 原地热改正则及非常规手工混搭规则**：
    - 按扩展兼容不变式，一旦用户通过 `marked.use({ tokenizer })` 或原地改写 `rules.*` 替换内置规则，对应 `stock*` 快路径主动退回用户正则，复杂度由调用方正则决定；
    - 理论边角：如果手工同时开启 `pedantic: true` 且原地把 `rules.block.lheading` 改写为 `origLheadingGfm`（非标准预设组合），`nextBlank` 会在 `lhSep[0]` 与 `lhSep[1]` 之间共享缓存（不影响任何内置预设）。
-4. **未改动历史遗留正则的静态 `recheck` 证明**：已对本次及历轮新增/改动的关键规则验证 `recheck` safe（含 Round 4 新增验证通过的 `block.normal.def`、`inline.normal.link`、`inline.normal.reflink`、`inline.normal.nolink`），历史未改动的 `block.pedantic.html` 保持原样以维持规格兼容与体积预算（实测在 62 条扫描向量下均为 `LINEAR`）。
+4. **未改动历史遗留正则的静态 `recheck` 证明**：已对本次及历轮新增/改动的关键规则验证 `recheck` safe（含 Round 4 验证的 `block.normal.def`、`inline.normal.{link,reflink,nolink}` 与 Round 5 验证的 `other.tableHeader`/`tableAlign*`、`block.gfm.{table,lheading,paragraph}` 8/8 `// safe`），历史未改动的 `block.pedantic.html` 保持原样以维持规格兼容与体积预算（实测在 62 条扫描向量下均为 `LINEAR`）。
 
 ---
 
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；用户可感知边缘场景 Round 1（`8a9ea36`）、Round 2（`598b09f`）、Round 3（`687ca64`）与 Round 4（`d6764cc`，CommonMark §4.7/§6.3 链接引用定义标题与标签跨空行吞段落修复）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4029`。
-- **推送本地已验证提交到 `github`**（`7d7facd`..最新提交）：
+  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）、Round 2（`598b09f`）、Round 3（`687ca64`）、Round 4（`d6764cc`）、质量回溯严审 #1（`b498402`）与 Round 5（`dfb7ee8`，GFM §4.10 表格制表符 `\t` 完整支持）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4856`。
+- **推送本地已验证提交到 `github`**（21 笔本地提交，`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
