@@ -118,7 +118,7 @@ export function splitCells(tableRow: string, count?: number): string[] {
 /**
  * Remove trailing characters in `c`. Equivalent to str.replace(/[c]*$/, '') without ReDoS.
  */
-export function rtrim(str: string, c: string) {
+export function rtrim(str: string, c = ' \t\n') {
   let end = str.length;
   while (end > 0 && c.includes(str[end - 1])) end--;
   return end === str.length ? str : str.slice(0, end);

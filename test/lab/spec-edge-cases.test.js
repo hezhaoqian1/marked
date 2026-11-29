@@ -2380,3 +2380,83 @@ describe('CommonMark §6.1 / §6.3 code-span and unmatched-backtick precedence i
     }
   });
 });
+
+describe('CommonMark §2.1 / §5.2 list ASCII-only blank-line and trailing-trim boundaries', () => {
+  it('preserves trailing and sole NBSP/CJK/Unicode whitespace in lists without phantom paragraphs across CM, GFM, Breaks, and Pedantic', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      for (const ws of ['\u00a0', '\u3000', '\u2003', '\u000b', '\u000c']) {
+        // Sole non-ASCII / vertical whitespace stays inside the list item (never leaks phantom <p>)
+        assert.strictEqual(m.parse(`- ${ws}`), `<ul>\n<li>${ws}</li>\n</ul>\n`);
+        // Trailing non-ASCII whitespace on last item stays inside <li> (no phantom <p> after </ul>)
+        assert.strictEqual(m.parse(`- foo${ws}`), `<ul>\n<li>foo${ws}</li>\n</ul>\n`);
+        assert.strictEqual(m.parse(`- a${ws}\n- b${ws}`), `<ul>\n<li>a${ws}</li>\n<li>b${ws}</li>\n</ul>\n`);
+        // Trailing non-ASCII whitespace followed by ASCII spaces trims only ASCII spaces
+        assert.strictEqual(m.parse(`- a${ws}  `), `<ul>\n<li>a${ws}</li>\n</ul>\n`);
+        // Indented code block inside list item preserves sole/trailing non-ASCII whitespace
+        assert.strictEqual(m.parse(`-     ${ws}`), `<ul>\n<li><pre><code>${ws}\n</code></pre>\n</li>\n</ul>\n`);
+        assert.strictEqual(m.parse(`-     code${ws}`), `<ul>\n<li><pre><code>code${ws}\n</code></pre>\n</li>\n</ul>\n`);
+        // Loose list & nested list with non-ASCII whitespace do not split or leak outside <ul>
+        assert.strictEqual(m.parse(`- ${ws}\n\n  bar`), `<ul>\n<li><p>${ws}</p>\n<p>bar</p>\n</li>\n</ul>\n`);
+        assert.strictEqual(m.parse(`- - ${ws}\n  foo`), `<ul>\n<li><ul>\n<li>${ws}${nl}foo</li>\n</ul>\n</li>\n</ul>\n`);
+        // Non-ASCII whitespace line after empty item is NOT a blank line (ends empty list item)
+        assert.strictEqual(m.parse(`-\n${ws}\n- bar`), `<ul>\n<li></li>\n</ul>\n<p>${ws}</p>\n<ul>\n<li>bar</li>\n</ul>\n`);
+        // Lazy continuation and ordered list items preserve non-ASCII whitespace
+        assert.strictEqual(m.parse(`- foo\n${ws}`), `<ul>\n<li>foo\n${ws}</li>\n</ul>\n`);
+        assert.strictEqual(m.parse(`1. ${ws}\n2. bar`), `<ol>\n<li>${ws}</li>\n<li>bar</li>\n</ol>\n`);
+        // Blockquote-continued list preserves sole and trailing non-ASCII whitespace in #continueList
+        assert.strictEqual(m.parse(`> - foo\n  ${ws}\n  bar`), `<blockquote>\n<ul>\n<li>foo${nl}${ws}${nl}bar</li>\n</ul>\n</blockquote>\n`);
+        assert.strictEqual(m.parse(`> - a\n  b${ws}`), `<blockquote>\n<ul>\n<li>a${nl}b${ws}</li>\n</ul>\n</blockquote>\n`);
+        assert.strictEqual(m.parse(`> - a\n  ${ws}`), `<blockquote>\n<ul>\n<li>a\n${ws}</li>\n</ul>\n</blockquote>\n`);
+      }
+      // ASCII blank lines and trailing ASCII spaces/tabs remain unchanged
+      assert.strictEqual(m.parse('-\n \t\n- bar'), '<ul>\n<li></li>\n<li><p>bar</p>\n</li>\n</ul>\n');
+      assert.strictEqual(m.parse('- foo  \t \n'), '<ul>\n<li>foo</li>\n</ul>\n');
+    }
+
+    // GFM task list with trailing NBSP / CJK space does not leak phantom <p>
+    assert.strictEqual(
+      gfm.parse('- [x] 任务\u3000'),
+      '<ul>\n<li><input checked="" disabled="" type="checkbox"> 任务\u3000</li>\n</ul>\n',
+    );
+
+    // Pedantic mode also avoids phantom <p> injection on trailing NBSP/CJK whitespace
+    assert.strictEqual(ped.parse('- foo\u00a0'), '<ul>\n<li>foo\u00a0</li>\n</ul>\n');
+    assert.strictEqual(ped.parse('- 你好\u3000'), '<ul>\n<li>你好\u3000</li>\n</ul>\n');
+    assert.strictEqual(ped.parse('- \u00a0'), '<ul>\n<li></li>\n</ul>\n');
+
+    // AST check: exact single list token (zero trailing phantom paragraph tokens)
+    const toks = gfm.lexer('- 你好\u3000');
+    assert.strictEqual(toks.length, 1);
+    assert.strictEqual(toks[0].type, 'list');
+    assert.strictEqual(toks[0].raw, '- 你好\u3000');
+    assert.strictEqual(toks[0].items[0].text, '你好\u3000');
+
+    // Blockquote def lazy continuation stays intact (regression guard for leaf-terminal check)
+    assert.strictEqual(
+      cm.parse('> [ref]: /u\nfoo'),
+      '<blockquote>\n<p>foo</p>\n</blockquote>\n',
+    );
+  });
+
+  it('stays strictly linear O(n) on adversarial trailing-NBSP/CJK list inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['many items ending in CJK ideographic space', n => '- 你好\u3000\n'.repeat(n), 8000, 150],
+      ['long single item with trailing ASCII + NBSP padding', n => '- a' + '\u00a0'.repeat(n) + ' '.repeat(n), 8000, 100],
+      ['blockquote-continued list with NBSP lines', n => '> - a\n' + '  \u00a0\n'.repeat(n), 4000, 150],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
