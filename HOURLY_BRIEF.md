@@ -1,18 +1,21 @@
-# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 7 落地 `45cf59e` · GFM §6.9 协议自动链接前缀边界修复)
+# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 8 落地 `2fa0493` · 代理对字符 `prevChar` 强调/删除线修复)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **用户可感知边缘场景 Round 7 — GFM §6.9 扩展 URL 协议自动链接前缀边界强制检查已落地（`45cf59e`，#39）**：
-  - **修复问题**：此前在默认 GFM/Breaks 模式下，`sftp://example.com` 会被拦腰截断并协议降级渲染为 `s<a href="ftp://example.com">ftp://example.com</a>`，`tftp://`、`SFTP://`、`myhttp://`、`foohttps://`、`1http://` 同理；同时 `` ``mailto:a@b.com `` / `~~mailto:a@b.com` 也会漏判。
-  - **极简改动（仅 `src/rules.ts:555–565`）**：
-    - 将 `http://` / `https://` / `ftp://`、`mailto:` / `xmpp:` 与 `www.` 的停止边界统一收拢为 `urlStart`：`(?<![a-zA-Z0-9])(?:(?:protocol):\/\/|emailProtocol)|(?<![^\s*_~(])www\.`（`inlineTextBreaks` 自动继承），删除原先重复的两处 `[^a-zA-Z0-9](?=emailProtocol)` 分支；
-    - 阻断 `[a-zA-Z0-9]` 紧邻协议前缀的误匹配（对齐 `cmark-gfm` `!cmark_isalnum(prev)`），同时完整保留引号/括号/中文/标点/反引号/波浪线后的合法自动链接（`"https://..."`、`(https://...)`、`url=https://...`、`foo_http://...`、`中文https://...`、`` ``https://... ``、`~~mailto:...`）及 `<sftp://...>` / `[sftp](sftp://...)`。
-  - **测试、Oracle 与审计**：新增 `test/specs/new/autolink_protocol_boundary.{md,html}`（20 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 7 预设/AST/5 组 `N=8,000–16,000` O(n) 对抗测试；`oracle-hashes.json` 仅同步 `fuzz.gfm` & `fuzz.breaks` 中含词中 `[a-zA-Z0-9]https://` 的 13 份 fuzz 文档（`-715 B`，`repoDocs`/`commonmark`/`pedantic` 零变动）；`recheck --safe` **`inline.gfm.text` & `inline.breaks.text` 2/2 // safe**；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**。
+- **用户可感知边缘场景 Round 8 — CommonMark §6.2 / GFM §6.5 增补平面 Unicode（Emoji / 扩展汉字）代理对 `prevChar` 修复已落地（`2fa0493`，#41）**：
+  - **修复问题**：此前 `Lexer.inlineTokens` 用 `raw.slice(-1)` 截取前导字符，遇到 Emoji（`🚀`/`🔥`/`🎉`/`😀`/`👉`）或增补平面字母（`𠀀` U+20000、`𝐀` U+1D400）时只截下 UTF-16 低代理半字符（`\uDE80`/`\uDC00`），导致：
+    1. `🚀**「新功能」**`、`🔥**#1**`、`🎉**(party)**🎉` 被错渲染为 `🚀*<em>「新功能」</em>*` / `🔥*<em>#1</em>*`（首星号误判孤立代理、次星号降级为 `<em>` 并残留外层 `*`）；
+    2. `😀*!wow!*`、`🚀~~(old)~~`、`🚀~~「旧版」~~` 强调/删除线完全失效；
+    3. `𠀀_foo_`、`𝐀_bar_` 词内下划线被错误斜体化，且 `Tokenizer.ts` `runPrevChar === prevChar` 失配导致 `setEmSkip` 快跳失效；
+    4. 自定义 `tokenizer.emStrong` / `tokenizer.del` 扩展收到损坏的孤立代理 `prevChar`。
+  - **极简改动（仅 `src/Lexer.ts` 2 行，体积反减 `-7 B` gzip）**：
+    - 复用 `src/helpers.ts` 既有的 `lastCodePoint(raw, raw.length)` 替换 `raw.slice(-1)`（ASCII/BMP 仍走单次位运算快路径 `str[end - 1]`，零额外辅助函数开销）。
+  - **测试、Oracle 与审计**：新增 `test/specs/new/emphasis_astral_unicode.{md,html}`（21 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 8（CM/GFM/Breaks/Pedantic、孤立代理安全、自定义 `emStrong`/`del` `prevChar` 间谍校验、3 组 O(n) 对抗测试）；`oracle-hashes.json` 仅同步唯一 1 桶 `fuzz.pedantic` `docs-450-499`（Doc #479 `+20 B`，含 `` `🚀_- ``；`repoDocs`/`gfm`/`commonmark`/`breaks` 全零变动）；长驻只读预提交审计 `880cf4fd` 全面复核全库代理对边界后给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
   - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,712 B` raw（`-8,381 B` / `-11.79%` vs 基线） / `23,590 B` gz（`gz9 23,576 B`，`+9.97%`，较 `23,596 B` 硬上限留出 `+6 B` 余量）**；UMD `63,592 B` raw / `23,983 B` gz。
-    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`11.07 MB/s (1.18×)`** / CM **`16.16 MB/s (1.30×)`** · `prose` GFM **`3.45×`** / CM **`2.89×`** · `list` **`1.45×`/`1.42×`** · `table` **`1.11×`/`1.46×`** · `inline` **`1.20×`/`1.06×`**。
-    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`54.1 / 33.8 us` (`1.23×`/`1.27×`)** · `comment-5kb` **`249.8 / 199.8 us` (`1.31×`/`1.18×`)** · `readme-20kb` **`1590.5 / 1103.0 us` (`0.79×`/`0.93×`)** · 5 进程冷启动 1 KB **`27.25 vs 30.84 ms` (`0.88×`)**（快于 `commonmark.js 49.19 ms`、`markdown-it 77.42 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2069/2069** · Unit **275/276** · Lab **98/98**（Oracle 6/6、Extensions 20/20、Edge-cases 41/41、ReDoS 26/26、Fuzz 5/5）· `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,715 B` raw（`-8,378 B` / `-11.78%` vs 基线） / `23,583 B` gz（`gz9 23,565 B`，`+9.94%`，比 Round 7 反减 `-7 B`，较 `23,596 B` 硬上限余量扩大至 `+13 B`）**；UMD `63,595 B` raw / `23,975 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.40×`** / CM **`1.06×`** · `prose` GFM **`3.22×`** / CM **`2.65×`** · `list` **`1.42×`/`1.48×`** · `table` **`1.25×`/`1.39×`** · `inline` **`1.12×`/`1.12×`**。
+    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`74.2 / 53.5 us` (`1.25×`/`1.15×`)** · `comment-5kb` **`455.8 / 349.5 us` (`1.18×`/`1.08×`)** · `readme-20kb` **`2067.2 / 1328.5 us` (`0.94×`/`1.30×`)** · 5 进程冷启动 1 KB **`33.57 vs 38.93 ms` (`0.86×`)**（快于 `commonmark.js 43.57 ms`、`markdown-it 69.46 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2071/2071** · Unit **275/276** · Lab **100/100**（Oracle 6/6、Extensions 20/20、Edge-cases 43/43、ReDoS 26/26、Fuzz 5/5）· `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
 - **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
@@ -21,9 +24,10 @@
   - **质量回溯严审 #1 (`b498402`, #33)**：只读审计 `3efd4cc2` 检出 10 项真问题全部先补复现测试并闭环，获 **`VERDICT: APPROVE`**。
   - **Round 5 (`dfb7ee8`, #35)**：GFM §4.10 表格制表符 `\t` 完整支持（`recheck` 8/8 safe，`880cf4fd` APPROVE）。
   - **Round 6 (`2365349`, #37)**：CommonMark 0.31.2 §4.7 链接引用定义 `def` 制表符 `\t` 支持（`-4 B` gz，`recheck` safe，`880cf4fd` APPROVE）。
-  - **下一轮候选（已写入 `MEMORY.md`）**：继续每次挑 1 个用户可感知的低体积边缘场景（如 GFM `MAILTO:`/`XMPP:` 大小写不敏感扩展自动链接、或 CommonMark/GFM 常见书写陷阱）；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-29 14:21 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `45cf59e` + docs sync; **0 dirty/untracked files**; 25 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2069/2069 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4856`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **Round 7 (`45cf59e`, #39)**：GFM §6.9 扩展 URL 协议自动链接前缀边界（`sftp://`/`tftp://`/`foohttp://` 修复，`recheck` 2/2 safe，`880cf4fd` APPROVE）。
+  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+13 B` gzip 余量充裕，继续每次挑 1 个用户可感知的低体积边缘场景推进；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
+- **Updated**: `2026-11-29 14:47 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `2fa0493` + docs sync; **0 dirty/untracked files**; 27 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2071/2071 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4856`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -102,8 +106,8 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 7（`45cf59e`，GFM §6.9 协议自动链接前缀边界修复）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4856`。
-- **推送本地已验证提交到 `github`**（25 笔本地提交，`7d7facd`..最新提交）：
+  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 8（`2fa0493`，代理对字符 `prevChar` 强调/删除线修复）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4856`。
+- **推送本地已验证提交到 `github`**（27 笔本地提交，`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
