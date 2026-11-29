@@ -38,7 +38,8 @@ const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
 const blockquoteStart = /^ {0,3}>/;
 const blockquoteSetextReplace2 = /^ {0,3}>[ \t]?/gm;
 const nestedBlockMarker = /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/;
-const hrRegex = cachedIndentRegex('((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\\*[ \t]*){3,})(?:\\n+|$)');
+const _hrBody = '(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,}';
+const hrRegex = cachedIndentRegex(`(${_hrBody})(?:\\n+|$)`);
 const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
   + '|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption'
   + '|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe'
@@ -147,28 +148,23 @@ export const other = {
 const newline = /^(?:[ \t]*(?:\n|$))+/;
 const blockCode = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
 const fences = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
-const hr = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
+const hr = hrRegex(4);
 const heading = /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/;
 const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
 const _htmlInterrupt = ' {0,3}' + _htmlInterruptCore;
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
-const lheadingCore = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?!\s*?\n|bull |fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (tablePat: RegExp, tableVal: string | RegExp) => edit(
+const lheadingCore = /^(?!bull(?:[ \t\n]|$)|blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|list|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+const createLheading = (tablePat: RegExp, tableVal: string | RegExp) => applyBlockInterrupts(
   lheadingCore,
-  /bull/g, bullet, // lists can interrupt
-  /blockCode/g, /(?: {4}| {0,3}\t)/, // indented code can start a block but cannot interrupt a paragraph
+  other.listInterruptsParagraph, // only paragraph-interrupting lists can interrupt a setext heading
+  'bull', bullet,
+  'blockCode', /(?: {4}| {0,3}\t)/, // indented code can start a block but cannot interrupt a paragraph
   /fences/g, / {0,3}(?:`{3,}|~{3,})/, // fenced code blocks can interrupt
-  /blockquote/g, / {0,3}>/, // blockquote can interrupt
-  /heading/g, ' {0,3}' + _heading, // ATX heading can interrupt
-  /hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/, // thematic break can interrupt
+  'hr', ` {0,3}(?:${_hrBody})(?:\\n+|$)`, // thematic break can interrupt (non-capturing)
   tablePat, tableVal,
-  /html/g, _htmlInterrupt, // block html of types (1) to (6) can interrupt
-  'i',
 );
-const lheading = createLheading(/\|table/g, '');
-const lheadingGfm = createLheading(/table/g, / {0,3}\|?(?:[:\- \t]*\|)+[\:\- \t]*\n/);
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
@@ -204,13 +200,16 @@ const html = edit(
 const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string, ...extra: (string | RegExp)[]) => edit(
   s, ...extra,
   'hr', hr,
-  'heading', ' {0,3}' + _heading,
-  'blockquote', ' {0,3}>',
+  /heading/g, ' {0,3}' + _heading,
+  /blockquote/g, blockquoteStart,
   'fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)',
   'list', listInterrupt,
-  'html', _htmlInterrupt, // blocks can be interrupted by html blocks of types (1) to (6)
+  /html/g, _htmlInterrupt, // blocks can be interrupted by html blocks of types (1) to (6)
   'i',
 );
+
+const lheading = createLheading(/\|table/g, '');
+const lheadingGfm = createLheading(/table/g, / {0,3}\|?(?:[:\- \t]*\|)+[\:\- \t]*\n/);
 
 const createParagraph = (listInterrupt: RegExp, tableInterrupt?: RegExp) => applyBlockInterrupts(
   _paragraph,

@@ -583,17 +583,22 @@ describe('D19 Commit #18 block lheading guard & #maskBlocks fast-skip regression
     assert.strictEqual(gfm.parse('a\n   \n---'), '<p>a</p>\n<hr>\n');
     assert.strictEqual(cm.parse('a\n   \n---'), '<p>a</p>\n<hr>\n');
 
-    // NBSP-only line matches \s*?\n inside lheadingCore and becomes its own empty setext heading
-    assert.strictEqual(gfm.parse('a\n\u00a0\n---'), '<p>a</p>\n<h2></h2>\n');
+    // NBSP-only line is not an ASCII blank line per CommonMark §4.3 (Round 19) so it continues the setext heading
+    assert.strictEqual(gfm.parse('a\n\u00a0\n---'), '<h2>a</h2>\n');
 
-    // Leading bull rejected on line 1 inside list item; following line still becomes setext heading
+    // Non-interrupting `2. a` continues a setext heading inside a list item per CommonMark §4.3 (Round 19);
+    // after a blank line, line-1 `2. a` still starts an ordered list instead of a setext heading
     assert.strictEqual(
       gfm.parse('- x\n  2. a\n  b\n  ---'),
-      '<ul>\n<li>x\n2. a<h2>b</h2>\n</li>\n</ul>\n',
+      '<ul>\n<li><h2>x\n2. a\nb</h2>\n</li>\n</ul>\n',
     );
     assert.strictEqual(
       cm.parse('- x\n  2. a\n  b\n  ---'),
-      '<ul>\n<li>x\n2. a<h2>b</h2>\n</li>\n</ul>\n',
+      '<ul>\n<li><h2>x\n2. a\nb</h2>\n</li>\n</ul>\n',
+    );
+    assert.strictEqual(
+      cm.parse('- x\n\n  2. a\n     b\n     ==='),
+      '<ul>\n<li><p>x</p>\n<ol start="2">\n<li><h1>a\nb</h1>\n</li>\n</ol>\n</li>\n</ul>\n',
     );
 
     // Setext underline `- ` overlaps `bull ` pattern and must still form a heading
@@ -1971,6 +1976,84 @@ describe('CommonMark §6.3 inline link and image destination non-ASCII whitespac
       cm.parse(gen(200));
       const t0 = performance.now();
       cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
+
+describe('CommonMark §4.3 setext heading list-interruption and ASCII blank-line boundaries', () => {
+  it('interrupts setext headings only on paragraph-interrupting lists and ASCII blank lines while rejecting line-1 list items', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm]) {
+      // Tab-delimited paragraph-interrupting lists MUST break setext headings
+      assert.strictEqual(m.parse('foo\n-\tbar\n==='), '<p>foo</p>\n<ul>\n<li>bar\n===</li>\n</ul>\n');
+      assert.strictEqual(m.parse('foo\n1.\tbar\n==='), '<p>foo</p>\n<ol>\n<li>bar\n===</li>\n</ol>\n');
+      assert.strictEqual(m.parse('foo\n01.\tbar\n==='), '<p>foo</p>\n<ol>\n<li>bar\n===</li>\n</ol>\n');
+      assert.strictEqual(m.parse('foo\n1)\tbar\n==='), '<p>foo</p>\n<ol>\n<li>bar\n===</li>\n</ol>\n');
+
+      // Non-interrupting ordered/empty list markers MUST continue setext headings
+      assert.strictEqual(m.parse('Release Notes\n2026. Summary\n---'), '<h2>Release Notes\n2026. Summary</h2>\n');
+      assert.strictEqual(m.parse('foo\n2) bar\n==='), '<h1>foo\n2) bar</h1>\n');
+      assert.strictEqual(m.parse('foo\n00. bar\n==='), '<h1>foo\n00. bar</h1>\n');
+      assert.strictEqual(m.parse('foo\n0000000001. bar\n==='), '<h1>foo\n0000000001. bar</h1>\n');
+      assert.strictEqual(m.parse('foo\n+ \n==='), '<h1>foo\n+</h1>\n');
+      assert.strictEqual(m.parse('foo\n1. \n==='), '<h1>foo\n1.</h1>\n');
+
+      // Non-ASCII whitespace lines are not blank lines and MUST continue setext headings
+      assert.strictEqual(m.parse('foo\n\u00a0\nbar\n==='), '<h1>foo\n\u00a0\nbar</h1>\n');
+      assert.strictEqual(m.parse('foo\n\u3000\nbar\n==='), '<h1>foo\n\u3000\nbar</h1>\n');
+
+      // Real ASCII blank lines and thematic breaks still interrupt setext headings
+      assert.strictEqual(m.parse('foo\n   \nbar\n==='), '<p>foo</p>\n<h1>bar</h1>\n');
+      assert.strictEqual(m.parse('foo\n\t\nbar\n==='), '<p>foo</p>\n<h1>bar</h1>\n');
+      assert.strictEqual(m.parse('foo\n***\nbar\n==='), '<p>foo</p>\n<hr>\n<h1>bar</h1>\n');
+
+      // Line-1 non-list markers still produce setext headings
+      assert.strictEqual(m.parse('-foo\n==='), '<h1>-foo</h1>\n');
+      assert.strictEqual(m.parse('1.foo\n==='), '<h1>1.foo</h1>\n');
+    }
+
+    // Breaks mode preserves line breaks inside multi-line setext headings
+    assert.strictEqual(brk.parse('Release Notes\n2026. Summary\n---'), '<h2>Release Notes<br>2026. Summary</h2>\n');
+    assert.strictEqual(brk.parse('foo\n-\tbar\n==='), '<p>foo</p>\n<ul>\n<li>bar<br>===</li>\n</ul>\n');
+
+    // Pedantic single-line setext remains unaffected (line-1 `2. bar` stays blocked by leadRe, plain `bar` still splits)
+    assert.strictEqual(ped.parse('foo\nbar\n==='), '<p>foo</p>\n<h1>bar</h1>\n');
+    assert.strictEqual(ped.parse('foo\n2. bar\n==='), '<p>foo\n2. bar\n===</p>\n');
+
+    // Direct compiled lheading rules reject line-1 tab-delimited and empty list markers
+    for (const re of [Lexer.rules.block.normal.lheading, Lexer.rules.block.gfm.lheading]) {
+      for (const s of ['-\tfoo\n===', '1.\tfoo\n===', '-\n===', '2. foo\n===']) {
+        assert.strictEqual(re.exec(s), null);
+      }
+    }
+
+    // AST heading token verification
+    const tok = cm.lexer('Release Notes\n2026. Summary\n---')[0];
+    assert.strictEqual(tok.type, 'heading');
+    assert.strictEqual(tok.depth, 2);
+    assert.strictEqual(tok.text, 'Release Notes\n2026. Summary');
+  });
+
+  it('stays strictly linear O(n) on adversarial setext list/non-ASCII-blank closer-bypass inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const ped = new Marked(PEDANTIC);
+    const payloads = [
+      ['GFM tab-bullet closer bypass', gfm, n => 'a\n'.repeat(n) + '-\tb\n===', 8000, 100],
+      ['GFM ordered-2 non-interrupting setext', gfm, n => 'a\n'.repeat(n) + '2. b\n===', 8000, 100],
+      ['GFM CJK-space non-blank setext', gfm, n => 'a\n'.repeat(n) + '\u3000\nb\n===', 8000, 100],
+      ['Pedantic ordered-2 closer bypass', ped, n => 'a\n'.repeat(n) + '2. b\n===', 4000, 100],
+      ['Pedantic CJK-space closer bypass', ped, n => 'a\n'.repeat(n) + '\u3000\nb\n===', 4000, 100],
+    ];
+    for (const [name, m, gen, n, maxMs] of payloads) {
+      m.parse(gen(200));
+      const t0 = performance.now();
+      m.parse(gen(n));
       const dt = performance.now() - t0;
       assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
     }
