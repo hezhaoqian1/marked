@@ -419,7 +419,7 @@ const anyPunctuation = edit(/\\(punct)/, /punct/g, _punctuation, 'gu');
 const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(punct)/, /punct/g, _punctuation, 'gu');
 
 const autolink = edit(
-  /^<(scheme:[^\s\x00-\x1f<>]*|email)>/,
+  /^<(scheme:[^\x00-\x20\x7f<>]*|email)>/,
   'scheme', /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/,
   'email', /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/,
 );

@@ -1768,3 +1768,95 @@ describe('CommonMark §4.7 / §6.3 bare link destination non-ASCII whitespace & 
     }
   });
 });
+
+describe('CommonMark §6.5 angle-bracket URI autolink non-ASCII whitespace & ASCII control-char boundaries', () => {
+  it('accepts NBSP/ideographic spaces in URI autolinks across modes and rejects ASCII control chars (0x00-0x20, 0x7F)', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk, ped]) {
+      // Non-ASCII Unicode whitespace is valid inside URI autolinks (percent-encoded in href, preserved in text)
+      assert.strictEqual(
+        m.parse('<https://example.com/a\u00a0b>'),
+        '<p><a href="https://example.com/a%C2%A0b">https://example.com/a\u00a0b</a></p>\n',
+      );
+      assert.strictEqual(
+        m.parse('<https://example.com/路径\u3000测试>'),
+        '<p><a href="https://example.com/%E8%B7%AF%E5%BE%84%E3%80%80%E6%B5%8B%E8%AF%95">https://example.com/路径\u3000测试</a></p>\n',
+      );
+      assert.strictEqual(
+        m.parse('<mailto:user@example.com?subject=a\u00a0b>'),
+        '<p><a href="mailto:user@example.com?subject=a%C2%A0b">mailto:user@example.com?subject=a\u00a0b</a></p>\n',
+      );
+      // Emphasis precedence over delimiters inside URI autolinks
+      assert.strictEqual(
+        m.parse('*<https://example.com/a\u00a0b*>'),
+        '<p>*<a href="https://example.com/a%C2%A0b*">https://example.com/a\u00a0b*</a></p>\n',
+      );
+    }
+    // Email autolinks still forbid non-ASCII whitespace (GFM falls back to extended email autolink on `name@example.com`)
+    assert.strictEqual(cm.parse('<user\u00a0name@example.com>'), '<p>&lt;user\u00a0name@example.com&gt;</p>\n');
+    assert.strictEqual(ped.parse('x <user\u00a0name@example.com>'), '<p>x &lt;user\u00a0name@example.com&gt;</p>\n');
+    for (const m of [gfm, brk]) {
+      assert.strictEqual(
+        m.parse('<user\u00a0name@example.com>'),
+        '<p>&lt;user\u00a0<a href="mailto:name@example.com">name@example.com</a>&gt;</p>\n',
+      );
+    }
+
+    // Link / image / reflink bracket precedence & GFM strikethrough precedence in non-pedantic modes
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(
+        m.parse('![<https://example.com/a\u00a0b]>](/u)'),
+        '<p><img src="/u" alt="https://example.com/a\u00a0b]"></p>\n',
+      );
+      assert.strictEqual(
+        m.parse('[<https://example.com/a\u00a0b]>](/u)'),
+        '<p><a href="/u"><a href="https://example.com/a%C2%A0b%5D">https://example.com/a\u00a0b]</a></a></p>\n',
+      );
+      assert.strictEqual(
+        m.parse('[<https://example.com/a\u00a0b]>][r]\n\n[r]: /u'),
+        '<p><a href="/u"><a href="https://example.com/a%C2%A0b%5D">https://example.com/a\u00a0b]</a></a></p>\n',
+      );
+    }
+    assert.strictEqual(
+      gfm.parse('~~<https://example.com/a\u00a0b~~>'),
+      '<p>~~<a href="https://example.com/a%C2%A0b~~">https://example.com/a\u00a0b~~</a></p>\n',
+    );
+
+    // ASCII whitespace and ASCII control characters (0x00-0x20, 0x7F DEL) are forbidden in URI autolinks
+    for (const bad of [' ', '\t', '\n', '\x01', '\x0b', '\x0c', '\x1f', '\x7f']) {
+      assert.strictEqual(
+        cm.parse(`<https://example.com/a${bad}b>`),
+        `<p>&lt;https://example.com/a${bad}b&gt;</p>\n`,
+      );
+    }
+    // DEL in GFM must not produce an angle-bracket autolink
+    assert.strictEqual(gfm.parse('<irc://example.com/a\x7fb>'), '<p>&lt;irc://example.com/a\x7fb&gt;</p>\n');
+    assert.ok(gfm.parse('<https://example.com/a\x7fb>').startsWith('<p>&lt;'));
+
+    // AST token shape: link token keeps raw unencoded Unicode whitespace in href and text
+    const para = cm.lexer('<https://example.com/a\u00a0b>')[0];
+    const linkTok = para.tokens[0];
+    assert.strictEqual(linkTok.type, 'link');
+    assert.strictEqual(linkTok.href, 'https://example.com/a\u00a0b');
+    assert.strictEqual(linkTok.text, 'https://example.com/a\u00a0b');
+  });
+
+  it('stays strictly linear O(n) on adversarial unclosed and DEL-terminated URI autolink inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated unclosed URI autolinks with NBSP', n => '<https://a\u00a0'.repeat(n), 16000, 100],
+      ['long NBSP URI autolink aborted by DEL before >', n => '<https://example.com/' + 'a\u00a0'.repeat(n) + '\x7f>', 16000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
