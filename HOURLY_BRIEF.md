@@ -1,21 +1,17 @@
-# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 12 落地 `e4648c6` · ATX 标题 ASCII 空格/制表符边界与首尾修剪修复)
+# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 13 落地 `ac71291` · CommonMark §6.6 内联 HTML 声明规范化，再省 `-2 B` gzip)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **用户可感知边缘场景 Round 12 — CommonMark 0.31.2 §4.2 ATX 标题 ASCII 空格/制表符边界与修剪修复已落地（`e4648c6`，#49）**：
-  - **修复问题**：
-    1. `src/rules.ts` 中 4 处 ATX 标题分隔规则（`heading`、`other.headingBeginRegex`、`createLheading`、`applyBlockInterrupts`）均使用 `\s`，误将不间断空格 `\u00a0`（Word/Notion/HTML 复制常见）、中文全角空格 `\u3000` 及 `\v`/`\f` 当作标题分隔符，导致 `#\u00a0Heading`、`#\u3000标题`、`###\u00a0` 被误解析为 `<h1>`/`<h3>`，并在段落、列表、引用块、GFM 表格和 Setext 标题中发生误打断。
-    2. `Tokenizer.heading` 使用 `.trim()`，导致 `# \u00a0foo\u00a0`/`# \u3000标题\u3000` 丢失首尾非 ASCII 空白，且 `# foo ###\u00a0`/`# foo ###\u3000`/`# ###\u00a0` 因尾部非 ASCII 空白被剥离而误删字面闭合 `#`。
-  - **精简改动（`src/rules.ts` + `src/helpers.ts` + `src/Tokenizer.ts`）**：
-    - `src/rules.ts`：抽取共享 `_heading = '#{1,6}(?:[ \\t\\n]|$)'` 并应用于上述 4 处，保留 `blockPedantic.heading` 不变；
-    - `src/helpers.ts`：将内部 `rtrim(str, c)` 泛化为 `c.includes(str[end - 1])`（移除零调用方的死参数 `invert`），支持严格 O(n) 的多字符尾剪 `rtrim(s, ' \t')`；
-    - `src/Tokenizer.ts`：非 `pedantic` 模式下用 `ro.leadingSpaceTab` + `rtrim(..., ' \t')` 仅修剪 ASCII 空格与制表符，`pedantic` 保持 `.trim()`。
-  - **测试与审计**：新增 `test/specs/new/atx_heading_ascii_whitespace.{md,html}`（20 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 12（4 预设、`\u00a0`/`\u3000`/`\v`/`\f`、GFM 表格/标题 AST 与 3 组 `N=16,000` O(n) 测试）；`oracle-hashes.json` **仅更新 1 个桶 `docs-0-49`（`+6 B`，对应 Fuzz Doc #0/#32/#37 中 ATX 标题保留 2 字节 UTF-8 `\u00a0`）**，其余 9 桶、14 篇仓库文档与 `pedantic` 零差异；`recheck --safe` **7/7 核心规则 `// safe`**；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
+- **用户可感知边缘场景 Round 13 — CommonMark 0.31.2 §6.6 内联 HTML 声明规范化已落地（`ac71291`，#51）**：
+  - **修复问题**：此前 `src/rules.ts:433` 的内联 HTML 声明分支仍沿用旧版规则 `|^<![a-zA-Z]+\s[\s\S]*?>`，强制要求声明关键字后必须有空白且仅允许纯字母，导致 `a <!DOCTYPE> b`、`a <!A> b`、`a <!A1 bar> b`、`a <!X-FOO> b`、`a <!doctype> b`、`[<!DOCTYPE>](/u)` 以及 `[<!X-FOO a]b>](/u)` 被误转义为字面文本（且破坏链接文本括号优先级），与 CommonMark 0.31.2 §6.6、Block HTML Type 4、`commonmark.js`、`markdown-it` 不一致。
+  - **极简改动（仅 `src/rules.ts:433` 1 行，再省 `-2 B` gzip）**：
+    - 改为 `|^<![a-zA-Z][^>]*>`：严格匹配 CommonMark 0.31.2 §6.6 定义（`<!` + 1 个 ASCII 字母 + 0 个及以上非 `>` 字符 + `>`），零回溯且同时修复链接内括号优先级（自动通过 `scanLinkSpans` -> `matchHtmlOrAutolinkLen` 生效）。
+  - **测试与审计**：新增 `test/specs/new/inline_html_declaration.{md,html}`（16 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 13（4 预设、链接括号优先级、AST 内联 `html` token 与 3 组 `N=16,000` O(n) 测试，并更新旧 Commit #12 对 `<!a>` 的旧断言）；`recheck --safe` **`inline.normal.tag` & `inline.gfm.tag` 2/2 `// safe`**；`oracle-hashes.json` **零改动**（0/2,028 差异）；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking）。
   - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,622 B` raw（`-8,471 B` / `-11.92%` vs 基线） / `23,582 B` gz（`gz9 23,565 B`，`+9.93%`，较 `23,596 B` 硬上限余量 `+14 B`）**；UMD `63,502 B` raw / `23,988 B` gz。
-    - **大文档 1 MB（交替对比基线，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.40×`** / CM **`1.37×`** · `prose` GFM **`3.49×`** / CM **`2.67×`** · `list` **`1.41×`/`1.45×`** · `table` **`1.28×`/`1.32×`** · `inline` **`1.02×`/`0.98×`**。
-    - **小文档热态（6/6 全胜）& 5 进程冷启动（1/1 胜）**：`chat-1kb` **`1.96×`/`1.92×`** · `comment-5kb` **`1.76×`/`2.30×`** · `readme-20kb` **`1.42×`/`1.47×`** · 5 进程冷启动 1 KB **`42.70 vs 45.96 ms` (`0.93×`)**（快于 `commonmark.js 50.49 ms`、`markdown-it 65.17 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2079/2079** · Unit **275/276** · Lab **108/108**（Oracle 6/6、Extensions 20/20、Edge-cases 51/51、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,613 B` raw（`-9 B` vs Round 12，`-8,480 B` / `-11.93%` vs 基线） / `23,580 B` gz（`gz9 23,564 B`，较 Round 12 再省 `-2 B`，较 `23,596 B` 硬上限余量 `+16 B`）**；UMD `63,493 B` raw / `23,986 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.47×`** / CM **`1.36×`** · `prose` GFM **`3.95×`** / CM **`2.82×`** · `list` **`1.35×`/`1.52×`** · `table` **`1.41×`/`1.56×`** · `inline` **`1.14×`/`1.09×`**。
+    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`1.02×`/`1.27×`** · `comment-5kb` **`0.93×`/`1.24×`** · `readme-20kb` **`1.08×`/`1.10×`** · 5 进程冷启动 1 KB **`50.64 vs 49.45 ms` (`1.02×`，Import `21.08 vs 23.25 ms`)**（快于 `commonmark.js 63.48 ms`、`markdown-it 75.40 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2081/2081** · Unit **275/276** · Lab **110/110**（Oracle 6/6 0 差异、Extensions 20/20、Edge-cases 53/53、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
 - **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
@@ -29,9 +25,10 @@
   - **Round 9 (`72f412c`, #43)**：CommonMark §6.3 / RFC 3986 `cleanUrl` 裸 `%` 规范编码修复（`recheck` safe，`880cf4fd` APPROVE）。
   - **Round 10 (`7827e1b`, #45)**：CommonMark 0.31.2 §4.6 HTML Block Type 7 闭合标签单行边界修复（`recheck` 2/2 safe，`880cf4fd` APPROVE）。
   - **Round 11 (`939852f`, #47)**：CommonMark 0.31.2 §4.6 Type 1–6 HTML 块大小写/多行/EOF 打断统一修复（净省 `-36 B` gz，`recheck` 7/7 safe，`880cf4fd` APPROVE）。
-  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+14 B` gzip 余量，优先考察 CommonMark §6.6 内联 HTML 声明无空格/数字/连字符支持（`a <!DOCTYPE> b` / `<!X-FOO>`，`src/rules.ts:430` + `src/helpers.ts` 顺带可再省字节）、`parseInline` 行内链接目标/标题前后跨空行拒绝（`src/rules.ts:458`）；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-29 17:15 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `e4648c6` + docs sync; **0 dirty/untracked files**; 35 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2079/2079 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-5682`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **Round 12 (`e4648c6`, #49)**：CommonMark 0.31.2 §4.2 ATX 标题 ASCII 空格/制表符边界与首尾修剪修复（`recheck` 7/7 safe，`880cf4fd` APPROVE）。
+  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+16 B` gzip 余量，优先考察 `parseInline` 行内链接目标/标题前后跨空行拒绝（`src/rules.ts:461`）、GFM 扩展自动链接大小写或深度边缘场景排查；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
+- **Updated**: `2026-11-29 17:52 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `ac71291` + docs sync; **0 dirty/untracked files**; 37 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2081/2081 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-5682`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -110,8 +107,8 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 12（`e4648c6`，ATX 标题 ASCII 空格/制表符边界与首尾修剪修复）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-5682`。
-- **推送本地已验证提交到 `github`**（35 笔本地提交，`7d7facd`..最新提交）：
+  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 13（`ac71291`，CommonMark §6.6 内联 HTML 声明规范化，再省 `-2 B` gzip）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-5682`。
+- **推送本地已验证提交到 `github`**（37 笔本地提交，`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
