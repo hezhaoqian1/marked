@@ -288,8 +288,8 @@
     },
     "pedantic": {
       "docCount": 500,
-      "totalOutputBytes": 708174,
-      "overallSha256": "d4f40f416b06f6e0b308ca5c9b5beb27b0e4a60b5d4ebd79f1edd19e7a954745",
+      "totalOutputBytes": 708194,
+      "overallSha256": "2828fff201877077c408eccb2c8659856ccb80d91ebaaa1b17abe207970d5618",
       "buckets": {
         "docs-0-49": {
           "outputBytes": 86206,
@@ -328,8 +328,8 @@
           "sha256": "a97a4d4c83a11264d1055756e2d6b12f0c1489f9c87c2e20eb8c778d6b4b38ae"
         },
         "docs-450-499": {
-          "outputBytes": 12867,
-          "sha256": "82fc6c4e98ee89e3eae4c5f9a4c3bf888aa485a20bea718aeefe13c5ecca586d"
+          "outputBytes": 12887,
+          "sha256": "b0c633fa903a0ea8eaf63804f70ae7468ff37662f448e7434a9993e10ca6788d"
         }
       }
     }

@@ -1285,3 +1285,71 @@ describe('GFM §6.9 extended protocol autolink preceding-boundary enforcement', 
     }
   });
 });
+
+describe('CommonMark §6.2 / GFM §6.5 astral Unicode surrogate-pair prevChar in emStrong and del', () => {
+  it('passes full astral code points to emStrong/del across presets and custom tokenizers, and handles lone surrogates safely', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(m.parse('🚀**「新功能」**'), '<p>🚀<strong>「新功能」</strong></p>\n');
+      assert.strictEqual(m.parse('🔥**#1**'), '<p>🔥<strong>#1</strong></p>\n');
+      assert.strictEqual(m.parse('😀*!wow!*'), '<p>😀<em>!wow!</em></p>\n');
+      assert.strictEqual(m.parse('𠀀_foo_'), '<p>𠀀_foo_</p>\n');
+      assert.strictEqual(m.parse('𝐀_bar_'), '<p>𝐀_bar_</p>\n');
+      assert.strictEqual(m.parse('𠀀____foo____'), '<p>𠀀____foo____</p>\n');
+    }
+
+    // GFM & Breaks strikethrough after astral emoji
+    for (const m of [gfm, brk]) {
+      assert.strictEqual(m.parse('🚀~~(old)~~'), '<p>🚀<del>(old)</del></p>\n');
+      assert.strictEqual(m.parse('🚀~~「旧版」~~'), '<p>🚀<del>「旧版」</del></p>\n');
+    }
+    // CommonMark does not enable GFM strikethrough
+    assert.strictEqual(cm.parse('🚀~~(old)~~'), '<p>🚀~~(old)~~</p>\n');
+
+    // Pedantic receives full astral prevChar too (e.g. emoji symbol before _-em-_)
+    assert.strictEqual(ped.parse('🚀_-a-_'), '<p>🚀<em>-a-</em></p>\n');
+
+    // Lone surrogates never throw and do not falsely match Unicode punctuation or alphanumeric
+    assert.strictEqual(cm.parse('\uDE80**!a!**'), '<p>\uDE80**!a!**</p>\n');
+    assert.strictEqual(cm.parse('\uD83D**!a!**'), '<p>\uD83D**!a!**</p>\n');
+    assert.strictEqual(cm.parse('\uDC00_foo_'), '<p>\uDC00<em>foo</em></p>\n');
+
+    // Custom tokenizer.emStrong and tokenizer.del receive full surrogate-pair prevChar
+    const seen = [];
+    const mSpy = new Marked({
+      ...DEFAULT_GFM,
+      tokenizer: {
+        emStrong(src, maskedSrc, prevChar) {
+          if (src[0] === '*' || src[0] === '_') seen.push(['emStrong', src[0], prevChar]);
+          return false;
+        },
+        del(src, maskedSrc, prevChar) {
+          if (src[0] === '~') seen.push(['del', src[0], prevChar]);
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(mSpy.parse('🚀**#1** 𠀀_x_ 🚀~~(y)~~'), '<p>🚀<strong>#1</strong> 𠀀_x_ 🚀<del>(y)</del></p>\n');
+    assert.deepStrictEqual(seen, [['emStrong', '*', '🚀'], ['emStrong', '_', '𠀀'], ['emStrong', '_', 'x'], ['del', '~', '🚀']]);
+  });
+
+  it('stays strictly linear O(n) on adversarial astral-character delimiter inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated astral letter + long underscore run', n => '𠀀' + '_'.repeat(n) + 'a', 16000, 100],
+      ['repeated astral emoji + unclosed **!', n => '🚀**!'.repeat(n), 4000, 120],
+      ['repeated astral emoji + unclosed ~~(', n => '🚀~~('.repeat(n), 4000, 120],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});

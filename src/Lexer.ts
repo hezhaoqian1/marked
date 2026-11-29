@@ -17,6 +17,7 @@ import {
   canMatchTagAt,
   decodeNumericCharacterReferences,
   findClosingBackticks,
+  lastCodePoint,
   matchHtmlOrAutolinkLen,
   normalizeLabel,
   scanLinkSpans,
@@ -696,7 +697,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           break;
         }
         src = src.slice(raw.length);
-        const lc = raw.slice(-1);
+        const lc = lastCodePoint(raw, raw.length);
         if (lc !== '_') prevChar = lc; // Track prevChar before string of ____ started
         keepPrevChar = true;
       }
