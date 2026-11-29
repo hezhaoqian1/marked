@@ -49,6 +49,9 @@ const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
 // HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot
 const _htmlInterruptCore = `(?:</?(?:${_tag})(?:[ \\t]+|\\n|/?>|$)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`;
 const _heading = '#{1,6}(?:[ \\t\\n]|$)';
+// CommonMark §4.5: a backtick fence's info string cannot contain backticks, so
+// inline code spans like ```` ```foo``` ```` do not open a fenced code block.
+const _fenceOpen = '(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)';
 
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
@@ -128,7 +131,7 @@ export const other = {
   },
   nextBulletRegex: cachedIndentRegex('(?:[*+-]|\\d{1,9}[.)])((?:[ \t][^\\n]*)?(?:\\n|$))'),
   hrRegex,
-  fencesBeginRegex: cachedIndentRegex('(?:```|~~~)'),
+  fencesBeginRegex: cachedIndentRegex(_fenceOpen),
   // an ATX heading needs a space, tab, or end of line after the hashes, so lines
   // like `#tag` or `#\u00a0foo` do not end a list item; pedantic mode accepts them
   headingBeginRegex: cachedIndentRegex(_heading),
@@ -161,7 +164,6 @@ const createLheading = (tablePat: RegExp, tableVal: string | RegExp) => applyBlo
   other.listInterruptsParagraph, // only paragraph-interrupting lists can interrupt a setext heading
   'bull', bullet,
   'blockCode', /(?: {4}| {0,3}\t)/, // indented code can start a block but cannot interrupt a paragraph
-  /fences/g, / {0,3}(?:`{3,}|~{3,})/, // fenced code blocks can interrupt
   'hr', ` {0,3}(?:${_hrBody})(?:\\n+|$)`, // thematic break can interrupt (non-capturing)
   tablePat, tableVal,
 );
@@ -202,7 +204,7 @@ const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string
   'hr', hr,
   /heading/g, ' {0,3}' + _heading,
   /blockquote/g, blockquoteStart,
-  'fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)',
+  /fences/g, ' {0,3}' + _fenceOpen,
   'list', listInterrupt,
   /html/g, _htmlInterrupt, // blocks can be interrupted by html blocks of types (1) to (6)
   'i',

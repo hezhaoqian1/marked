@@ -2059,3 +2059,62 @@ describe('CommonMark §4.3 setext heading list-interruption and ASCII blank-line
     }
   });
 });
+
+describe('CommonMark §4.5 backtick code spans with backticks in info string do not interrupt setext headings or lists', () => {
+  it('treats triple/quad-backtick code spans as inline content across setext headings, lists, and blockquotes while preserving real fences', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm]) {
+      // Single-line and multi-line setext headings containing backtick code spans
+      assert.strictEqual(m.parse('```foo```\n==='), '<h1><code>foo</code></h1>\n');
+      assert.strictEqual(m.parse('````foo````\n---'), '<h2><code>foo</code></h2>\n');
+      assert.strictEqual(m.parse('Title\n```foo```\n==='), '<h1>Title\n<code>foo</code></h1>\n');
+      assert.strictEqual(m.parse('Title\n``` a ` b\n==='), '<h1>Title\n``` a ` b</h1>\n');
+
+      // Lazy list continuation onto backtick code spans and after list items starting with backtick code spans
+      assert.strictEqual(m.parse('- item\n```foo```'), '<ul>\n<li>item\n<code>foo</code></li>\n</ul>\n');
+      assert.strictEqual(m.parse('- item\n````foo````'), '<ul>\n<li>item\n<code>foo</code></li>\n</ul>\n');
+      assert.strictEqual(m.parse('1. ```foo``` bar\n  baz'), '<ol>\n<li><code>foo</code> bar\n  baz</li>\n</ol>\n');
+      assert.strictEqual(m.parse('1. ```foo```\n  [r]: /u\n\n[r]'), '<ol>\n<li><code>foo</code>\n  [r]: /u</li>\n</ol>\n<p>[r]</p>\n');
+      assert.strictEqual(m.parse('> para\n```foo```'), '<blockquote>\n<p>para\n<code>foo</code></p>\n</blockquote>\n');
+
+      // Real 3/4-backtick fences (no backtick in info string) and tilde fences with backticks still interrupt
+      assert.strictEqual(m.parse('Title\n```js\ncode\n```\n==='), '<p>Title</p>\n<pre><code class="language-js">code\n</code></pre>\n<p>===</p>\n');
+      assert.strictEqual(m.parse('- item\n````js\ncode\n````'), '<ul>\n<li>item</li>\n</ul>\n<pre><code class="language-js">code\n</code></pre>\n');
+      assert.strictEqual(m.parse('Title\n~~~a`b\ncode\n~~~'), '<p>Title</p>\n<pre><code class="language-a`b">code\n</code></pre>\n');
+    }
+
+    // Breaks and Pedantic presets
+    assert.strictEqual(brk.parse('Title\n```foo```\n==='), '<h1>Title<br><code>foo</code></h1>\n');
+    assert.strictEqual(ped.parse('- item\n```foo```'), '<ul>\n<li>item\n<code>foo</code></li>\n</ul>\n');
+
+    // Direct fencesBeginRegex(1..4) contract
+    const fbr = new Lexer().options.tokenizer.rules.other.fencesBeginRegex;
+    for (let i = 1; i <= 4; i++) {
+      assert.strictEqual(fbr(i).test('```foo```'), false);
+      assert.strictEqual(fbr(i).test('````foo````'), false);
+      assert.strictEqual(fbr(i).test('```js'), true);
+      assert.strictEqual(fbr(i).test('````js'), true);
+      assert.strictEqual(fbr(i).test('~~~a`b'), true);
+    }
+  });
+
+  it('stays strictly linear O(n) on adversarial long backtick runs before setext and lists', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['long backtick run with trailing backtick before setext', n => '`'.repeat(n) + 'a`\n===', 16000, 100],
+      ['list lazy line with long backtick run and trailing backtick', n => '- item\n' + '`'.repeat(n) + 'a`', 16000, 100],
+      ['long setext prefix with triple-backtick code span tail', n => 'a\n'.repeat(n) + '```foo```\n===', 8000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
