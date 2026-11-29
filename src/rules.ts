@@ -33,7 +33,7 @@ try {
 })();
 
 const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
-  + ' {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)'; // Align
+  + ' {0,3}((?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?)'; // Align
 
 const blockquoteStart = /^ {0,3}>/;
 const blockquoteSetextReplace2 = /^ {0,3}>[ \t]?/gm;
@@ -83,11 +83,11 @@ export const other = {
   hrefBrackets: /^<(.*)>$/,
   tableHeader: new RegExp(gfmTableHeader + '(?:\\n|$)'),
   tableDelimiter: /[:|]/,
-  tableAlignChars: /^\||\| *$/g,
+  tableAlignChars: /^\||\|[ \t]*$/g,
   tableRowBlankLine: /\n[ \t]*$/,
-  tableAlignRight: /^ *-+: *$/,
-  tableAlignCenter: /^ *:-+: *$/,
-  tableAlignLeft: /^ *:-+ *$/,
+  tableAlignRight: /^[ \t]*-+:[ \t]*$/,
+  tableAlignCenter: /^[ \t]*:-+:[ \t]*$/,
+  tableAlignLeft: /^[ \t]*:-+[ \t]*$/,
   startATag: /^<a /i,
   endATag: /^<\/a>/i,
   startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i,
@@ -168,7 +168,7 @@ const createLheading = (tablePat: RegExp, tableVal: string | RegExp) => edit(
   /html/g, _htmlInterrupt, // block html of types (1) to (6) can interrupt
 );
 const lheading = createLheading(/\|table/g, '');
-const lheadingGfm = createLheading(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/);
+const lheadingGfm = createLheading(/table/g, / {0,3}\|?(?:[:\- \t]*\|)+[\:\- \t]*\n/);
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
@@ -265,7 +265,7 @@ type BlockKeys = keyof typeof blockNormal;
  */
 
 const gfmTable = applyBlockInterrupts(
-  gfmTableHeader + '(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)', // Cells
+  gfmTableHeader + '(?:\\n((?:(?![ \\t]*\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)', // Cells
   ' {0,3}(?:[*+-]|1[.)])[ \\t]', // any bullet ends the table rows
   'code', '(?: {4}| {0,3}\t)[^\\n]',
 );

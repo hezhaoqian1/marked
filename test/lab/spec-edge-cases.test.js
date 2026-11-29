@@ -66,12 +66,12 @@ describe('spec & parser edge-case regression guards (Explorer B/C audit)', () =>
     );
   });
 
-  it('6. preserves GFM table trailing tab-only body row before final newline (Explorer C Bug #4)', () => {
+  it('6. terminates GFM table cleanly on tab-only blank lines without emitting phantom empty rows', () => {
     const gfm = new Marked(DEFAULT_GFM);
-    assert.strictEqual(
-      gfm.parse('| a | b |\n| - | - |\n| 1 | 2 |\n\t\n'),
-      '<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n<tr>\n<td></td>\n<td></td>\n</tr>\n</tbody></table>\n',
-    );
+    const expectedTable = '<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n';
+    assert.strictEqual(gfm.parse('| a | b |\n| - | - |\n| 1 | 2 |\n\t\n'), expectedTable);
+    assert.strictEqual(gfm.parse('| a | b |\n| - | - |\n| 1 | 2 |\n\t'), expectedTable);
+    assert.strictEqual(gfm.parse('| a | b |\n| - | - |\n| 1 | 2 |\n\t\nafter'), expectedTable + '<p>after</p>\n');
   });
 
   it('7. preserves Unicode whitespace semantics in reflink labels (Explorer C Bug #5)', () => {
@@ -1143,6 +1143,43 @@ describe('Retrospective quality audit #1 regression guards (O(n^2), re-entrancy,
     ];
     for (const [name, gen, n, maxMs] of payloads) {
       gfm.parse(gen(500));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
+
+describe('GFM §4.10 table tab-aligned delimiter rows, alignments, and tab blank-line termination', () => {
+  it('parses tab-aligned GFM tables, preserves AST align/rows, and isolates CommonMark/Pedantic', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const cm = new Marked(COMMONMARK);
+    const ped = new Marked(PEDANTIC);
+
+    const md = '| a | b | c |\n|\t:---\t|\t:---:\t|\t---:\t|\t\n| 1 | 2 | 3 |\n\t\nafter';
+    const toks = gfm.lexer(md);
+    assert.strictEqual(toks[0].type, 'table');
+    assert.deepStrictEqual(toks[0].align, ['left', 'center', 'right']);
+    assert.strictEqual(toks[0].rows.length, 1);
+    assert.strictEqual(toks.at(-1).type, 'paragraph');
+    assert.strictEqual(toks.at(-1).text, 'after');
+
+    assert.strictEqual(brk.parse(md), gfm.parse(md));
+    assert.ok(!cm.parse(md).includes('<table>'));
+    assert.ok(!ped.parse(md).includes('<table>'));
+  });
+
+  it('stays strictly linear O(n) on adversarial tab-heavy table-like non-table inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated tab-padded pipes failing at end', n => 'a | b\n' + '|\t---\t'.repeat(n) + 'x', 8000, 120],
+      ['repeated tab-only blank lines after table', n => '| a | b |\n| - | - |\n| 1 | 2 |\n' + '\t\n'.repeat(n) + 'end', 16000, 120],
+      ['repeated tab-delimited rejected table headers', n => ('a\n|\t---\t|\t---\t|\n').repeat(n), 4000, 150],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
       const t0 = performance.now();
       gfm.parse(gen(n));
       const dt = performance.now() - t0;
