@@ -119,17 +119,11 @@ export function splitCells(tableRow: string, count?: number): string[] {
 }
 
 /**
- * Remove trailing 'c's. Equivalent to str.replace(/c*$/, '').
- * /c*$/ is vulnerable to REDOS.
- *
- * @param str
- * @param c
- * @param invert Remove suffix of non-c chars instead. Default falsey.
+ * Remove trailing characters in `c`. Equivalent to str.replace(/[c]*$/, '') without ReDoS.
  */
-export function rtrim(str: string, c: string, invert?: boolean) {
+export function rtrim(str: string, c: string) {
   let end = str.length;
-  const code = c.charCodeAt(0);
-  while (end > 0 && (str.charCodeAt(end - 1) === code) !== !!invert) end--;
+  while (end > 0 && c.includes(str[end - 1])) end--;
   return end === str.length ? str : str.slice(0, end);
 }
 

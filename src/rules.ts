@@ -47,6 +47,7 @@ const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
   + '|tr|track|ul';
 // HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot
 const _htmlInterruptCore = `(?:</?(?:${_tag})(?:[ \\t]+|\\n|/?>|$)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`;
+const _heading = '#{1,6}(?:[ \\t\\n]|$)';
 
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
@@ -127,9 +128,9 @@ export const other = {
   nextBulletRegex: cachedIndentRegex('(?:[*+-]|\\d{1,9}[.)])((?:[ \t][^\\n]*)?(?:\\n|$))'),
   hrRegex,
   fencesBeginRegex: cachedIndentRegex('(?:```|~~~)'),
-  // an ATX heading needs a space (or the end of the line) after the hashes, so a line
-  // like `#tag` does not end a list item; pedantic mode accepts it as a heading
-  headingBeginRegex: cachedIndentRegex('#{1,6}(?:\\s|$)'),
+  // an ATX heading needs a space, tab, or end of line after the hashes, so lines
+  // like `#tag` or `#\u00a0foo` do not end a list item; pedantic mode accepts them
+  headingBeginRegex: cachedIndentRegex(_heading),
   pedanticHeadingBeginRegex: cachedIndentRegex('#'),
   // a list item ends where a paragraph would be interrupted, so this mirrors the
   // html start conditions in the paragraph rule below; type 7 is excluded there
@@ -147,7 +148,7 @@ const newline = /^(?:[ \t]*(?:\n|$))+/;
 const blockCode = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
 const fences = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
 const hr = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
-const heading = /^ {0,3}(#{1,6})(?=\s|$)(.*)(?:\n+|$)/;
+const heading = /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/;
 const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
 const _htmlInterrupt = ' {0,3}' + _htmlInterruptCore;
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
@@ -160,7 +161,7 @@ const createLheading = (tablePat: RegExp, tableVal: string | RegExp) => edit(
   /blockCode/g, /(?: {4}| {0,3}\t)/, // indented code can start a block but cannot interrupt a paragraph
   /fences/g, / {0,3}(?:`{3,}|~{3,})/, // fenced code blocks can interrupt
   /blockquote/g, / {0,3}>/, // blockquote can interrupt
-  /heading/g, / {0,3}#{1,6}(?:\s|$)/, // ATX heading can interrupt
+  /heading/g, ' {0,3}' + _heading, // ATX heading can interrupt
   /hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/, // thematic break can interrupt
   tablePat, tableVal,
   /html/g, _htmlInterrupt, // block html of types (1) to (6) can interrupt
@@ -203,7 +204,7 @@ const html = edit(
 const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string, ...extra: (string | RegExp)[]) => edit(
   s, ...extra,
   'hr', hr,
-  'heading', ' {0,3}#{1,6}(?:\\s|$)',
+  'heading', ' {0,3}' + _heading,
   'blockquote', ' {0,3}>',
   'fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)',
   'list', listInterrupt,

@@ -548,10 +548,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   heading(src: string): Tokens.Heading | undefined {
     const cap = this.rules.block.heading.exec(src);
     if (cap) {
-      let text = cap[2].trim();
-      if (this.rules.other.endingHash.test(text)) {
+      const ped = this.options.pedantic, ro = this.rules.other;
+      let text = ped ? cap[2].trim() : rtrim(cap[2].replace(ro.leadingSpaceTab, ''), ' \t');
+      if (ro.endingHash.test(text)) {
         const trimmed = rtrim(text, '#');
-        if (this.options.pedantic || !trimmed || this.rules.other.endingSpaceTabChar.test(trimmed)) text = trimmed.trim();
+        if (ped || !trimmed || ro.endingSpaceTabChar.test(trimmed)) text = ped ? trimmed.trim() : rtrim(trimmed, ' \t');
       }
       return {
         type: 'heading',

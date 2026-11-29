@@ -1542,3 +1542,67 @@ describe('CommonMark §4.6 case-insensitive, multi-line, and EOF HTML block inte
     }
   });
 });
+
+describe('CommonMark §4.2 ATX heading ASCII-only space/tab boundary', () => {
+  it('rejects Unicode/vertical whitespace as ATX delimiters and trims only ASCII spaces/tabs across CM, GFM, and Breaks while preserving Pedantic', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      // Non-ASCII / vertical whitespace after `#` does NOT open an ATX heading
+      for (const ws of ['\u00a0', '\u3000', '\u000b', '\u000c']) {
+        assert.strictEqual(m.parse(`#${ws}Heading`), `<p>#${ws}Heading</p>\n`);
+        assert.strictEqual(m.parse(`###${ws}`), `<p>###${ws}</p>\n`);
+        // Does not interrupt paragraphs, lists, blockquotes, or setext headings
+        assert.strictEqual(m.parse(`- a\n#${ws}b`), `<ul>\n<li>a${nl}#${ws}b</li>\n</ul>\n`);
+        assert.strictEqual(m.parse(`> a\n#${ws}b`), `<blockquote>\n<p>a${nl}#${ws}b</p>\n</blockquote>\n`);
+        assert.strictEqual(m.parse(`a\n#${ws}b\n---`), `<h2>a${nl}#${ws}b</h2>\n`);
+        // Inner/trailing Unicode or vertical whitespace is preserved, and blocks closing-hash stripping
+        assert.strictEqual(m.parse(`# ${ws}foo${ws}`), `<h1>${ws}foo${ws}</h1>\n`);
+        assert.strictEqual(m.parse(`# foo ###${ws}`), `<h1>foo ###${ws}</h1>\n`);
+        assert.strictEqual(m.parse(`# ###${ws}`), `<h1>###${ws}</h1>\n`);
+        assert.strictEqual(m.parse(`# foo${ws}###`), `<h1>foo${ws}###</h1>\n`);
+      }
+
+      // ASCII space, tab, EOL, and EOF still open headings and strip closing `#`s
+      assert.strictEqual(m.parse('#\tfoo\t###\t '), '<h1>foo</h1>\n');
+      assert.strictEqual(m.parse('# \u00a0 ###'), '<h1>\u00a0</h1>\n');
+      assert.strictEqual(m.parse('#'), '<h1></h1>\n');
+      assert.strictEqual(m.parse('#\nfoo'), '<h1></h1>\n<p>foo</p>\n');
+      assert.strictEqual(m.parse('para\n#\nfoo'), '<p>para</p>\n<h1></h1>\n<p>foo</p>\n');
+    }
+
+    // GFM table is NOT interrupted by `#\u00a0b` or `#\u3000b`
+    assert.deepStrictEqual(
+      gfm.lexer('| a | b |\n| - | - |\n| 1 | 2 |\n#\u00a0b').map(t => t.type),
+      ['table'],
+    );
+    // AST heading.text preserves leading/trailing NBSP/ideographic space
+    const hTok = cm.lexer('# \u00a0foo\u00a0')[0];
+    assert.strictEqual(hTok.type, 'heading');
+    assert.strictEqual(hTok.text, '\u00a0foo\u00a0');
+
+    // Pedantic mode stays unaffected (accepts `#\u00a0Heading` and uses `.trim()`)
+    assert.strictEqual(ped.parse('#\u00a0Heading'), '<h1>Heading</h1>\n');
+    assert.strictEqual(ped.parse('# foo ###\u00a0'), '<h1>foo</h1>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial space/tab/hash-heavy ATX headings', () => {
+    const cm = new Marked(COMMONMARK);
+    const payloads = [
+      ['alternating space/tab trailing heading', n => '# a' + ' \t'.repeat(n) + '\n', 16000, 100],
+      ['alternating space/tab before closing hashes', n => '# a' + ' \t'.repeat(n) + '###' + ' \t'.repeat(n), 16000, 100],
+      ['repeated NBSP hash lines in paragraph', n => 'p\n' + '#\u00a0x\n'.repeat(n), 16000, 150],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      cm.parse(gen(200));
+      const t0 = performance.now();
+      cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});

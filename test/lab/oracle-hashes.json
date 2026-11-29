@@ -147,12 +147,12 @@
   "fuzz": {
     "gfm": {
       "docCount": 500,
-      "totalOutputBytes": 776775,
-      "overallSha256": "6b8fa151a886d2e1922e15146bdb15270e61eb9baf69391c30911d28ab881338",
+      "totalOutputBytes": 776781,
+      "overallSha256": "a78e2199ce8376f8334610ee5f2e389d8fe15833a8531604b231134766296a2f",
       "buckets": {
         "docs-0-49": {
-          "outputBytes": 95374,
-          "sha256": "18e9abe945e0a9965463c74e628600d5de29c1c9fe428de29798c38d3844b6f2"
+          "outputBytes": 95380,
+          "sha256": "4c828df5173ebcf47d5815f851d529e14cbc5be8da43f52eda152d989686e4ef"
         },
         "docs-50-99": {
           "outputBytes": 110394,
@@ -194,12 +194,12 @@
     },
     "commonmark": {
       "docCount": 500,
-      "totalOutputBytes": 692876,
-      "overallSha256": "4b25168ebafa3ea3192a56c3b5fd4ae120fb9a8b294e665a50dd6d955887c9f1",
+      "totalOutputBytes": 692882,
+      "overallSha256": "db72bd12c895b1084d6253be0a7cc96ce556bb3bbc2e297cfcfe5652dd768901",
       "buckets": {
         "docs-0-49": {
-          "outputBytes": 84620,
-          "sha256": "c174df7c5770e1f842f2ad60dd2cdf031f4cd13d523dcd9855ea98e95f43d0c2"
+          "outputBytes": 84626,
+          "sha256": "4a8dfc0d37aaa9b01502ad0ee8b816d4bff2e4bfe12b891b5fe70d9fdd861d10"
         },
         "docs-50-99": {
           "outputBytes": 98254,
@@ -241,12 +241,12 @@
     },
     "breaks": {
       "docCount": 500,
-      "totalOutputBytes": 780007,
-      "overallSha256": "31e00da6463052484aa0f1ba79f6f3f12787dfc43e51aaad6f9570510e0abc94",
+      "totalOutputBytes": 780013,
+      "overallSha256": "46f531840456fac53b90f1bf4b3f1850488bb12c06c44871a1e68c3256322ca2",
       "buckets": {
         "docs-0-49": {
-          "outputBytes": 95693,
-          "sha256": "c223ee7277b76c0330806da3be569f875ed267bf61abe321dd2b38ed374adebc"
+          "outputBytes": 95699,
+          "sha256": "33a853b5b77f48e509d8c083999fd07580301dda9d56440825bacc96efb3d56c"
         },
         "docs-50-99": {
           "outputBytes": 110794,
