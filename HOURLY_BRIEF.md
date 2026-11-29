@@ -1,17 +1,17 @@
-# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 16 落地 `8cb93a4` · 尖括号 URI 自动链接字符集对齐)
+# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 17 落地 `2a77997` · 尖括号邮箱自动链接单段域名支持)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **用户可感知边缘场景 Round 16 — CommonMark 0.31.2 §6.5 / §2.1 尖括号 URI 自动链接非 ASCII 空白与 DEL 边界修复已落地（`8cb93a4`，#57）**：
-  - **修复问题**：CommonMark 0.31.2 §6.5 与 §2.1 规定尖括号绝对 URI 自动链接（`<scheme:...>`）仅排除 ASCII 控制字符（`U+0000–U+001F` 与 `U+007F` DEL）、ASCII 空格（`U+0020`）、`<` 和 `>`。此前 `autolink`（`src/rules.ts:422`）使用了 `[^\s\x00-\x1f<>]*`，导致含不间断空格 `\u00a0` 或中文全角空格 `\u3000` 的尖括号链接（如 `<https://example.com/a\u00a0b>`、`<https://example.com/路径　测试>`、`<mailto:user@example.com?subject=a\u00a0b>`）在 CommonMark 下退化为普通文本，在默认 GFM 模式下更会被拆成字面量 `&lt;` / `&gt;` 包裹的截断链接，且破坏强调/删除线/链接括号优先级（`*<...*>`、`~~<...~~>`、`![<...]>](/u)`），同时误接受 `U+007F`（DEL）。
-  - **极简改动（仅 `src/rules.ts:422` 1 行，且体积反降 `-2 B` gz）**：
-    - 将 `autolink` 字符类改为 `[^\x00-\x20\x7f<>]*`，与 Round 15 的 `def`（`src/rules.ts:177`）及 `_bareHrefChar`（`src/rules.ts:453`）完全统一；`Tokenizer.autolink`、`matchHtmlOrAutolinkLen`、`scanLinkSpans`、`#maskBlocks` 与 `cleanUrl` 自动复用生效。
-  - **测试与审计**：新增 `test/specs/new/autolink_uri_non_ascii_whitespace.{md,html}`（10 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 16（4 预设、GFM 删除线/引用链接优先级、ASCII 空白/控制字符含 DEL 拒绝、AST `link` token 及 2 组 `N=16,000` O(n) 测试）；`recheck --safe` **`inline.normal.autolink` & `inline.gfm.autolink` 2/2 `// safe`**；`oracle-hashes.json` **零改动**（0/2,028 差异）；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
+- **用户可感知边缘场景 Round 17 — CommonMark 0.31.2 §6.5 尖括号邮箱自动链接单段域名支持已落地（`2a77997`，#59）**：
+  - **修复问题**：CommonMark 0.31.2 §6.5 规范邮箱自动链接正则采用 `(?:\.label)*`（零或多个 `.label` 段），`<foo@localhost>`、`<root@intranet>`、`<admin@dev-box>`、`<a@b>` 等内网/本地单段域名邮箱均属合法邮箱自动链接（`commonmark.js` 与 `markdown-it` 均渲染为 `mailto:` 链接）。此前 `autolink`（`src/rules.ts:424`）误用 `+` 强制要求至少包含一个 `.`，导致单段域名邮箱全部退化为字面量 `&lt;foo@localhost&gt;`，同时在字面量 `>` 前残留了一段永远为真的无效前瞻 `(?![-_])`。
+  - **极简改动（仅 `src/rules.ts:424` 1 行，且体积再降 `-8 B` raw / `-5 B` gz）**：
+    - 将 `email` 规则改为 `(?:\.label)*` 并移除 `>` 前无效的 `(?![-_])`，与 CommonMark 0.31.2 §6.5 规范正则逐字符一致；GFM 裸邮箱 `gfmUrl`（`src/rules.ts:555`）保持不动，确保裸写 `foo@localhost` 仍不误触发自动链接；下游 `matchHtmlOrAutolinkLen`、`scanLinkSpans` 与 `#maskBlocks` 自动保持强调/删除线/图片 alt 优先级（`*<foo*bar@localhost>`、`_..._`、`~~<foo~bar@localhost>`、`![<foo@localhost>](/u)`）。
+  - **测试与审计**：新增 `test/specs/new/autolink_email_single_label_domain.{md,html}`（18 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 17（4 预设、63/64 字符 DNS 标签长度边界、8 类非法主机拒绝、裸 GFM 不误链、分隔符与图片优先级、AST `link` token 及 2 组 `N=16,000` O(n) 测试）；`recheck --safe` **`inline.normal.autolink` & `inline.gfm.autolink` 2/2 `// safe`**；`oracle-hashes.json` **零改动**（0/2,028 差异）；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
   - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,647 B` raw（`-8,446 B` / `-11.88%` vs 基线） / `23,590 B` gz（`gz9 23,573 B`，较 Round 15 反降 `-2 B` gz，`+9.97%`，距 `23,596 B` 硬上限余量 `+6 B`）**；UMD `63,527 B` raw / `23,997 B` gz。
-    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.52×`** / CM **`1.37×`** · `prose` GFM **`3.15×`** / CM **`2.69×`** · `list` **`1.50×`/`1.32×`** · `table` **`1.19×`/`1.42×`** · `inline` **`1.15×`/`1.03×`**。
-    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`1.38×`/`1.44×`** · `comment-5kb` **`1.30×`/`1.41×`** · `readme-20kb` **`1.01×`/`0.98×`** · 5 进程冷启动 1 KB **`40.70 vs 48.71 ms` (`0.84×`，提速 16%，Import `19.23 vs 24.17 ms`)**（快于 `commonmark.js 53.04 ms`、`markdown-it 78.74 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2087/2087** · Unit **275/276** · Lab **116/116**（Oracle 6/6 0 差异、Extensions 19/19、Edge-cases 60/60、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,639 B` raw（`-8,454 B` / `-11.89%` vs 基线） / `23,585 B` gz（`gz9 23,568 B`，较 Round 16 再降 `-5 B` gz，`+9.95%`，距 `23,596 B` 硬上限余量 `+11 B`）**；UMD `63,519 B` raw / `23,992 B` gz。
+    - **大文档 1 MB（交替对比基线，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.29×`** / CM **`1.40×`** · `prose` GFM **`3.59×`** / CM **`2.62×`** · `list` **`1.41×`/`1.09×`** · `table` **`1.19×`/`1.52×`** · `inline` **`1.15×`/`0.97×`**。
+    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`1.29×`/`1.35×`** · `comment-5kb` **`1.11×`/`0.96×`** · `readme-20kb` **`0.91×`/`1.51×`** · 5 进程冷启动 1 KB **`37.47 vs 47.25 ms` (`0.79×`，提速 21%，Import `17.62 vs 23.09 ms`)**（显著快于 `commonmark.js 63.04 ms`、`markdown-it 102.34 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2089/2089** · Unit **275/276** · Lab **118/118**（Oracle 6/6 0 差异、Extensions 19/19、Edge-cases 62/62、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 59 LINEAR）**。
 - **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
@@ -29,9 +29,10 @@
   - **Round 13 (`ac71291`, #51)**：CommonMark 0.31.2 §6.6 内联 HTML 声明规范化（`-2 B` gz，`recheck` 2/2 safe，`880cf4fd` APPROVE）。
   - **Round 14 (`eea056a`, #53)**：CommonMark 0.31.2 §5.2 前导零 `0{0,8}1[.)]` 有序列表打断段落/列表/表格修复（`recheck` 4/4 safe，`880cf4fd` APPROVE）。
   - **Round 15 (`c0b7ebe`, #55)**：CommonMark 0.31.2 §4.7 / §6.3 链接引用定义与行内链接裸目标 `[\x00-\x20\x7f]` 对齐修复（`recheck` 2/2 safe，`880cf4fd` APPROVE）。
-  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+6 B` gzip 余量，优先评估 CommonMark §4.3 Setext 标题仅修剪 ASCII `[ \t]`（复用 Round 12 的 `ro.leadingSpaceTab` + `rtrim(..., ' \t')`）或 §4.7 `normalizeLabel` 非 ASCII 空白保留；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-29 19:35 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `8cb93a4` + docs sync; **0 dirty/untracked files**; 43 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2087/2087 specs · 6/6 oracle · 19/19 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-5682`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **Round 16 (`8cb93a4`, #57)**：CommonMark 0.31.2 §6.5 / §2.1 尖括号 URI 自动链接非 ASCII 空白与 DEL 边界修复（`-2 B` gz，`recheck` 2/2 safe，`880cf4fd` APPROVE）。
+  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+11 B` gzip 余量，优先评估 CommonMark §6.3 行内链接目标仅按 ASCII `[ \t\n]` 修剪（修复 `[a](/foo\u00a0)`、`[a](/路径\u3000)` 尾部非 ASCII 空白被 `.trim()` 误删，与 `def` 统一）、§4.3 Setext 标题 ASCII `[ \t]` 修剪或 §4.7 `normalizeLabel` 非 ASCII 空白保留；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
+- **Updated**: `2026-11-29 20:02 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `2a77997` + docs sync; **0 dirty/untracked files**; 45 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2089/2089 specs · 6/6 oracle · 19/19 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-5682`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -110,8 +111,8 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 16（`8cb93a4`，尖括号 URI 自动链接非 ASCII 空白与 DEL 边界对齐）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-5682`。
-- **推送本地已验证提交到 `github`**（43 笔本地提交，`7d7facd`..最新提交）：
+  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 17（`2a77997`，尖括号邮箱自动链接单段域名支持）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-5682`。
+- **推送本地已验证提交到 `github`**（45 笔本地提交，`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
