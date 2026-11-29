@@ -372,7 +372,7 @@ describe('D12 Anti-Faking Surprise Audit #2 regression guards', () => {
 });
 
 describe('D17 Surprise Audit #3 regression guards', () => {
-  it('Audit #3 Blocking #2: keeps uppercase HTML tags inside blockquote while lowercase interrupts across all 4 presets', () => {
+  it('Audit #3 Blocking #2 (updated in Round 11 for §4.6): interrupts blockquote on both uppercase and lowercase Type 1-6 HTML tags while keeping Type 7 inside across all 4 presets', () => {
     const presets = [
       ['gfm', DEFAULT_GFM],
       ['commonmark', COMMONMARK],
@@ -381,17 +381,16 @@ describe('D17 Surprise Audit #3 regression guards', () => {
     ];
     for (const [label, opts] of presets) {
       const m = new Marked(opts);
-      for (const tag of ['<DIV>', '<P>', '<SCRIPT>', '<HR>']) {
+      for (const tag of ['<DIV>', '<P>', '<SCRIPT>', '<HR>', '<div>']) {
         assert.strictEqual(
           m.parse('> a\n' + tag),
-          '<blockquote>\n<p>a</p>\n' + tag + '</blockquote>\n',
-          label + ': uppercase ' + tag + ' must not interrupt blockquote',
+          '<blockquote>\n<p>a</p>\n</blockquote>\n' + tag,
+          label + ': Type 1-6 ' + tag + ' must interrupt blockquote',
         );
       }
-      assert.strictEqual(
-        m.parse('> a\n<div>'),
-        '<blockquote>\n<p>a</p>\n</blockquote>\n<div>',
-        label + ': lowercase <div> must interrupt blockquote',
+      assert.ok(
+        !m.parse('> a\n<SPAN>x</SPAN>').includes('</blockquote>\n<SPAN>'),
+        label + ': Type 7 <SPAN> must not interrupt blockquote',
       );
     }
   });
@@ -1436,6 +1435,108 @@ describe('CommonMark §4.6 HTML Block Type 7 single-line closing tag boundary', 
       cm.parse(gen(200));
       const t0 = performance.now();
       cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
+
+describe('CommonMark §4.6 case-insensitive, multi-line, and EOF HTML block interruption', () => {
+  it('interrupts paragraphs, tables, blockquotes, and setext headings on uppercase/multi-line/EOF Type 1-6 HTML blocks', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+
+    for (const m of [cm, gfm, brk]) {
+      // Uppercase/mixed-case Type 1 & Type 6 interrupt paragraphs (preserving raw content inside SCRIPT/PRE/STYLE)
+      assert.strictEqual(m.parse('Hello\n<DIV>\nfoo\n</DIV>'), '<p>Hello</p>\n<DIV>\nfoo\n</DIV>');
+      assert.strictEqual(m.parse('Hello\n<Details>\n<summary>Hi</summary>\n</Details>'), '<p>Hello</p>\n<Details>\n<summary>Hi</summary>\n</Details>');
+      assert.strictEqual(m.parse('Hello\n<SCRIPT>a * b * c</SCRIPT>'), '<p>Hello</p>\n<SCRIPT>a * b * c</SCRIPT>');
+      assert.strictEqual(m.parse('Hello\n<PRE>\n*no em*\n</PRE>'), '<p>Hello</p>\n<PRE>\n*no em*\n</PRE>');
+      assert.strictEqual(m.parse('Hello\n<Style>/* a */ /* b */</Style>'), '<p>Hello</p>\n<Style>/* a */ /* b */</Style>');
+      assert.strictEqual(m.parse('Hello\n<TEXTAREA>*no em*</TEXTAREA>'), '<p>Hello</p>\n<TEXTAREA>*no em*</TEXTAREA>');
+
+      // Multi-line Type 6 opening/closing tags interrupt paragraphs and blockquotes
+      assert.strictEqual(m.parse('Hello\n<div\n>foo</div>'), '<p>Hello</p>\n<div\n>foo</div>');
+      assert.strictEqual(m.parse('Hello\n</div\n>foo'), '<p>Hello</p>\n</div\n>foo');
+      assert.strictEqual(m.parse('Hello\n<DIV\n>foo</DIV>'), '<p>Hello</p>\n<DIV\n>foo</DIV>');
+      assert.strictEqual(m.parse('> Hello\n<DIV>\nfoo\n</DIV>'), '<blockquote>\n<p>Hello</p>\n</blockquote>\n<DIV>\nfoo\n</DIV>');
+      assert.strictEqual(m.parse('> Hello\n<div\n>foo</div>'), '<blockquote>\n<p>Hello</p>\n</blockquote>\n<div\n>foo</div>');
+
+      // EOF without trailing newline for Type 1 and Type 6
+      assert.strictEqual(m.parse('<pre'), '<pre');
+      assert.strictEqual(m.parse('<PRE'), '<PRE');
+      assert.strictEqual(m.parse('<script'), '<script');
+      assert.strictEqual(m.parse('<STYLE'), '<STYLE');
+      assert.strictEqual(m.parse('<textarea'), '<textarea');
+      assert.strictEqual(m.parse('Hello\n<div'), '<p>Hello</p>\n<div');
+      assert.strictEqual(m.parse('Hello\n</div'), '<p>Hello</p>\n</div');
+      assert.strictEqual(m.parse('Hello\n<DIV'), '<p>Hello</p>\n<DIV');
+      assert.strictEqual(m.parse('Hello\n<pre'), '<p>Hello</p>\n<pre');
+      assert.strictEqual(m.parse('> Hello\n<div'), '<blockquote>\n<p>Hello</p>\n</blockquote>\n<div');
+      assert.strictEqual(m.parse('> Hello\n<pre'), '<blockquote>\n<p>Hello</p>\n</blockquote>\n<pre');
+
+      // Setext heading interrupted by uppercase HTML block
+      assert.strictEqual(m.parse('Hello\n<DIV>\n---'), '<p>Hello</p>\n<DIV>\n---');
+      assert.strictEqual(m.parse('a\n<PRE>\nb\n---'), '<p>a</p>\n<PRE>\nb\n---');
+
+      // Type 7, 4-space indent, and prefix non-matches do NOT interrupt
+      assert.ok(!m.parse('Hello\n<SPAN>*em*</SPAN>').includes('</p>\n<SPAN>'));
+      assert.ok(!m.parse('Hello\n<DIVX>*em*</DIVX>').includes('</p>\n<DIVX>'));
+      assert.ok(!m.parse('Hello\n<PREFIX>*em*</PREFIX>').includes('</p>\n<PREFIX>'));
+    }
+
+    // GFM table terminated cleanly by uppercase HTML block (not swallowed as table row)
+    assert.strictEqual(
+      gfm.parse('| a | b |\n| - | - |\n| 1 | 2 |\n<DIV>after</DIV>'),
+      '<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<DIV>after</DIV>',
+    );
+    assert.deepStrictEqual(
+      gfm.lexer('| a | b |\n| - | - |\n| 1 | 2 |\n<DIV>after</DIV>').map(t => t.type),
+      ['table', 'html'],
+    );
+    assert.deepStrictEqual(
+      cm.lexer('Hello\n<div\n>x</div>').map(t => t.type),
+      ['paragraph', 'html'],
+    );
+
+    // Blockquote fast-path (`stockBq`) matches fallback `block.blockquote` regex identically
+    for (const md of ['> Hello\n<DIV>\nfoo\n</DIV>', '> Hello\n<div\n>foo</div>', '> Hello\n<div', '> Hello\n<SPAN>stay</SPAN>']) {
+      const lxSlow = new Lexer(COMMONMARK);
+      const origBq = lxSlow.options.tokenizer.rules.block.blockquote;
+      lxSlow.options.tokenizer.rules.block.blockquote = new RegExp(origBq.source, origBq.flags);
+      assert.strictEqual(cm.parser(lxSlow.lex(md)), cm.parse(md), `stockBq vs regex mismatch for ${JSON.stringify(md)}`);
+    }
+
+    // Pedantic fast-path matches `origPedanticParagraph` regex identically on uppercase HTML before setext
+    const ped = new Marked(PEDANTIC);
+    const pedSlow = new Marked({
+      ...PEDANTIC,
+      tokenizer: {
+        paragraph(src) {
+          const cap = this.rules.block.paragraph.exec(src);
+          if (cap) return { type: 'paragraph', raw: cap[0], text: cap[1], tokens: this.lexer.inline(cap[1]) };
+        },
+      },
+    });
+    for (const md of ['a\n<DIV>\nb\n---', 'a\nx\n<DIV>\nb\n---', 'a\n<PRE>\nb\n---', 'a\n<div>\nb\n---']) {
+      assert.strictEqual(ped.parse(md), pedSlow.parse(md), `pedantic fast/slow mismatch for ${JSON.stringify(md)}`);
+    }
+  });
+
+  it('stays strictly linear O(n) on adversarial uppercase/EOF HTML interruption inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const ped = new Marked(PEDANTIC);
+    const payloads = [
+      ['repeated uppercase <DIVX> non-interrupting lines', n => 'p\n' + '<DIVX>a</DIVX>\n'.repeat(n), gfm, 16000, 150],
+      ['repeated uppercase <DIV> blocks after paragraphs', n => 'p\n<DIV>x</DIV>\n\n'.repeat(n), gfm, 4000, 150],
+      ['blockquote lazy uppercase non-interrupting lines', n => '> a\n' + '<SPAN>x</SPAN>\n'.repeat(n), gfm, 8000, 150],
+      ['pedantic paragraph-lheading recheck witness', n => '<' + '*\nX'.repeat(n) + '\r', ped, 8000, 100],
+    ];
+    for (const [name, gen, engine, n, maxMs] of payloads) {
+      engine.parse(gen(200));
+      const t0 = performance.now();
+      engine.parse(gen(n));
       const dt = performance.now() - t0;
       assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
     }

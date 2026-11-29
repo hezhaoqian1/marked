@@ -66,7 +66,7 @@ function getLhSep(r: RegExp): RegExp {
   const k = r === origLheadingGfm ? 1 : 0;
   return lhSep[k] || (lhSep[k] = new RegExp(
     '[\\r\\u2028\\u2029]|\\n(?=' + r.source.slice(r.source.indexOf('\\n(?!') + 5, r.source.indexOf('))+?)')) + ')',
-    'g',
+    'gi',
   ));
 }
 
@@ -407,7 +407,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           if (pedEnd > pos) {
             let end = pedEnd, q = fullSrc.indexOf('\n', pos) + 1;
             if (q > 0 && q < end) {
-              const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
+              const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'yi');
               while (q > 0 && q < end) {
                 const hit = hasSetext(q, origLheading);
                 if (nextSetext === Infinity) break;

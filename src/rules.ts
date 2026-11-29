@@ -45,6 +45,8 @@ const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
   + '|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option'
   + '|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title'
   + '|tr|track|ul';
+// HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot
+const _htmlInterruptCore = `(?:</?(?:${_tag})(?:[ \\t]+|\\n|/?>|$)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`;
 
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
@@ -131,7 +133,7 @@ export const other = {
   pedanticHeadingBeginRegex: cachedIndentRegex('#'),
   // a list item ends where a paragraph would be interrupted, so this mirrors the
   // html start conditions in the paragraph rule below; type 7 is excluded there
-  htmlBeginRegex: cachedIndentRegex(`(?:</?(?:${_tag})(?:[ \\t]+|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, 'i'),
+  htmlBeginRegex: cachedIndentRegex(_htmlInterruptCore, 'i'),
   blockquoteBeginRegex: cachedIndentRegex('>'),
   // list item and blockquote markers that open nested blocks at the start of a line, as in `- > # heading`
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
@@ -147,11 +149,7 @@ const fences = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\
 const hr = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
 const heading = /^ {0,3}(#{1,6})(?=\s|$)(.*)(?:\n+|$)/;
 const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
-// HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot
-const _htmlInterrupt = edit(
-  ' {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)',
-  'tag', _tag,
-);
+const _htmlInterrupt = ' {0,3}' + _htmlInterruptCore;
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
@@ -166,6 +164,7 @@ const createLheading = (tablePat: RegExp, tableVal: string | RegExp) => edit(
   /hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/, // thematic break can interrupt
   tablePat, tableVal,
   /html/g, _htmlInterrupt, // block html of types (1) to (6) can interrupt
+  'i',
 );
 const lheading = createLheading(/\|table/g, '');
 const lheadingGfm = createLheading(/table/g, / {0,3}\|?(?:[:\- \t]*\|)+[\:\- \t]*\n/);
@@ -186,7 +185,7 @@ const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/, /bull/g, bullet);
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
 const html = edit(
   '^ {0,3}(?:' // optional indentation
-  + '<(script|pre|style|textarea)[\\s>][\\s\\S]*?(?:</\\1>[^\\n]*\\n*|$)' // (1)
+  + '<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</\\1>[^\\n]*\\n*|$)' // (1)
   + '|comment[^\\n]*(\\n+|$)' // (2)
   + '|<\\?[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)' // (3)
   + '|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
@@ -209,6 +208,7 @@ const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string
   'fences', ' {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)',
   'list', listInterrupt,
   'html', _htmlInterrupt, // blocks can be interrupted by html blocks of types (1) to (6)
+  'i',
 );
 
 const createParagraph = (listInterrupt: RegExp, tableInterrupt?: RegExp) => applyBlockInterrupts(
@@ -236,6 +236,7 @@ const blockquote = edit(
   'first', edit(blockquoteLine, 'blank', /[ \t]*(?:\n|$)| {4}/),
   'next', edit(blockquoteLine, 'blank', /[ \t]*(?:\n|$)/),
   /paragraph/g, blockquoteParagraph,
+  'i',
 );
 
 /**
@@ -288,6 +289,7 @@ const pedanticParagraph = edit(
   'blockquote', ' {0,3}>',
   '|fences|list|html|table', '',
   'lheading', lheading, // last, so the replacements above do not match inside it
+  'i',
 );
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
@@ -607,7 +609,6 @@ export {
   lheading as origLheading,
   lheadingGfm as origLheadingGfm,
   gfmTable as origTable,
-  _htmlInterrupt as origHtmlInterrupt,
   pedanticParagraph as origPedanticParagraph,
   blockquoteStart as origBlockquoteStart,
   blockquoteSetextReplace2 as origBlockquoteSetextReplace2,

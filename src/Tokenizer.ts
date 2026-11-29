@@ -20,7 +20,6 @@ import {
   origBlockquoteStart,
   origHr,
   origHrRegex,
-  origHtmlInterrupt,
   origList,
   origNestedBlockMarker,
   origPedanticLink,
@@ -34,7 +33,6 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 const PED_LINE_BREAK_RE = /[\n\r\u2028\u2029]/g;
 const BQ_STRIP_ONE = /^ {0,3}> ?/;
 const TBL_L2 = / {0,3}[|:-]/y;
-let htmlInterruptY: RegExp | undefined;
 let pedLabelOpen: RegExp | undefined;
 
 type LinePuller = (index: number) => boolean;
@@ -342,7 +340,7 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockH
           ? ro.blockquoteListItemStart.test(line)
           : c === 96 || c === 126
             ? ro.blockquoteFenceOpen.test(line)
-            : c === 60 && (((htmlInterruptY ??= new RegExp(origHtmlInterrupt.source, 'y')).lastIndex = 0), htmlInterruptY.test(hasNewline ? line + '\n' : line));
+            : c === 60 && ro.htmlBeginRegex(4).test(line);
 }
 
 function stripNestedBlockMarkers(line: string, lm: ListMatchers, rules: Rules): string {
