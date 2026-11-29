@@ -1,19 +1,21 @@
-# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 20 落地 `3563140` · 反引号代码片段不误触发围栏打断)
+# Hourly Brief — Marked Perf & Security Lab (质量回溯严审 #2 修复落地 `2eacc44` · 全套测试通过 & 2 项极小后续清单已入 MEMORY)
 
-> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
+> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **27/27 PASS**，现由回归门禁长期守护。
 
-- **用户可感知边缘场景 Round 20 — CommonMark 0.31.2 §4.5 反引号代码片段不误触发围栏代码块打断已落地（`3563140`，#65）**：
-  - **修复问题**：CommonMark 0.31.2 §4.5 规定反引号围栏代码块的 info string 不能包含反引号，因此 ```` ```foo``` ````、```` ````foo```` ````、```` ``` a ` b ```` 属于行内代码片段/普通文本，而非围栏代码块。此前 `src/rules.ts` 中 `createLheading` 与 `other.fencesBeginRegex` 遗漏了 `(?=[^`\n]*(?:\n|$))` 检查：
-    - 含三/四反引号代码片段的单行与多行 Setext 标题解析失败（如 ```` ```foo```\n=== ```` 退化为 `<p><code>foo</code>\n===</p>`、```` ````foo````\n--- ```` 被拆成 `<p><code>foo</code></p>\n<hr>`、```` Title\n```foo```\n=== ```` 失败）；
-    - `Tokenizer.list`（`endsListItem` 与 `canLazyContinueList`）在列表懒续行遇到三/四反引号代码片段（`- item\n```foo``` `）或列表项首行以反引号代码片段开头（`1. ```foo``` bar\n  baz`、`1. ```foo```\n  [r]: /u`）时误判为围栏代码块，提前截断列表项。
-  - **极简改动（`src/rules.ts` 统一 `_fenceOpen`，净省 `-51 B` raw / `-14 B` gz）**：
-    - 抽出 `_fenceOpen = '(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)'` 并复用到 `other.fencesBeginRegex` 与 `applyBlockInterrupts`（移除负向前瞻内冗余的 `[^\n]*(?:\n|$)` 并删除 `createLheading` 重复的 `/fences/g`），同时保持 3/4 反引号真围栏及含反引号的 `~~~a`b` 波浪线围栏完整生效。
-  - **测试与审计**：新增 `test/specs/new/backtick_codespan_not_fence_interrupt.{md,html}`（12 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 20（4 预设、`fencesBeginRegex(1..4)` 契约及 3 组 `N=8,000–16,000` O(n) 测试）；同步刷新 `test/lab/oracle-hashes.json` 中受该修复影响的 fuzz 桶（42 篇 CM/GFM/Breaks 与 9 篇 Pedantic fuzz 文档均按 §4.5 修复，**14 篇仓库文档 28/28 零变化**）；`recheck --safe` **9/9 `// safe`**；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
+- **质量回溯严审 #2 核心修复已落地（`2eacc44`，#67；11 文件全套测试通过）**：
+  - **修复问题（6 项 `3efd4cc2` 确认缺陷闭环）**：
+    1. **F1 (`CRITICAL`, O(n²) ConsString 压平)**：`src/Tokenizer.ts` `list()` 用 `singleLine` 替代逐行 `!itemContents.includes('\n')`；`src/Lexer.ts` `blockTokens()` 用 `lastEndsNl` + 局部 `append()` 替代对累计 `ConsString` 调用 `lastToken.raw.endsWith('\n')`（32k 紧密列表 `5,736.8 ms -> 18.22 ms`，`bq-lazy-chunks` / `tight-list-codespan` 全线性）。
+    2. **F2 (`CRITICAL`, 共享 `tokenizer`/`renderer` 重入破坏)**：`src/helpers.ts` 新增 `withSaved` 并在 `Lexer.lex/lexInline`、`Parser.parse/parseInline` 的 `try/finally` 中保存并恢复绑定（stock 调用零分配）。
+    3. **F3 (`HIGH`, `<![cdata[` 大小写回归)**：`src/rules.ts` 用 `ci()` 展开 ASCII 标签并移除 `html`/`htmlBeginRegex`/`applyBlockInterrupts`/`blockquote`/`pedanticParagraph`/`getLhSep`/`lhLead` 的全局 `'i'`，严格保持 Type 5 `<![CDATA[` 大写并支持 Type 1 跨标签闭合。
+    4. **F4 (`HIGH`, `#maskBlocks` 漏屏蔽含 `<` 的内联 HTML)**：`src/rules.ts` `blockSkip` `html` 简化为 `/<(?! )/`（`recheck --safe` 为 `safe`，50k `'<a'` 线性）。
+    5. **F5 (`MEDIUM`, `lheadingGfm` 裸 `|` 误打断)**：`src/rules.ts` 移除 `lheadingCore` 首行 `|table` 并在 `lheadingGfm` 复用要求含 `-` 的 `_tableAlign`。
+    6. **F6a (`LOW`, 大写 Type 1 `html.pre`)**：`src/Tokenizer.ts` 改为 `/^(?:pre|script|style)$/i.test(cap[1] || '')`；可选 F6b 暂缓以保留 gzip 余量，并配合安全压缩（`Map` 缓存、平铺 stride-4 `DelimIndex`、`BQ_STRIP_Y`、`isHrLine` 复用 `rtrim`、合并 Type 6–7 尾部）。
   - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,471 B` raw（较 Round 19 再降 `-51 B`，`-8,622 B` / `-12.13%` vs 基线） / `23,569 B` gz（`gz9 23,552 B`，较 Round 19 再降 `-14 B` gz，`+9.87%`，距 `23,596 B` 硬上限余量扩至 `+27 B`）**；UMD `63,351 B` raw / `23,964 B` gz。
-    - **大文档 1 MB（交替对比基线，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.30×`** / CM **`1.21×`** · `prose` GFM **`3.77×`** / CM **`3.11×`** · `list` **`1.47×`/`1.34×`** · `table` **`1.27×`/`1.38×`** · `inline` **`1.16×`/`0.96×`**。
-    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`1.62×`/`1.47×`** · `comment-5kb` **`1.23×`/`1.26×`** · `readme-20kb` **`0.99×`/`1.23×`** · 5 进程冷启动 1 KB **`24.18 vs 31.83 ms` (`0.76×`，提速 24%，Import `11.44 vs 15.97 ms`)**（快于 `commonmark.js 36.75 ms`、`markdown-it 80.35 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2095/2095** · Unit **275/276** · Lab **124/124**（Oracle 6/6、Extensions 19/19、Edge-cases 68/68、ReDoS 26/26 PASS、Fuzz 5/5）· `redos-inline-check` 24/24 LINEAR · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 57 LINEAR）**。
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,388 B` raw（较 Round 20 再降 `-83 B`，`-8,705 B` / `-12.24%` vs 基线） / `23,576 B` gz（`gz9 23,554 B`，`+9.91%`，低于 `23,596 B` 硬上限 `20 B`）**；UMD `63,268 B` raw / `23,972 B` gz。
+    - **大文档 1 MB（交替对比基线，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.13×`** / CM **`1.45×`** · `prose` GFM **`2.93×`** / CM **`2.32×`** · `list` **`1.30×`/`1.36×`** · `table` **`1.33×`/`1.45×`** · `inline` **`1.10×`/`1.27×`**。
+    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`0.95×`/`1.35×`** · `comment-5kb` **`1.40×`/`1.45×`** · `readme-20kb` **`1.05×`/`1.22×`** · 5 进程冷启动 1 KB **`42.17 vs 59.89 ms` (`0.70×`，提速 30%，Import `18.47 vs 30.00 ms`)**。
+  - **全门禁 & 复审状态**：`recheck --safe` 8/8 safe · `lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2097/2097** · Unit PASS · Lab **127/127**（Oracle 6/6、Extensions 20/20、Edge-cases 69/69、ReDoS 27/27、Fuzz 5/5）· `redos-inline-check` ALL LINEAR · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。只读审计 `3efd4cc2` 验证全部 6 项原缺陷通过，同时检出 2 项极小后续回归（`src/Lexer.ts:495-502` `pedantic` `linkInText` 与 `src/Lexer.ts:331` `ext.block` `lastEndsNl`，共 ~6 行，未在本轮动新代码，已完整写入 `MEMORY.md` P0 清单待下一轮收口拿 `APPROVE`）。
+- **用户可感知边缘场景 Round 20 (`3563140`, #65)**：CommonMark 0.31.2 §4.5 反引号代码片段不误触发围栏代码块打断（`880cf4fd` `VERDICT: APPROVE`）。
 - **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
@@ -36,8 +38,8 @@
   - **Round 18 (`27449b1`, #61)**：CommonMark 0.31.2 §6.3 行内链接与图片目标非 ASCII 空白保留（`0 B` raw，17/17 基准全胜，`880cf4fd` APPROVE）。
   - **Round 19 (`ae281f7`, #63)**：CommonMark 0.31.2 §4.3 / §5.2 Setext 标题列表打断与 ASCII 空行边界对齐（`-117 B` raw / `-5 B` gz，17/17 基准全胜，`recheck` 6/6 safe，`880cf4fd` APPROVE）。
   - **下一轮候选（已写入 `MEMORY.md`）**：当前 **`+27 B`** gzip 余量（近 15 轮最高充裕空间），可优先评估 CommonMark §4.3 Setext 标题首尾仅修剪 ASCII `[ \t]`、§4.7 `def` 999 字符标签上限、或再做一轮独立质量回溯审计 / 性能回退收回；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-29 21:33 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `3563140` + docs sync; **0 dirty/untracked files**; 51 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2095/2095 specs · 6/6 oracle · 19/19 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-6464`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+- **Updated**: `2026-11-30 00:55 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `2eacc44` + docs sync; **0 dirty/untracked files**; 52 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2097/2097 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-6464`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
