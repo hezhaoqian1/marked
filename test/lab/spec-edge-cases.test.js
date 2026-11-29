@@ -2159,6 +2159,38 @@ describe('Audit #2 regressions: CDATA case-sensitivity, HTML < mask, GFM lheadin
     const taToks = gfm.lexer('<TEXTAREA>\nx\n</TEXTAREA>');
     assert.strictEqual(taToks[0].type, 'html');
     assert.strictEqual(taToks[0].pre, false);
+
+    // Follow-up A: pedantic linkInText skips HTML tags, comments, and autolinks over blockSkip `<(?! )`
+    const ped = new Marked(PEDANTIC);
+    assert.strictEqual(ped.parse('[r]: /u\n\n*[<a title="[b](c)">*][r]'), '<p>*<a href="/u"><a title="[b](c)">*</a></p>\n');
+    assert.strictEqual(ped.parse('[r]: /u\n\n*[<!-- [b](c) -->*][r]'), '<p>*<a href="/u"><!-- [b](c) -->*</a></p>\n');
+    assert.strictEqual(ped.parse('[r]: /u\n\n*[<http://example.com/[b](c)>*][r]'), '<p>*<a href="/u"><a href="http://example.com/%5Bb%5D(c)">http://example.com/[b](c)</a>*</a></p>\n');
+    assert.strictEqual(ped.parse('[r]: /u\n\n*[<a [b](c)*][r]'), '<p><em>[&lt;a <a href="c">b</a></em>]<a href="/u">r</a></p>\n');
+    const pedAdv = '[r]: /u\n\n*[' + '<a '.repeat(20000) + '[b](c)*][r]';
+    const tPed0 = performance.now();
+    ped.parse(pedAdv);
+    assert.ok(performance.now() - tPed0 < 150, 'pedantic linkInText must remain linear on repeated unclosed <a ');
+
+    // Follow-up B: ext.block pushing non-newline-terminated paragraph updates lastEndsNl before code/def merge
+    const mExtNl = new Marked(DEFAULT_GFM);
+    mExtNl.use({
+      extensions: [{
+        name: 'barePara',
+        level: 'block',
+        start(src) { return src.indexOf('@@'); },
+        tokenizer(src) {
+          if (src.startsWith('@@')) {
+            const tokens = [];
+            this.lexer.inline('@@', tokens);
+            return { type: 'paragraph', raw: '@@', text: '@@', tokens };
+          }
+        },
+      }],
+    });
+    const extCodeToks = mExtNl.lexer('@@\n@@    code');
+    assert.strictEqual(extCodeToks[1].raw, '@@\n    code');
+    const extDefToks = mExtNl.lexer('@@\n@@[a]: /u');
+    assert.strictEqual(extDefToks[1].raw, '@@\n[a]: /u');
   });
 });
 

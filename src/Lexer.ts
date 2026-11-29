@@ -36,9 +36,10 @@ function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys:
   return keys.every(k => a[k] === b[k]);
 }
 function isStockInline(t: { rules: _Tokenizer['rules'] }, ext?: { inline?: unknown; startInline?: unknown } | null): boolean {
-  if (ext?.inline || ext?.startInline || !sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)) return false;
   const ri = t.rules.inline as unknown as Record<string, unknown>;
-  return IR_KEYS.every(k => origInlineSets.some(s => s[k as keyof typeof origInGfm] === ri[k]));
+  return !ext?.inline && !ext?.startInline
+    && sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)
+    && IR_KEYS.every(k => origInlineSets.some(s => s[k as keyof typeof origInGfm] === ri[k]));
 }
 
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
@@ -65,10 +66,11 @@ function nextMatch(re: RegExp, s: string, p: number, c: number): number {
 }
 function getLhSep(r: RegExp): RegExp {
   const k = r === origLheadingGfm ? 1 : 0;
-  return lhSep[k] || (lhSep[k] = new RegExp(
+  lhSep[k] ||= new RegExp(
     '[\\r\\u2028\\u2029]|\\n(?=' + r.source.slice(r.source.indexOf('\\n(?!') + 5, r.source.indexOf('))+?)')) + ')',
     'g',
-  ));
+  );
+  return lhSep[k];
 }
 
 function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean): void {
@@ -94,15 +96,13 @@ function pushOrMergeText(tokens: Token[], token: Tokens.Generic): void {
 
 function runExtensions<P, R>(
   lexer: _Lexer<P, R>,
-  exts: ((this: { lexer: _Lexer<P, R> }, src: string, tokens: Token[]) => Tokens.Generic | undefined | void)[] | undefined,
+  exts: ((this: { lexer: _Lexer<P, R> }, src: string, tokens: Token[]) => Tokens.Generic | undefined | void)[],
   src: string,
   tokens: Token[],
 ): Tokens.Generic | undefined {
-  if (exts) {
-    for (const fn of exts) {
-      const token = fn.call({ lexer }, src, tokens);
-      if (token) return token;
-    }
+  for (const fn of exts) {
+    const token = fn.call({ lexer }, src, tokens);
+    if (token) return token;
   }
 }
 
@@ -156,7 +156,7 @@ function maskEscapesAndCodeSpans(src: string): string {
       }
     }
   }
-  return last === 0 ? src : out + src.slice(last);
+  return last ? out + src.slice(last) : src;
 }
 
 /**
@@ -294,6 +294,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let lastParagraph: Token | undefined;
     let lastEndsNl = !lastParagraphClipped && !!tokens.at(-1)?.raw.endsWith('\n');
     const iq = this.inlineQueue;
+    const push = (tok: Tokens.Generic) => {
+      tokens.push(tok);
+      lastEndsNl = tok.raw.endsWith('\n');
+    };
     const append = (tok: Tokens.Paragraph | Tokens.Text, raw: string, text: string, pop?: boolean) => {
       tok.raw += (lastEndsNl ? '' : '\n') + raw;
       tok.text += '\n' + text;
@@ -329,7 +333,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       if (ext?.block && (token = runExtensions(this, ext.block, src, tokens))) {
         src = src.slice(token.raw.length);
-        tokens.push(token);
+        push(token);
         lastParagraphClipped = false;
         continue;
       }
@@ -438,9 +442,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
           lastParagraph = lastToken;
         } else {
-          tokens.push(token);
+          push(token);
           lastParagraph = token;
-          lastEndsNl = token.raw.endsWith('\n');
         }
         lastParagraphClipped = cutSrc.length !== src.length;
         src = src.slice(token.raw.length);
@@ -453,8 +456,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (lastToken?.type === 'text') {
           append(lastToken as Tokens.Text, token.raw, token.text, true);
         } else {
-          tokens.push(token);
-          lastEndsNl = token.raw.endsWith('\n');
+          push(token);
         }
         continue;
       }
@@ -502,12 +504,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const ri = this.tokenizer.rules.inline;
     const scan = this.options.pedantic ? text : scanLinkSpans(text, ri, 1);
     const hasMask = scan !== text;
-    ri.blockSkip.lastIndex = ri.reflinkSearch.lastIndex = 0;
-    for (const match of scan.matchAll(ri.blockSkip)) {
-      // blockSkip also matches code spans and html, and the `!` of an image is
-      // left out of the match, so read the character before it.
-      if (ri.link.test(match[0]) && scan[match.index - 1] !== '!') return true;
-    }
+    if (this.#maskBlocks(scan, true)) return true;
+
+    ri.reflinkSearch.lastIndex = 0;
 
     for (const match of scan.matchAll(ri.reflinkSearch)) {
       const match0 = match[0], res = match0[0] !== '!' ? this.#resolveRef(text, scan, hasMask, match.index, match0, text.length - match.index) : null;
@@ -727,10 +726,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * emphasis can open and close in it. A tag may also run past the first `>`,
    * as in `<a title=">">`, so mask the whole tag.
    */
-  #maskBlocks(src: string): string {
+  #maskBlocks(src: string): string;
+  #maskBlocks(src: string, findLink: true): boolean;
+  #maskBlocks(src: string, findLink?: boolean): string | boolean {
     const ri = this.tokenizer.rules.inline;
     const { blockSkip } = ri;
-    if (blockSkip === origBlockSkip && !/[`<\[]/.test(src)) {
+    if (!findLink && blockSkip === origBlockSkip && !/[`<\[]/.test(src)) {
       return src;
     }
     let htmlHints: HtmlCloserHints | null = null;
@@ -743,16 +744,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       let end = match.index + match[0].length;
       if (src[start] === '<') {
         const htmlLen = matchHtmlOrAutolinkLen(src, start, ri, htmlHints ??= [-2, -2, -2, -2]);
-        if (!htmlLen) {
-          blockSkip.lastIndex = start + 1;
-          continue;
-        }
-        blockSkip.lastIndex = end = start + htmlLen;
+        blockSkip.lastIndex = end = start + (htmlLen || 1);
+        if (!htmlLen || findLink) continue;
+      } else if (findLink) {
+        if (ri.link.test(match[0]) && src[match.index - 1] !== '!') return true;
+        continue;
       }
       masked += src.slice(last, start) + '[' + 'a'.repeat(end - start - 2) + ']';
       last = end;
     }
-    return last === 0 ? src : masked + src.slice(last);
+    return findLink ? false : (last ? masked + src.slice(last) : src);
   }
 
   /**
@@ -805,12 +806,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // unicode punctuation, so an escaped astral character is 3 code units.
     // A backslash inside a code span is literal, not an escape. Mask the
     // backticks inside the span instead, so blockSkip still skips all of it.
-    if (ri.anyPunctuationOutsideCode === origAnyPunctOutsideCode) {
-      maskedSrc = maskEscapesAndCodeSpans(maskedSrc);
-    } else {
-      maskedSrc = maskedSrc.replace(ri.anyPunctuationOutsideCode, (match0, code, punct) =>
+    maskedSrc = ri.anyPunctuationOutsideCode === origAnyPunctOutsideCode
+      ? maskEscapesAndCodeSpans(maskedSrc)
+      : maskedSrc.replace(ri.anyPunctuationOutsideCode, (match0, code, punct) =>
         punct ? '+'.repeat(match0.length) : code ? code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code : match0);
-    }
 
     // Mask out other blocks and blocks from extensions
     maskedSrc = this.#maskBlocks(maskedSrc);
