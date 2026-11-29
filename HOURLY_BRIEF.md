@@ -1,18 +1,21 @@
-# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · 用户可感知边缘场景专题 Round 3 已落地)
+# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · 用户可感知边缘场景专题 Round 4 已落地)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **新专题：用户可感知边缘场景（一轮一个）— Round 3 已干净落地（`687ca64`，#29）**：
-  - **场景（GFM §6.9）**：扩展 `www.` 自动链接的前导边界强制检查（仅允许行首、空白字符或 `*`/`_`/`~`/`(` 后触发，修复非 `inlineText` token 后泄漏）。
+- **新专题：用户可感知边缘场景（一轮一个）— Round 4 已干净落地（`d6764cc`，#31）**：
+  - **场景（CommonMark §4.7 / §6.3）**：链接引用定义（`def`）与行内链接标题/标签禁止跨空行（空白行、纯空格/Tab 空行、以及反斜杠前导空行 `\\\n\n`），修复未闭合或含空行标题把后续整段正文甚至整块引用吞没消失的问题。
   - **用户可感知修复**：
-    - `[www.example.com]`、`![www.example.com]`、`foo[www.example.com]bar`、`[[www.example.com]]`：修复前未闭合 `[` 后仍错误触发 `www.` 链接并把 `]` 吞成 `%5D`（甚至吞掉后续 `**bold**`、`` `code` `` 与实体），现按 GFM §6.9 保持原样并正确保留后续行内格式。
-    - `\[www.example.com]`、`\"www.example.com"`、`\<www.example.com>`、`a\.www.example.com`、`\\www.example.com`、`\~\]www.example.com`：与非转义形式保持一致，不再误转链接；同时 `[www.foo@bar.com]`、`\[www.foo@bar.com]`、`![www.a.b@bar.com]` 仍正确回落为邮箱自动链接 `mailto:www.foo@bar.com`，且 `a\*www.example.com`、`<span>www.example.com</span>`、`` `code`www.example.com ``、`a  \nwww.example.com` 等合法边界均保持自动链接。
-  - **体积与门禁**：`lib/marked.esm.js` = **`63,210 B` raw（`-7,883 B` / `-11.09%` vs 基线；比 Round 2 再小 `-1,267 B`） / `23,591 B` gz（`+9.98%`，比 Round 2 `598b09f` 再小 `-1 B`，距离 `23,596 B` 硬上限余量 `5 B`）**；233/233 编译正则字节等价（0 diffs）；只读审计 `880cf4fd` **`VERDICT: APPROVE`**；Specs **2059/2059**（新增 40 条精确用例）· Unit **275/276** · Lab **86/86**（含 6/6 oracle — 仅 7 篇 GFM/breaks fuzz 严格修正、20/20 extensions、29/29 edge-cases、26/26 redos-regression、5/5 fuzz）· `redos-inline-check` **24/24 LINEAR + 12/12** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）** · 8/8 golden SHA-256 一致；1 MB 交替吞吐 **10/10 全胜**（`1.09×–3.64×`，realistic GFM `1.47×` / prose `3.64×`），5 进程冷启动 `69.43 → 45.98 ms`（**`0.66×`**，import `31.68 → 20.81 ms`）。
+    - `[a]: /u "first\n\nsecond"`、`[a]: /u "first\n  \nsecond"`、`[a]: /u 'first\n\t\nsecond'`、`[a]: /u (first\n\nsecond)`、`[a]: /u "a\\\n\nb"`、`[lbl\\\n\n1]: /u`：修复前仅单引号做了 `\n(?!\n)` 防护且 `\\[\s\S]` 会跳过换行，导致双引号/圆括号/纯空格Tab空行/反斜杠+空行把后续多个段落静默吞进 `title` 属性消失；现严格按 CommonMark §4.7 拒绝跨空行并保留原段落。
+    - 下一行非法标题回退（`[a]: /u\n"line1\n\nline2"`）：修复前吞掉后续两段正文；现正确定义无标题 `[a]` 并完整保留 `<p>&quot;line1</p>\n<p>line2&quot;</p>`。
+    - 引用块内非法标题（`> [a]: /u "first\n>\n> second"`）：修复前把整块 `<blockquote>` 吞成空 `<blockquote>\n</blockquote>`；现完整保留引用段落。
+    - `marked.parseInline('[a](/u "first\n\nsecond")')`：共享 `_title` 同步遵循 CommonMark §6.3 拒绝标题内空行，且所有合法多行标题、转义引号/括号与 `a\\\nb` 均保持 100% 兼容。
+  - **体积与门禁**：`src/rules.ts` 仅改 5 行；`lib/marked.esm.js` = **`63,213 B` raw（`-7,880 B` / `-11.08%` vs 基线；`+3 B` vs `43b413b`） / `23,595 B` gz（`+9.99%`，gz9 `23,574 B`，严格守住 `<= 23,596 B` 硬上限，余量 `1 B`）**；`recheck --safe` 4/4（`block.normal.def` / `inline.normal.link` / `reflink` / `nolink` 全部 `safe`）；只读审计 `880cf4fd` **`VERDICT: APPROVE`**；Specs **2061/2061**（新增 `def_title_blank_lines` 精确用例）· Unit **275/276** · Lab **88/88**（6/6 oracle 0/500 diffs 未改哈希、20/20 extensions、31/31 edge-cases、26/26 redos-regression、5/5 fuzz）· `redos-inline-check` **24/24 LINEAR + 12/12** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）** · 8/8 golden SHA-256 一致；1 MB 交替吞吐 **10/10 全胜**（`1.01×–3.17×`，realistic GFM `1.56×` / prose `3.17×`），小文档热态 **6/6 全胜**（`1.28×–1.90×`），5 进程冷启动 `34.22 ms`（快于 `commonmark.js 44.99 ms` 与 `markdown-it 50.78 ms`）。
   - **已落地 Round 1（`8a9ea36`，#25）**：行内 HTML 标签/注释/CDATA/PI/声明与自动链接在链接/图片文本中优先于 `[`、`]`、`` ` `` 与 `\[`/`\]` 转义（CommonMark §6.3/§6.4/§6.6/§6.7，44 条精确用例，`23,595 B` gz）。
   - **已落地 Round 2（`598b09f`，#27）**：链接 `href`/`title`、引用定义（`def`）与围栏代码块 info string 反斜杠转义 + 数字字符引用（`&#...;` / `&#x...;`）单遍解析（CommonMark §2.4/§2.5/§4.5/§4.7/§6.3，52 条精确用例，`23,592 B` gz）。
-  - **下一轮候选（Round 4，待单轮推进）**：GFM §6.9 扩展 `www.` / URL 自动链接的合法域名校验（如 `www.example`、`www.foo_bar.com`、`www.foo.bar_baz`、`www.-->`、`www.a..b.com` 等缺少点号或末两段含下划线的非域名文本不再误转超链接，同时保留 `www.a_b.c.d`、`https://localhost` 与路径内 `_`）。
-- **Updated**: `2026-11-29 08:51 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `687ca64` + docs sync; **0 dirty/untracked files**; 13 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2059/2059 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2825`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
+  - **已落地 Round 3（`687ca64`，#29）**：GFM §6.9 扩展 `www.` 自动链接前导边界强制检查（`[www.example.com]`、`![www.example.com]`、`\[www.example.com]`、`\"www.example.com"` 等不再误转链接，保留 `[www.foo@bar.com]` O(1) 邮箱回落，40 条精确用例，`23,591 B` gz）。
+  - **下一轮候选（Round 5，待单轮推进）**：GFM §6.9 扩展 `www.` / URL 自动链接的合法域名校验（如 `www.example`、`www.foo_bar.com`、`www.foo.bar_baz`、`www.-->`、`www.a..b.com` 等缺少点号或末两段含下划线的非域名文本不再误转超链接，需先配对小幅非热路径 gzip 压缩守住 `<= 23,596 B`）。
+- **Updated**: `2026-11-29 09:19 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `d6764cc` + docs sync; **0 dirty/untracked files**; 17 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2061/2061 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4029`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -84,14 +87,14 @@
 3. **用户自定义 / 原地热改正则及非常规手工混搭规则**：
    - 按扩展兼容不变式，一旦用户通过 `marked.use({ tokenizer })` 或原地改写 `rules.*` 替换内置规则，对应 `stock*` 快路径主动退回用户正则，复杂度由调用方正则决定；
    - 理论边角：如果手工同时开启 `pedantic: true` 且原地把 `rules.block.lheading` 改写为 `origLheadingGfm`（非标准预设组合），`nextBlank` 会在 `lhSep[0]` 与 `lhSep[1]` 之间共享缓存（不影响任何内置预设）。
-4. **未改动历史遗留正则的静态 `recheck` 证明**：已对本次新增/改动的关键规则验证 `recheck` safe，历史未改动的 `block.pedantic.html`、`block.def`、`inline.reflink` 保持原样以维持规格兼容与体积预算（实测在 62 条扫描向量下均为 `LINEAR`）。
+4. **未改动历史遗留正则的静态 `recheck` 证明**：已对本次及历轮新增/改动的关键规则验证 `recheck` safe（含 Round 4 新增验证通过的 `block.normal.def`、`inline.normal.link`、`inline.normal.reflink`、`inline.normal.nolink`），历史未改动的 `block.pedantic.html` 保持原样以维持规格兼容与体积预算（实测在 62 条扫描向量下均为 `LINEAR`）。
 
 ---
 
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；用户可感知边缘场景 Round 1（`8a9ea36`）、Round 2（`598b09f`）与 Round 3（`687ca64`，GFM §6.9 `www.` 扩展自动链接前导边界强制检查）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-2825`。
+  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；用户可感知边缘场景 Round 1（`8a9ea36`）、Round 2（`598b09f`）、Round 3（`687ca64`）与 Round 4（`d6764cc`，CommonMark §4.7/§6.3 链接引用定义标题与标签跨空行吞段落修复）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4029`。
 - **推送本地已验证提交到 `github`**（`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
