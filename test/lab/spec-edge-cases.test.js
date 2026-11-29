@@ -1187,3 +1187,52 @@ describe('GFM §4.10 table tab-aligned delimiter rows, alignments, and tab blank
     }
   });
 });
+
+describe('CommonMark §4.7 link reference definition (def) tab support', () => {
+  it('accepts tabs in def separators and trailing whitespace across CM, GFM, Breaks, and preserves Pedantic/AST', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    const md = '[a]:\t/u\t"title"\t\n[b]:\t\n\t</v\tw>\t\'s\'\t\n[c]: /x\t\n"bad" extra\n\n[a] [b] [c]';
+    const expected = '<p>&quot;bad&quot; extra</p>\n<p><a href="/u" title="title">a</a> <a href="/v%09w" title="s">b</a> <a href="/x">c</a></p>\n';
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(m.parse(md), expected);
+    }
+
+    // Verify AST tokens and normalized links map directly
+    const toks = cm.lexer('[tab\tkey]:\t/dest\t(paren title)\t');
+    assert.strictEqual(toks.length, 1);
+    assert.strictEqual(toks[0].type, 'def');
+    assert.strictEqual(toks[0].tag, 'tab key');
+    assert.strictEqual(toks[0].href, '/dest');
+    assert.strictEqual(toks[0].title, 'paren title');
+    assert.deepStrictEqual(toks.links['tab key'], { href: '/dest', title: 'paren title' });
+
+    // Leading tab remains an indented code block, not a def
+    const leadTab = cm.lexer('\t[a]: /u\n\n[a]');
+    assert.strictEqual(leadTab[0].type, 'code');
+    assert.strictEqual(leadTab.links.a, undefined);
+
+    // Pedantic expands tabs to 4 spaces before block lexing and keeps its own block.pedantic.def behavior
+    assert.strictEqual(ped.parse('[a]:\t/u\t"title"\t\n\n[a]'), '<p><a href="/u" title="title">a</a></p>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial tab-heavy near-miss def inputs', () => {
+    const cm = new Marked(COMMONMARK);
+    const payloads = [
+      ['tab-only blank line after colon', n => '[a]:' + '\t'.repeat(n) + '\n' + '\t'.repeat(n) + '\n/u', 16000, 100],
+      ['many tabs before unclosed title', n => '[a]: /u' + '\t'.repeat(n) + '"unclosed', 16000, 100],
+      ['many tabs before non-title trailing text', n => '[a]: /u' + '\t'.repeat(n) + 'extra', 16000, 100],
+      ['many tabs across newline before invalid title', n => '[a]: /u' + '\t'.repeat(n) + '\n' + '\t'.repeat(n) + '"t" extra', 16000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      cm.parse(gen(200));
+      const t0 = performance.now();
+      cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
