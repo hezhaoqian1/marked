@@ -430,7 +430,7 @@ const tag = edit(
   + '|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // self-closing tag
   + '|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>' // open tag
   + '|^<\\?[\\s\\S]*?\\?>' // processing instruction, e.g. <?php ?>
-  + '|^<![a-zA-Z]+\\s[\\s\\S]*?>' // declaration, e.g. <!DOCTYPE html>
+  + '|^<![a-zA-Z][^>]*>' // declaration, e.g. <!DOCTYPE html>
   + '|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>', // CDATA section
   'comment', _inlineComment,
   'attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/,

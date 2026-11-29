@@ -103,7 +103,8 @@ describe('spec & parser edge-case regression guards (Explorer B/C audit)', () =>
   it('8. preserves HTML comment/tag short-forms and honors in-place rules mutations cleanly', () => {
     const gfm = new Marked(DEFAULT_GFM);
     assert.strictEqual(gfm.parse('a <!--> b <!---> c <!----> d'), '<p>a <!--> b <!---> c <!----> d</p>\n');
-    assert.strictEqual(gfm.parse('a <?> b <!a> c <![CDATA[]]> d'), '<p>a &lt;?&gt; b &lt;!a&gt; c <![CDATA[]]> d</p>\n');
+    // Round 13 (§6.6): `<!a>` is a valid inline declaration while `<?>`, `<!>`, and `<!1>` remain escaped
+    assert.strictEqual(gfm.parse('a <?> b <!a> c <!> d <!1> e <![CDATA[]]> f'), '<p>a &lt;?&gt; b <!a> c &lt;!&gt; d &lt;!1&gt; e <![CDATA[]]> f</p>\n');
     assert.strictEqual(gfm.parse('a <?x?> b <!a x> c <![CDATA[]]> d'), '<p>a <?x?> b <!a x> c <![CDATA[]]> d</p>\n');
 
     // Direct in-place mutation of live rules.inline.url (catches fast-path checks against live inline.gfm.url)
@@ -1596,6 +1597,57 @@ describe('CommonMark §4.2 ATX heading ASCII-only space/tab boundary', () => {
       ['alternating space/tab trailing heading', n => '# a' + ' \t'.repeat(n) + '\n', 16000, 100],
       ['alternating space/tab before closing hashes', n => '# a' + ' \t'.repeat(n) + '###' + ' \t'.repeat(n), 16000, 100],
       ['repeated NBSP hash lines in paragraph', n => 'p\n' + '#\u00a0x\n'.repeat(n), 16000, 150],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      cm.parse(gen(200));
+      const t0 = performance.now();
+      cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
+
+describe('CommonMark §6.6 inline HTML declaration without mandatory whitespace', () => {
+  it('matches <!letter[^>]*> declarations across all presets, inside links, and emits raw html AST tokens', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk, ped]) {
+      assert.strictEqual(m.parse('a <!DOCTYPE> b'), '<p>a <!DOCTYPE> b</p>\n');
+      assert.strictEqual(m.parse('a <!A> b'), '<p>a <!A> b</p>\n');
+      assert.strictEqual(m.parse('a <!A1 bar> b'), '<p>a <!A1 bar> b</p>\n');
+      assert.strictEqual(m.parse('a <!X-FOO> b'), '<p>a <!X-FOO> b</p>\n');
+      assert.strictEqual(m.parse('a <!doctype> b'), '<p>a <!doctype> b</p>\n');
+      assert.strictEqual(m.parse('a <!A>foo> b'), '<p>a <!A>foo&gt; b</p>\n');
+      // Invalid declarations remain escaped text
+      assert.strictEqual(m.parse('a <!123> b'), '<p>a &lt;!123&gt; b</p>\n');
+      assert.strictEqual(m.parse('a <!> b'), '<p>a &lt;!&gt; b</p>\n');
+      assert.strictEqual(m.parse('a <! > b'), '<p>a &lt;! &gt; b</p>\n');
+    }
+
+    // Link bracket precedence over declaration containing `]` in CM/GFM/Breaks
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(m.parse('[<!X-FOO a]b>](/u)'), '<p><a href="/u"><!X-FOO a]b></a></p>\n');
+    }
+
+    // AST emits html inline token
+    const inlineToks = cm.lexer('a <!DOCTYPE> b')[0].tokens;
+    assert.deepStrictEqual(inlineToks.map(t => [t.type, t.raw]), [
+      ['text', 'a '],
+      ['html', '<!DOCTYPE>'],
+      ['text', ' b'],
+    ]);
+  });
+
+  it('stays strictly linear O(n) on adversarial unclosed declaration inputs', () => {
+    const cm = new Marked(COMMONMARK);
+    const payloads = [
+      ['repeated unclosed <!A', n => '<!A'.repeat(n), 16000, 100],
+      ['repeated unclosed <!A1 ', n => '<!A1 '.repeat(n), 16000, 100],
+      ['unclosed <!A inside brackets', n => '[' + '<!A'.repeat(n) + '](/u)', 16000, 100],
     ];
     for (const [name, gen, n, maxMs] of payloads) {
       cm.parse(gen(200));
