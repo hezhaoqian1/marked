@@ -1,21 +1,17 @@
-# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 8 落地 `2fa0493` · 代理对字符 `prevChar` 强调/删除线修复)
+# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 9 落地 `72f412c` · URL 裸 `%` 百分号规范编码修复)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **用户可感知边缘场景 Round 8 — CommonMark §6.2 / GFM §6.5 增补平面 Unicode（Emoji / 扩展汉字）代理对 `prevChar` 修复已落地（`2fa0493`，#41）**：
-  - **修复问题**：此前 `Lexer.inlineTokens` 用 `raw.slice(-1)` 截取前导字符，遇到 Emoji（`🚀`/`🔥`/`🎉`/`😀`/`👉`）或增补平面字母（`𠀀` U+20000、`𝐀` U+1D400）时只截下 UTF-16 低代理半字符（`\uDE80`/`\uDC00`），导致：
-    1. `🚀**「新功能」**`、`🔥**#1**`、`🎉**(party)**🎉` 被错渲染为 `🚀*<em>「新功能」</em>*` / `🔥*<em>#1</em>*`（首星号误判孤立代理、次星号降级为 `<em>` 并残留外层 `*`）；
-    2. `😀*!wow!*`、`🚀~~(old)~~`、`🚀~~「旧版」~~` 强调/删除线完全失效；
-    3. `𠀀_foo_`、`𝐀_bar_` 词内下划线被错误斜体化，且 `Tokenizer.ts` `runPrevChar === prevChar` 失配导致 `setEmSkip` 快跳失效；
-    4. 自定义 `tokenizer.emStrong` / `tokenizer.del` 扩展收到损坏的孤立代理 `prevChar`。
-  - **极简改动（仅 `src/Lexer.ts` 2 行，体积反减 `-7 B` gzip）**：
-    - 复用 `src/helpers.ts` 既有的 `lastCodePoint(raw, raw.length)` 替换 `raw.slice(-1)`（ASCII/BMP 仍走单次位运算快路径 `str[end - 1]`，零额外辅助函数开销）。
-  - **测试、Oracle 与审计**：新增 `test/specs/new/emphasis_astral_unicode.{md,html}`（21 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 8（CM/GFM/Breaks/Pedantic、孤立代理安全、自定义 `emStrong`/`del` `prevChar` 间谍校验、3 组 O(n) 对抗测试）；`oracle-hashes.json` 仅同步唯一 1 桶 `fuzz.pedantic` `docs-450-499`（Doc #479 `+20 B`，含 `` `🚀_- ``；`repoDocs`/`gfm`/`commonmark`/`breaks` 全零变动）；长驻只读预提交审计 `880cf4fd` 全面复核全库代理对边界后给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
-  - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,715 B` raw（`-8,378 B` / `-11.78%` vs 基线） / `23,583 B` gz（`gz9 23,565 B`，`+9.94%`，比 Round 7 反减 `-7 B`，较 `23,596 B` 硬上限余量扩大至 `+13 B`）**；UMD `63,595 B` raw / `23,975 B` gz。
-    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.40×`** / CM **`1.06×`** · `prose` GFM **`3.22×`** / CM **`2.65×`** · `list` **`1.42×`/`1.48×`** · `table` **`1.25×`/`1.39×`** · `inline` **`1.12×`/`1.12×`**。
-    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`74.2 / 53.5 us` (`1.25×`/`1.15×`)** · `comment-5kb` **`455.8 / 349.5 us` (`1.18×`/`1.08×`)** · `readme-20kb` **`2067.2 / 1328.5 us` (`0.94×`/`1.30×`)** · 5 进程冷启动 1 KB **`33.57 vs 38.93 ms` (`0.86×`)**（快于 `commonmark.js 43.57 ms`、`markdown-it 69.46 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2071/2071** · Unit **275/276** · Lab **100/100**（Oracle 6/6、Extensions 20/20、Edge-cases 43/43、ReDoS 26/26、Fuzz 5/5）· `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+- **用户可感知边缘场景 Round 9 — CommonMark §6.3 / RFC 3986 `cleanUrl` 裸 `%` 编码修复已落地（`72f412c`，#43）**：
+  - **修复问题**：此前 `cleanUrl` 先 `encodeURI(href)` 将所有 `%` 编为 `%25`，随后又用 `other.percentDecode: /%25/g` 把**所有** `%25` 无差别还原为裸 `%`，导致含未转义 `%` 的真实链接（`[a](/100%)`、`[a](https://example.com/50%_off)`、`[a](/foo%ZZbar)`、`[a](/foo%%20bar)`、`[a](<foo% bar>)`、`![alt](/img/50%_off.png)`、`<https://example.com/100%>`、GFM `https://example.com/50%_off`）输出非法裸 `%`（违背 CommonMark §6.3 / RFC 3986，且下游 `decodeURI(href)` 直接抛 `URIError: URI malformed`）。
+  - **极简改动（仅 `src/rules.ts:106` 1 行）**：
+    - 将 `other.percentDecode` 从 `/%25/g` 改为 `/%25(?=[a-fA-F0-9]{2})/g`（复用同文件 `[a-fA-F0-9]` 字典，仅 `+6 B` gz）：当且仅当原始 `href` 已有合法 `%XX` 十六进制转义时才将 `%25` 还原为 `%`，完整保留 `%20`/`%2F`/`%25`/`%2520`/`%25ZZ`/`%C3%A9`，并将所有裸/残缺 `%` 规范编码为 `%25`，与 `commonmark.js`、`markdown-it` 19/19 逐字节一致。
+  - **测试与审计**：新增 `test/specs/new/url_percent_encoding.{md,html}`（15 行 `renderExact` 场景，含 `%%%xyz`/`%%%bar`、NCR `&#37;`、`<img>`、`<...>` 与 GFM 自动链接、`[ref]`）与 `test/lab/spec-edge-cases.test.js` Round 9（4 预设、`decodeURI` 不抛异常、孤立代理回退、3 组 `N=16,000` O(n) 对抗测试）；`recheck --safe` **`other.percentDecode // safe`**；`oracle-hashes.json` **零改动**（0/2,028 差异）；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
+  - **三组硬指标（vs `20e15f0` 永久基线，17/17 全胜）**：
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,733 B` raw（`-8,360 B` / `-11.76%` vs 基线） / `23,589 B` gz（`gz9 23,570 B`，`+9.97%`，较 `23,596 B` 硬上限余量 `+7 B`）**；UMD `63,613 B` raw / `23,981 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.36×`** / CM **`1.33×`** · `prose` GFM **`3.31×`** / CM **`2.69×`** · `list` **`1.64×`/`1.38×`** · `table` **`1.44×`/`1.47×`** · `inline` **`1.22×`/`1.07×`**。
+    - **小文档热态（6/6 全胜）& 5 进程冷启动（1/1 胜）**：`chat-1kb` **`1.36×`/`1.46×`** · `comment-5kb` **`1.70×`/`1.61×`** · `readme-20kb` **`1.33×`/`1.39×`** · 5 进程冷启动 1 KB **`36.44 vs 45.30 ms` (`0.80×`)**（快于 `commonmark.js 42.68 ms`、`markdown-it 73.62 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2073/2073** · Unit **275/276** · Lab **102/102**（Oracle 6/6 0 差异、Extensions 20/20、Edge-cases 45/45、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
 - **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
@@ -23,11 +19,12 @@
   - **Round 4 (`d6764cc`, #31)**：CommonMark §4.7 / §6.3 链接引用定义标题/标签及 `parseInline` 标题拒绝跨空行。
   - **质量回溯严审 #1 (`b498402`, #33)**：只读审计 `3efd4cc2` 检出 10 项真问题全部先补复现测试并闭环，获 **`VERDICT: APPROVE`**。
   - **Round 5 (`dfb7ee8`, #35)**：GFM §4.10 表格制表符 `\t` 完整支持（`recheck` 8/8 safe，`880cf4fd` APPROVE）。
-  - **Round 6 (`2365349`, #37)**：CommonMark 0.31.2 §4.7 链接引用定义 `def` 制表符 `\t` 支持（`-4 B` gz，`recheck` safe，`880cf4fd` APPROVE）。
-  - **Round 7 (`45cf59e`, #39)**：GFM §6.9 扩展 URL 协议自动链接前缀边界（`sftp://`/`tftp://`/`foohttp://` 修复，`recheck` 2/2 safe，`880cf4fd` APPROVE）。
-  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+13 B` gzip 余量充裕，继续每次挑 1 个用户可感知的低体积边缘场景推进；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-29 14:47 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `2fa0493` + docs sync; **0 dirty/untracked files**; 27 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2071/2071 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4856`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **Round 6 (`2365349`, #37)**：CommonMark 0.31.2 §4.7 链接引用定义 `def` 制表符 `\t` 支持（`-4 B` gz，`880cf4fd` APPROVE）。
+  - **Round 7 (`45cf59e`, #39)**：GFM §6.9 扩展 URL 协议自动链接前缀边界（`sftp://`/`tftp://`/`foohttp://` 修复，`880cf4fd` APPROVE）。
+  - **Round 8 (`2fa0493`, #41)**：CommonMark §6.2 / GFM §6.5 代理对字符 `prevChar` 强调/删除线修复（`-7 B` gz，`880cf4fd` APPROVE）。
+  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+7 B` gzip 余量，继续每次挑 1 个用户可感知的低体积边缘场景推进；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
+- **Updated**: `2026-11-29 15:11 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `72f412c` + docs sync; **0 dirty/untracked files**; 29 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2073/2073 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4856`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -106,8 +103,8 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 8（`2fa0493`，代理对字符 `prevChar` 强调/删除线修复）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4856`。
-- **推送本地已验证提交到 `github`**（27 笔本地提交，`7d7facd`..最新提交）：
+  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 9（`72f412c`，`cleanUrl` 裸 `%` 编码修复）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4856`。
+- **推送本地已验证提交到 `github`**（29 笔本地提交，`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
