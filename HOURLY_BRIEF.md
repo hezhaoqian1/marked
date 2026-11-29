@@ -1,22 +1,21 @@
-# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 11 落地 `939852f` · HTML 块大小写/多行/EOF 打断统一修复，顺带再省 `-36 B` gzip)
+# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 12 落地 `e4648c6` · ATX 标题 ASCII 空格/制表符边界与首尾修剪修复)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **用户可感知边缘场景 Round 11 — CommonMark 0.31.2 §4.6 Type 1–6 HTML 块大小写/多行/EOF 打断修复已落地（`939852f`，#47）**：
-  - **修复问题**：此前 CommonMark §4.6 Type 1–6 起始条件在 `other.htmlBeginRegex`、`_htmlInterrupt`、`block.html` 与 `Tokenizer.ts` 之间重复定义并产生三处漂移：
-    1. `paragraph`/`blockquoteParagraph`/`blockquote`/`lheading`/`lheadingGfm`/`gfmTable`/`pedanticParagraph`、`Lexer.ts`（`getLhSep`/`lhLead`）与 `Tokenizer.ts`（`htmlInterruptY`）全部缺失 `'i'` 标志，导致大写/混写块级 HTML（`<DIV>`、`<TABLE>`、`<Details>`、`<SCRIPT>`、`<PRE>`、`<Style>`、`<TEXTAREA>`）紧跟段落时把块级标签包进 `<p>`、把 `<SCRIPT>`/`<PRE>`/`<STYLE>` 内 `*`/`_` 误解析为 `<em>`、紧跟 GFM 表格时被吞成表格行、紧跟引用块时被拉入 `<blockquote>`、紧跟 `---` 时被误判为 `<h2>`。
-    2. `other.htmlBeginRegex` Type 6 缺失 `|\n`，导致多行 `Hello\n<div\n>foo</div>` 与 `Hello\n</div\n>foo` 在 `Tokenizer.html` 的多行检查中被误拒。
-    3. `_htmlInterrupt` Type 6 与 `block.html` Type 1 缺失 `|$`，导致文档末尾无换行的 `<pre`、`Hello\n<pre`、`Hello\n<div`、`Hello\n</div` 失配。
-  - **统一精简改动（`src/rules.ts` + `src/Lexer.ts` + `src/Tokenizer.ts`，净省 `-36 B` gzip）**：
-    - 在 `src/rules.ts` 抽取单一共享核心 `_htmlInterruptCore`（同时含 `|\n` 与 `|$`），由 `other.htmlBeginRegex` 与 `_htmlInterrupt` 共同复用；为 `createLheading`/`applyBlockInterrupts`/`blockquote`/`pedanticParagraph` 统一补 `'i'`，为 `block.html` Type 1 补 `(?:[\s>]|$)`；
-    - 在 `src/Lexer.ts` 将 `getLhSep`（`'gi'`）与 `lhLead`（`'yi'`）对齐，保证 `pedantic` 快/慢路径 100% 等价；
-    - 在 `src/Tokenizer.ts` 将 `interruptsBlockquoteParagraph` 收敛为 `ro.htmlBeginRegex(4).test(line)`，删除冗余的 `origHtmlInterrupt` 与 `htmlInterruptY`。
-  - **测试与审计**：新增 `test/specs/new/html_block_interrupt_case_and_eof.{md,html}`（19 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 11（4 预设、快慢路径等价、EOF、AST 与 4 组 O(n) 压力测试，并更新旧 ReDoS 期 `Audit #3 Blocking #2` 断言）；`recheck --safe` **7/7 核心块规则均 `// safe`**；`oracle-hashes.json` **零改动**（0/2,028 差异）；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
+- **用户可感知边缘场景 Round 12 — CommonMark 0.31.2 §4.2 ATX 标题 ASCII 空格/制表符边界与修剪修复已落地（`e4648c6`，#49）**：
+  - **修复问题**：
+    1. `src/rules.ts` 中 4 处 ATX 标题分隔规则（`heading`、`other.headingBeginRegex`、`createLheading`、`applyBlockInterrupts`）均使用 `\s`，误将不间断空格 `\u00a0`（Word/Notion/HTML 复制常见）、中文全角空格 `\u3000` 及 `\v`/`\f` 当作标题分隔符，导致 `#\u00a0Heading`、`#\u3000标题`、`###\u00a0` 被误解析为 `<h1>`/`<h3>`，并在段落、列表、引用块、GFM 表格和 Setext 标题中发生误打断。
+    2. `Tokenizer.heading` 使用 `.trim()`，导致 `# \u00a0foo\u00a0`/`# \u3000标题\u3000` 丢失首尾非 ASCII 空白，且 `# foo ###\u00a0`/`# foo ###\u3000`/`# ###\u00a0` 因尾部非 ASCII 空白被剥离而误删字面闭合 `#`。
+  - **精简改动（`src/rules.ts` + `src/helpers.ts` + `src/Tokenizer.ts`）**：
+    - `src/rules.ts`：抽取共享 `_heading = '#{1,6}(?:[ \\t\\n]|$)'` 并应用于上述 4 处，保留 `blockPedantic.heading` 不变；
+    - `src/helpers.ts`：将内部 `rtrim(str, c)` 泛化为 `c.includes(str[end - 1])`（移除零调用方的死参数 `invert`），支持严格 O(n) 的多字符尾剪 `rtrim(s, ' \t')`；
+    - `src/Tokenizer.ts`：非 `pedantic` 模式下用 `ro.leadingSpaceTab` + `rtrim(..., ' \t')` 仅修剪 ASCII 空格与制表符，`pedantic` 保持 `.trim()`。
+  - **测试与审计**：新增 `test/specs/new/atx_heading_ascii_whitespace.{md,html}`（20 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 12（4 预设、`\u00a0`/`\u3000`/`\v`/`\f`、GFM 表格/标题 AST 与 3 组 `N=16,000` O(n) 测试）；`oracle-hashes.json` **仅更新 1 个桶 `docs-0-49`（`+6 B`，对应 Fuzz Doc #0/#32/#37 中 ATX 标题保留 2 字节 UTF-8 `\u00a0`）**，其余 9 桶、14 篇仓库文档与 `pedantic` 零差异；`recheck --safe` **7/7 核心规则 `// safe`**；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
   - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,606 B` raw（`-130 B` vs Round 10，`-8,487 B` / `-11.94%` vs 基线） / `23,556 B` gz（`gz9 23,538 B`，较 Round 10 再省 `-36 B`，较 `23,596 B` 硬上限余量扩大至 `+40 B`）**；UMD `63,486 B` raw / `23,945 B` gz。
-    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.48×`** / CM **`1.35×`** · `prose` GFM **`3.78×`** / CM **`3.15×`** · `list` **`1.38×`/`1.45×`** · `table` **`1.22×`/`1.50×`** · `inline` **`1.17×`/`1.11×`**。
-    - **小文档热态（6/6 全胜）& 5 进程冷启动**：`chat-1kb` **`1.76×`/`2.09×`** · `comment-5kb` **`1.78×`/`1.32×`** · `readme-20kb` **`1.34×`/`1.64×`** · 5 进程冷启动 1 KB **`29.58 vs 29.50 ms` (`1.00×`；首跑 `30.16 vs 34.33 ms` `0.88×`)**（快于 `commonmark.js 40.10 ms`、`markdown-it 84.39 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2077/2077** · Unit **275/276** · Lab **106/106**（Oracle 6/6 0 差异、Extensions 20/20、Edge-cases 49/49、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,622 B` raw（`-8,471 B` / `-11.92%` vs 基线） / `23,582 B` gz（`gz9 23,565 B`，`+9.93%`，较 `23,596 B` 硬上限余量 `+14 B`）**；UMD `63,502 B` raw / `23,988 B` gz。
+    - **大文档 1 MB（交替对比基线，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.40×`** / CM **`1.37×`** · `prose` GFM **`3.49×`** / CM **`2.67×`** · `list` **`1.41×`/`1.45×`** · `table` **`1.28×`/`1.32×`** · `inline` **`1.02×`/`0.98×`**。
+    - **小文档热态（6/6 全胜）& 5 进程冷启动（1/1 胜）**：`chat-1kb` **`1.96×`/`1.92×`** · `comment-5kb` **`1.76×`/`2.30×`** · `readme-20kb` **`1.42×`/`1.47×`** · 5 进程冷启动 1 KB **`42.70 vs 45.96 ms` (`0.93×`)**（快于 `commonmark.js 50.49 ms`、`markdown-it 65.17 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2079/2079** · Unit **275/276** · Lab **108/108**（Oracle 6/6、Extensions 20/20、Edge-cases 51/51、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
 - **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
@@ -29,9 +28,10 @@
   - **Round 8 (`2fa0493`, #41)**：CommonMark §6.2 / GFM §6.5 代理对字符 `prevChar` 强调/删除线修复（`-7 B` gz，`880cf4fd` APPROVE）。
   - **Round 9 (`72f412c`, #43)**：CommonMark §6.3 / RFC 3986 `cleanUrl` 裸 `%` 规范编码修复（`recheck` safe，`880cf4fd` APPROVE）。
   - **Round 10 (`7827e1b`, #45)**：CommonMark 0.31.2 §4.6 HTML Block Type 7 闭合标签单行边界修复（`recheck` 2/2 safe，`880cf4fd` APPROVE）。
-  - **下一轮候选（已写入 `MEMORY.md`）**：当前 **`+40 B` gzip 余量**非常充裕，优先考察 GFM 表格单元格内反斜杠管道符（`| \`x\\\\|y\` |`）、ATX 标题仅允许 ASCII 空格/制表符（拒绝 `#\u00a0`/`#\u3000`）、`parseInline` 行内链接目标/标题前后跨空行拒绝或内联声明 `<!DOCTYPE>`；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-29 16:33 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `939852f` + docs sync; **0 dirty/untracked files**; 33 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2077/2077 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4856`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **Round 11 (`939852f`, #47)**：CommonMark 0.31.2 §4.6 Type 1–6 HTML 块大小写/多行/EOF 打断统一修复（净省 `-36 B` gz，`recheck` 7/7 safe，`880cf4fd` APPROVE）。
+  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+14 B` gzip 余量，优先考察 CommonMark §6.6 内联 HTML 声明无空格/数字/连字符支持（`a <!DOCTYPE> b` / `<!X-FOO>`，`src/rules.ts:430` + `src/helpers.ts` 顺带可再省字节）、`parseInline` 行内链接目标/标题前后跨空行拒绝（`src/rules.ts:458`）；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
+- **Updated**: `2026-11-29 17:15 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `e4648c6` + docs sync; **0 dirty/untracked files**; 35 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2079/2079 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-5682`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -110,8 +110,8 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 11（`939852f`，HTML Block Type 1–6 大小写/多行/EOF 打断统一修复，再省 `-36 B` gzip）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4856`。
-- **推送本地已验证提交到 `github`**（33 笔本地提交，`7d7facd`..最新提交）：
+  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 12（`e4648c6`，ATX 标题 ASCII 空格/制表符边界与首尾修剪修复）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-5682`。
+- **推送本地已验证提交到 `github`**（35 笔本地提交，`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
