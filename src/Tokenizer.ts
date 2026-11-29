@@ -176,6 +176,10 @@ function isTextToken(tok: Token | undefined): tok is Tokens.Text | Tokens.Paragr
   return tok?.type === 'text' || tok?.type === 'paragraph';
 }
 
+function isPunct(c: string, ri: Rules['inline']): boolean {
+  return c === '*' || c === '_' || ri.punctuation.test(c);
+}
+
 function hasLooseSpace(toks: Token[], from: number, anyLine: RegExp): boolean {
   for (let i = from; i < toks.length; i++) {
     if (toks[i].type === 'space' && anyLine.test(toks[i].raw)) return true;
@@ -512,12 +516,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const raw = this.options.pedantic
         ? cap[0]
         : trimTrailingBlankLines(cap[0]);
-      const text = raw.replace(this.rules.other.codeRemoveIndent, '');
       return {
         type: 'code',
         raw,
         codeBlockStyle: 'indented',
-        text,
+        text: raw.replace(this.rules.other.codeRemoveIndent, ''),
       };
     }
   }
@@ -1397,9 +1400,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
     }
     const runPrevChar = lastCodePoint(maskedSrc, runStart);
-    const runPrevPunct = runPrevChar === '*' || runPrevChar === '_' || ri.punctuation.test(runPrevChar);
-    if (runStart < srcStart) prevChar = runPrevChar;
-    const prevPunct = runStart < srcStart ? runPrevPunct : (prevChar === '*' || prevChar === '_' || ri.punctuation.test(prevChar));
+    const runPrevPunct = isPunct(runPrevChar, ri);
+    const prevPunct = runStart < srcStart ? (prevChar = runPrevChar, runPrevPunct) : isPunct(prevChar, ri);
 
     // _ can't be between two alphanumerics; punct-after-delim needs punct/start before it
     const nextChar = match[1] || match[3] || '';
@@ -1454,7 +1456,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (src.charCodeAt(0) !== 126) return; // ~
     const ri = this.rules.inline;
     const match = ri.delLDelim.exec(src);
-    if (!match || (match[1] && prevChar && !ri.punctuation.test(prevChar))) return;
+    if (!match || (match[1] && prevChar && !isPunct(prevChar, ri))) return;
 
     let lLength = 1;
     while (lLength < match[0].length && match[0].charCodeAt(lLength) === 126) lLength++;

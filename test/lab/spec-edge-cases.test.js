@@ -2460,3 +2460,79 @@ describe('CommonMark §2.1 / §5.2 list ASCII-only blank-line and trailing-trim 
     }
   });
 });
+
+describe('GFM HTML <a>/</a> autolink guard, cross-block inLink reset, and strikethrough after * or _', () => {
+  it('guards bare/multiline/tabbed <a> and spaced </a>, resets unclosed inLink per block, and allows <del> after * or _ before punctuation', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const cm = new Marked(COMMONMARK);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [gfm, brk]) {
+      // Bare, newline, and tab <a> tags suppress nested GFM autolinks
+      assert.strictEqual(m.parse('<a>https://example.com</a>'), '<p><a>https://example.com</a></p>\n');
+      assert.strictEqual(m.parse('<a\nhref="/x">https://example.com</a>'), '<p><a\nhref="/x">https://example.com</a></p>\n');
+      assert.strictEqual(m.parse('<a\thref="/x">www.example.com</a>'), '<p><a\thref="/x">www.example.com</a></p>\n');
+      assert.strictEqual(m.parse('<a\nhref="/x">user@example.com</a>'), '<p><a\nhref="/x">user@example.com</a></p>\n');
+      // Spaced/tabbed/uppercase </a > restores GFM autolinks for subsequent URLs
+      assert.strictEqual(m.parse('<a href="/x">in</a > https://after.com'), '<p><a href="/x">in</a > <a href="https://after.com">https://after.com</a></p>\n');
+      assert.strictEqual(m.parse('<a href="/x">in</a\t> https://after.com'), '<p><a href="/x">in</a\t> <a href="https://after.com">https://after.com</a></p>\n');
+      assert.strictEqual(m.parse('<A\nHREF="/x">www.example.com</A > https://after.com'), '<p><A\nHREF="/x">www.example.com</A > <a href="https://after.com">https://after.com</a></p>\n');
+      // Non-anchor tags starting with `a` do NOT toggle inLink
+      assert.strictEqual(m.parse('<abbr title="x">https://example.com</abbr>'), '<p><abbr title="x"><a href="https://example.com">https://example.com</a></abbr></p>\n');
+      assert.strictEqual(m.parse('<a href="/x">in</abbr> https://still-in.com</a> https://out.com'), '<p><a href="/x">in</abbr> https://still-in.com</a> <a href="https://out.com">https://out.com</a></p>\n');
+      // Unclosed inline <a> in one block does NOT suppress autolinks in subsequent blocks
+      assert.strictEqual(
+        m.parse('<a href="/x">unclosed\n\nVisit https://example.com'),
+        '<p><a href="/x">unclosed</p>\n<p>Visit <a href="https://example.com">https://example.com</a></p>\n',
+      );
+      assert.strictEqual(
+        m.parse('# <a href="/x">title\n\nhttps://example.com'),
+        '<h1><a href="/x">title</h1>\n<p><a href="https://example.com">https://example.com</a></p>\n',
+      );
+      assert.strictEqual(
+        m.parse('- <a>item\n- https://example.com'),
+        '<ul>\n<li><a>item</li>\n<li><a href="https://example.com">https://example.com</a></li>\n</ul>\n',
+      );
+
+      // GFM strikethrough after unmatched * or _ before punctuation
+      assert.strictEqual(m.parse('*~~(foo)~~'), '<p>*<del>(foo)</del></p>\n');
+      assert.strictEqual(m.parse('_~~(foo)~~'), '<p>_<del>(foo)</del></p>\n');
+      assert.strictEqual(m.parse('a*~~"old"~~'), '<p>a*<del>&quot;old&quot;</del></p>\n');
+      assert.strictEqual(m.parse('a_~~[old](/u)~~'), '<p>a_<del><a href="/u">old</a></del></p>\n');
+      assert.strictEqual(m.parse('*~(foo)~'), '<p>*<del>(foo)</del></p>\n');
+      assert.strictEqual(m.parse('_~(foo)~'), '<p>_<del>(foo)</del></p>\n');
+      // Alphanumeric before punctuation still rejects <del>
+      assert.strictEqual(m.parse('a~~(foo)~~'), '<p>a~~(foo)~~</p>\n');
+      assert.strictEqual(m.parse('a~(foo)~'), '<p>a~(foo)~</p>\n');
+    }
+
+    // AST check: html tag tokens carry accurate inLink flags
+    const toks = gfm.lexer('<a>x</a >')[0].tokens;
+    assert.strictEqual(toks[0].type, 'html');
+    assert.strictEqual(toks[0].inLink, true);
+    assert.strictEqual(toks[2].type, 'html');
+    assert.strictEqual(toks[2].inLink, false);
+
+    // Non-GFM CommonMark and Pedantic stay unaffected (no extended autolinks or <del>)
+    assert.strictEqual(cm.parse('*~~(foo)~~'), '<p>*~~(foo)~~</p>\n');
+    assert.strictEqual(ped.parse('*~~(foo)~~'), '<p>*~~(foo)~~</p>\n');
+    assert.strictEqual(cm.parse('<a>https://example.com</a>'), '<p><a>https://example.com</a></p>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial <a> tag and *-del inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated unclosed <a> paragraphs with URLs', n => '<a\nhref="/x">a\n\nhttps://example.com\n\n'.repeat(n), 2000, 150],
+      ['repeated unmatched *~~( sequences', n => '*~~('.repeat(n), 4000, 120],
+      ['repeated unmatched _~( sequences', n => '_~('.repeat(n), 4000, 120],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});

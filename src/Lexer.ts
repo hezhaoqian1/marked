@@ -257,10 +257,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     try {
       for (let i = 0; i < q.length; i++) {
         const next = q[i];
-        // an inline <pre>, <code>, <kbd> or <script> left open ends with the block
-        // holding it; carried over, it would stop every later block's text from
-        // being escaped
-        st.inRawBlock = false;
+        // an inline <a>, <pre>, <code>, <kbd> or <script> left open ends with the block
+        // holding it; carried over, it would suppress later autolinks or text escaping
+        st.inLink = st.inRawBlock = false;
         this.inlineTokens(next.src, next.tokens);
       }
     } finally {

@@ -120,8 +120,8 @@ export function splitCells(tableRow: string, count?: number): string[] {
  */
 export function rtrim(str: string, c = ' \t\n') {
   let end = str.length;
-  while (end > 0 && c.includes(str[end - 1])) end--;
-  return end === str.length ? str : str.slice(0, end);
+  while (end && c.includes(str[end - 1])) end--;
+  return str.slice(0, end);
 }
 
 export function trimTrailingBlankLines(str: string): string {

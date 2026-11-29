@@ -97,8 +97,8 @@ export const other = {
   tableAlignRight: /^[ \t]*-+:[ \t]*$/,
   tableAlignCenter: /^[ \t]*:-+:[ \t]*$/,
   tableAlignLeft: /^[ \t]*:-+[ \t]*$/,
-  startATag: /^<a /i,
-  endATag: /^<\/a>/i,
+  startATag: /^<a(\s|>)/i,
+  endATag: /^<\/a(\s|>)/i,
   startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i,
   endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i,
   startAngleBracket: /^</,
@@ -447,7 +447,7 @@ const _inlineLabel = edit(
 const _bareHrefChar = /\\[^\x00-\x20\x7f]|\\(?=[ \t\n])|[^\x00-\x20\x7f\\()]/;
 let _bareHrefParens = '';
 for (let i = 0; i < 3; i++) {
-  _bareHrefParens = `\\((?:${_bareHrefChar.source}${_bareHrefParens ? '|' + _bareHrefParens : ''})*\\)`;
+  _bareHrefParens = `\\((?:${_bareHrefChar.source}${_bareHrefParens && '|' + _bareHrefParens})*\\)`;
 }
 const _bareHref = new RegExp(`(?!<)(?:${_bareHrefChar.source}|${_bareHrefParens})+`);
 
