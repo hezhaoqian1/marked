@@ -1399,3 +1399,45 @@ describe('CommonMark §6.3 / RFC 3986 bare percent encoding in cleanUrl', () => 
     }
   });
 });
+
+describe('CommonMark §4.6 HTML Block Type 7 single-line closing tag boundary', () => {
+  it('rejects newlines inside Type 7 closing tags while preserving single-line Type 7, Type 6, and AST structure', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(
+        m.parse('</a\n\n>\n# Heading'),
+        '<p>&lt;/a</p>\n<blockquote>\n</blockquote>\n<h1>Heading</h1>\n',
+      );
+      assert.strictEqual(
+        m.parse('</span\n>\n*important*'),
+        '<p>&lt;/span</p>\n<blockquote>\n</blockquote>\n<p><em>important</em></p>\n',
+      );
+      // Valid single-line Type 7 closing tags with spaces/tabs still form raw HTML blocks
+      assert.strictEqual(m.parse('</custom \t>\t\n*not em*'), '</custom \t>\t\n*not em*');
+      // Type 6 closing tag followed by newline still starts a Type 6 HTML block per §4.6
+      assert.strictEqual(m.parse('</div\n> quote'), '</div\n> quote');
+    }
+
+    // AST emits separate paragraph, blockquote, and heading tokens (not a single swallowed html block)
+    const toks = cm.lexer('</a\n\n>\n# Heading').filter(t => t.type !== 'space');
+    assert.deepStrictEqual(toks.map(t => t.type), ['paragraph', 'blockquote', 'heading']);
+  });
+
+  it('stays strictly linear O(n) on adversarial unclosed closing-tag inputs', () => {
+    const cm = new Marked(COMMONMARK);
+    const payloads = [
+      ['unclosed </span before many newlines and >', n => '</span' + '\n'.repeat(n) + '>\n# h', 16000, 100],
+      ['unclosed </span with many spaces/tabs before newline and >', n => '</span' + ' \t'.repeat(n) + '\n>\n*a*', 16000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      cm.parse(gen(200));
+      const t0 = performance.now();
+      cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
