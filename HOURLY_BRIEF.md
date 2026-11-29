@@ -1,27 +1,29 @@
-# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 6 落地 `2365349` · CommonMark §4.7 `def` 制表符 `\t` 支持)
+# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 7 落地 `45cf59e` · GFM §6.9 协议自动链接前缀边界修复)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **用户可感知边缘场景 Round 6 — CommonMark 0.31.2 §4.7 链接引用定义（`def`）制表符 `\t` 支持已落地（`2365349`，#37）**：
-  - **修复问题**：此前在 README/文档底部用 `\t` 对齐的链接引用定义（`[home]:\thttps://example.com`、`[docs]: /docs\t"Title"`、跨行 `\t` 缩进目标/标题，或行尾带 `\t`）在 `marked` 中会整条失效并退化为普通段落文本。
-  - **极简改动（仅 `src/rules.ts:177` 1 行，体积反减 `-4 B` gzip）**：
-    - 将 `def` 冒号后、URL 与标题之间及行尾空白从纯空格扩展为 `[ \t]`，同时把原先存在重叠回溯的 ` +(?:\n[ \t]*)?| *\n[ \t]*` 化简为首字符两两互斥的 `(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)`；保持严格的 `^ {0,3}` 行首空格上限（`\t[a]: /u` 与 4 空格缩进仍保持缩进代码块，`Lexer.ts` `c0 === 32 || c0 === 91` 快路径保持完全一致）。
-  - **测试与审计**：新增 `test/specs/new/def_tabs.{md,html}`（20 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 6 AST / 预设隔离 / 4 组 `N=16,000` O(n) 对抗测试；`recheck --safe` **`block.normal.def` // safe**；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**。
+- **用户可感知边缘场景 Round 7 — GFM §6.9 扩展 URL 协议自动链接前缀边界强制检查已落地（`45cf59e`，#39）**：
+  - **修复问题**：此前在默认 GFM/Breaks 模式下，`sftp://example.com` 会被拦腰截断并协议降级渲染为 `s<a href="ftp://example.com">ftp://example.com</a>`，`tftp://`、`SFTP://`、`myhttp://`、`foohttps://`、`1http://` 同理；同时 `` ``mailto:a@b.com `` / `~~mailto:a@b.com` 也会漏判。
+  - **极简改动（仅 `src/rules.ts:555–565`）**：
+    - 将 `http://` / `https://` / `ftp://`、`mailto:` / `xmpp:` 与 `www.` 的停止边界统一收拢为 `urlStart`：`(?<![a-zA-Z0-9])(?:(?:protocol):\/\/|emailProtocol)|(?<![^\s*_~(])www\.`（`inlineTextBreaks` 自动继承），删除原先重复的两处 `[^a-zA-Z0-9](?=emailProtocol)` 分支；
+    - 阻断 `[a-zA-Z0-9]` 紧邻协议前缀的误匹配（对齐 `cmark-gfm` `!cmark_isalnum(prev)`），同时完整保留引号/括号/中文/标点/反引号/波浪线后的合法自动链接（`"https://..."`、`(https://...)`、`url=https://...`、`foo_http://...`、`中文https://...`、`` ``https://... ``、`~~mailto:...`）及 `<sftp://...>` / `[sftp](sftp://...)`。
+  - **测试、Oracle 与审计**：新增 `test/specs/new/autolink_protocol_boundary.{md,html}`（20 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 7 预设/AST/5 组 `N=8,000–16,000` O(n) 对抗测试；`oracle-hashes.json` 仅同步 `fuzz.gfm` & `fuzz.breaks` 中含词中 `[a-zA-Z0-9]https://` 的 13 份 fuzz 文档（`-715 B`，`repoDocs`/`commonmark`/`pedantic` 零变动）；`recheck --safe` **`inline.gfm.text` & `inline.breaks.text` 2/2 // safe**；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**。
   - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,703 B` raw（`-8,390 B` / `-11.80%` vs 基线） / `23,586 B` gz（`gz9 23,568 B`，`+9.95%`，比 Round 5 反减 `-4 B`，较 `23,596 B` 硬上限余量回升至 `+10 B`）**；UMD `63,583 B` raw / `23,976 B` gz。
-    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.30×`** / CM **`1.37×`** · `prose` GFM **`3.44×`** / CM **`1.62×`** · `list` **`1.67×`/`1.51×`** · `table` **`1.33×`/`1.60×`** · `inline` **`1.11×`/`1.13×`**。
-    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`61.6 / 42.9 us` (`1.20×`/`1.16×`)** · `comment-5kb` **`327.6 / 242.9 us` (`0.86×`/`0.90×`)** · `readme-20kb` **`1176.1 / 962.5 us` (`1.15×`/`1.22×`)** · 5 进程冷启动 1 KB **`24.19 vs 29.59 ms` (`0.82×`)**（快于 `commonmark.js 35.72 ms`、`markdown-it 57.61 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2067/2067** · Unit **275/276** · Lab **96/96**（Oracle 6/6 且 0/500 差异、`oracle-hashes.json` 零改动；Extensions 20/20；Edge-cases 39/39；ReDoS 26/26；Fuzz 5/5）· `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,712 B` raw（`-8,381 B` / `-11.79%` vs 基线） / `23,590 B` gz（`gz9 23,576 B`，`+9.97%`，较 `23,596 B` 硬上限留出 `+6 B` 余量）**；UMD `63,592 B` raw / `23,983 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`11.07 MB/s (1.18×)`** / CM **`16.16 MB/s (1.30×)`** · `prose` GFM **`3.45×`** / CM **`2.89×`** · `list` **`1.45×`/`1.42×`** · `table` **`1.11×`/`1.46×`** · `inline` **`1.20×`/`1.06×`**。
+    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`54.1 / 33.8 us` (`1.23×`/`1.27×`)** · `comment-5kb` **`249.8 / 199.8 us` (`1.31×`/`1.18×`)** · `readme-20kb` **`1590.5 / 1103.0 us` (`0.79×`/`0.93×`)** · 5 进程冷启动 1 KB **`27.25 vs 30.84 ms` (`0.88×`)**（快于 `commonmark.js 49.19 ms`、`markdown-it 77.42 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2069/2069** · Unit **275/276** · Lab **98/98**（Oracle 6/6、Extensions 20/20、Edge-cases 41/41、ReDoS 26/26、Fuzz 5/5）· `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
 - **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
   - **Round 3 (`687ca64`, #29)**：GFM §6.9 扩展 `www.` 自动链接前导边界强制检查。
   - **Round 4 (`d6764cc`, #31)**：CommonMark §4.7 / §6.3 链接引用定义标题/标签及 `parseInline` 标题拒绝跨空行。
   - **质量回溯严审 #1 (`b498402`, #33)**：只读审计 `3efd4cc2` 检出 10 项真问题全部先补复现测试并闭环，获 **`VERDICT: APPROVE`**。
-  - **Round 5 (`dfb7ee8`, #35)**：GFM §4.10 表格制表符 `\t` 完整支持（分隔行、对齐、Setext 打断、纯 `\t` 空行终止；`recheck` 8/8 safe，`880cf4fd` APPROVE）。
-  - **下一轮候选（已写入 `MEMORY.md`）**：挑选下一个高感知低体积边缘场景（GFM `MAILTO:`/`XMPP:` 大小写不敏感扩展自动链接、或 CommonMark/GFM 行内/块级边缘排查）；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-29 13:39 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `2365349` + docs sync; **0 dirty/untracked files**; 23 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2067/2067 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4856`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **Round 5 (`dfb7ee8`, #35)**：GFM §4.10 表格制表符 `\t` 完整支持（`recheck` 8/8 safe，`880cf4fd` APPROVE）。
+  - **Round 6 (`2365349`, #37)**：CommonMark 0.31.2 §4.7 链接引用定义 `def` 制表符 `\t` 支持（`-4 B` gz，`recheck` safe，`880cf4fd` APPROVE）。
+  - **下一轮候选（已写入 `MEMORY.md`）**：继续每次挑 1 个用户可感知的低体积边缘场景（如 GFM `MAILTO:`/`XMPP:` 大小写不敏感扩展自动链接、或 CommonMark/GFM 常见书写陷阱）；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
+- **Updated**: `2026-11-29 14:21 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `45cf59e` + docs sync; **0 dirty/untracked files**; 25 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2069/2069 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4856`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -100,8 +102,8 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 6（`2365349`，CommonMark §4.7 `def` 制表符 `\t` 支持）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4856`。
-- **推送本地已验证提交到 `github`**（23 笔本地提交，`7d7facd`..最新提交）：
+  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 7（`45cf59e`，GFM §6.9 协议自动链接前缀边界修复）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-4856`。
+- **推送本地已验证提交到 `github`**（25 笔本地提交，`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
