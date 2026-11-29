@@ -1236,3 +1236,52 @@ describe('CommonMark §4.7 link reference definition (def) tab support', () => {
     }
   });
 });
+
+describe('GFM §6.9 extended protocol autolink preceding-boundary enforcement', () => {
+  it('blocks mid-word protocol autolinks (sftp://, tftp://, foohttp://) across GFM/Breaks while preserving AST and presets', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const cm = new Marked(COMMONMARK);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [gfm, brk]) {
+      assert.strictEqual(m.parse('sftp://example.com'), '<p>sftp://example.com</p>\n');
+      assert.strictEqual(m.parse('tftp://example.com'), '<p>tftp://example.com</p>\n');
+      assert.strictEqual(m.parse('myhttp://example.com'), '<p>myhttp://example.com</p>\n');
+      assert.strictEqual(m.parse('1https://example.com'), '<p>1https://example.com</p>\n');
+      assert.strictEqual(m.parse('``https://example.com'), '<p>``<a href="https://example.com">https://example.com</a></p>\n');
+      assert.strictEqual(m.parse('``mailto:a@b.com'), '<p>``<a href="mailto:a@b.com">mailto:a@b.com</a></p>\n');
+    }
+
+    // Breaks newline right before protocol still autolinks
+    assert.strictEqual(brk.parse('sftp://a.com\nhttps://b.com'), '<p>sftp://a.com<br><a href="https://b.com">https://b.com</a></p>\n');
+
+    // AST emits a single text token for sftp://example.com (no spurious ftp:// link token)
+    const para = gfm.lexer('sftp://example.com')[0];
+    assert.strictEqual(para.tokens.length, 1);
+    assert.strictEqual(para.tokens[0].type, 'text');
+    assert.strictEqual(para.tokens[0].text, 'sftp://example.com');
+
+    // CommonMark & Pedantic remain isolated (neither autolinks bare URLs)
+    assert.strictEqual(cm.parse('sftp://example.com https://example.com'), '<p>sftp://example.com https://example.com</p>\n');
+    assert.strictEqual(ped.parse('sftp://example.com https://example.com'), '<p>sftp://example.com https://example.com</p>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial repeated protocol-boundary inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated sftp:// words', n => 'sftp://a.b '.repeat(n), 8000, 120],
+      ['repeated myhttp:// words', n => 'myhttp://a.b '.repeat(n), 8000, 120],
+      ['repeated foomailto: non-emails', n => 'foomailto:x '.repeat(n), 8000, 120],
+      ['repeated space-mailto non-emails', n => 'a mailto:'.repeat(n), 8000, 120],
+      ['long backtick run before https://', n => '`'.repeat(n) + 'https://example.com', 16000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});

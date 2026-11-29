@@ -553,13 +553,15 @@ const gfmUrl = edit(
 );
 const gfmBackpedal = /^(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)](?!$))+/;
 const inlineTextGfm = edit(
-  /^(?:[A-Za-z0-9.+-]+(?=@)|[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~emailChar])(?=[emailChar]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)|[^emailChar](?=[emailChar]+@))))/,
+  /^(?:[A-Za-z0-9.+-]+(?=@)|(`+|~+|[^`~emailChar])(?=[emailChar]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|urlStart|$)|[^ ](?= {2,}\n)|[^emailChar](?=[emailChar]+@))))/,
   /emailChar/g, 'A-Za-z0-9._+-',
+  // GFM §6.9: extended protocol/email-protocol autolinks cannot start mid-word (e.g. sftp://, foohttp://),
+  // and `www.` may only start at line start, after whitespace, or after `*`, `_`, `~`, or `(`.
+  'urlStart', supportsLookbehind
+    ? '(?<![a-zA-Z0-9])(?:(?:protocol):\\/\\/|emailProtocol)|(?<![^\\s*_~(])www\\.'
+    : '(?:protocol):\\/\\/|emailProtocol|www\\.',
   'protocol', _caseInsensitiveProtocol,
-  /emailProtocol/g, /(?:mailto|xmpp):/,
-  // GFM: a www autolink starts only at the beginning of a line, after whitespace or after
-  // `*`, `_`, `~` or `(`. Without lookbehind support, keep stopping at every `www.`.
-  'wwwStart', supportsLookbehind ? '(?<![^\\s*_~(])www\\.' : 'www\\.',
+  'emailProtocol', /(?:mailto|xmpp):/,
 );
 
 const inlineGfm: Record<InlineKeys, RegExp> = {
