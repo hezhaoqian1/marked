@@ -1353,3 +1353,49 @@ describe('CommonMark §6.2 / GFM §6.5 astral Unicode surrogate-pair prevChar in
     }
   });
 });
+
+describe('CommonMark §6.3 / RFC 3986 bare percent encoding in cleanUrl', () => {
+  it('encodes bare/invalid % while preserving valid %XX escapes across all presets and keeps decodeURI safe', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk, ped]) {
+      assert.strictEqual(m.parse('[a](/50%_off)'), '<p><a href="/50%25_off">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/100%)'), '<p><a href="/100%25">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/foo%ZZbar)'), '<p><a href="/foo%25ZZbar">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/foo%2)'), '<p><a href="/foo%252">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/foo%%20bar)'), '<p><a href="/foo%25%20bar">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/foo%20bar%25%2f%C3%A9)'), '<p><a href="/foo%20bar%25%2f%C3%A9">a</a></p>\n');
+      assert.strictEqual(m.parse('![x](/img/100%.png)'), '<p><img src="/img/100%25.png" alt="x"></p>\n');
+    }
+
+    // Rendered hrefs containing bare % remain valid RFC 3986 URIs that decodeURI can safely decode
+    for (const href of ['/100%', '/50%_off', '/foo%ZZ', '/foo%%20bar', '/foo%25%20bar']) {
+      const html = cm.parse(`[a](${href})`);
+      const m = /href="([^"]+)"/.exec(html);
+      assert.ok(m, `expected href for ${href}`);
+      assert.doesNotThrow(() => decodeURI(m[1]));
+    }
+
+    // Unpaired surrogate still fails encodeURI gracefully (cleanUrl -> null -> fallback link text)
+    assert.strictEqual(cm.parse('[fallback](/bad\uD800url)'), '<p>fallback</p>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial percent-heavy URLs', () => {
+    const cm = new Marked(COMMONMARK);
+    const payloads = [
+      ['repeated bare % in href', n => '[a](/' + '%'.repeat(n) + ')', 16000, 100],
+      ['repeated %25 in href', n => '[a](/' + '%25'.repeat(n) + ')', 16000, 100],
+      ['repeated invalid %Z in href', n => '[a](/' + '%Z'.repeat(n) + ')', 16000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      cm.parse(gen(200));
+      const t0 = performance.now();
+      cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
