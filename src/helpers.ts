@@ -39,10 +39,8 @@ let unescRe: RegExp | undefined;
  */
 export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp): string {
   if (!text) return text;
-  const isStock = anyPunct === origInGfm.anyPunctuation;
-  const hasNcr = text.includes('&#') && other.numericCharacterReference.test(text);
-  const hasBs = !isStock || text.includes('\\');
-  if (!hasNcr && !(anyPunct && hasBs && text.includes('&') && text.includes(';'))) {
+  const isStock = anyPunct === origInGfm.anyPunctuation, hasBs = !isStock || text.includes('\\');
+  if (!(text.includes('&#') && other.numericCharacterReference.test(text)) && !(anyPunct && hasBs && text.includes('&') && text.includes(';'))) {
     return anyPunct && hasBs ? text.replace(anyPunct, '$1') : text;
   }
   const ncr = other.numericCharacterReferenceOrAmpersand;
@@ -70,8 +68,7 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
 
 export function cleanUrl(href: string) {
   try {
-    const encoded = encodeURI(href);
-    return href.includes('%') ? encoded.replace(other.percentDecode, '%') : encoded;
+    return encodeURI(href).replace(other.percentDecode, '%');
   } catch {
     return null;
   }
@@ -174,8 +171,8 @@ export function findClosingBracket(str: string, b: string) {
   return level > 0 ? -2 : -1;
 }
 
-/** Tuple `[pos, rStart, len, kind, mc]` for cached per-slot delimiter events. */
-type DelimIndex = [number[], number[], number[], number[], (Int32Array | undefined)[]];
+/** Tuple `[ev, mc]` where `ev` holds stride-4 `[pos, rStart, len, kind]` delimiter events. */
+type DelimIndex = [number[], (Int32Array | undefined)[]];
 
 /**
  * Lazy closer hints and delimiter indices for one inline `maskedSrc`:
@@ -229,8 +226,7 @@ function findLastPossibleCloserBackward(src: string, slot: 0 | 1 | 2): number {
   while (i > 0 && (i = src.lastIndexOf(ch, i)) > 0) {
     while (i > 0 && src.charCodeAt(i - 1) === code) i--;
     if (!i) return -1;
-    const prev = src.charCodeAt(i - 1);
-    if (prev !== 32 && prev !== 9 && prev !== 10 && prev !== 13 && prev !== 12) return i;
+    if (!' \t\n\r\f'.includes(src[i - 1])) return i;
     i--;
   }
   return -1;
@@ -252,33 +248,28 @@ function getOrBuildDelimIndex(
   const idxs = frame[7] ??= [], regs = frame[8] ??= [];
   let index = idxs[slot];
   if (!index || regs[slot] !== scanReg) {
-    const pos: number[] = [], rStart: number[] = [], len: number[] = [], kind: number[] = [];
-    const maskedSrc = frame[0];
+    const ev: number[] = [], maskedSrc = frame[0];
     scanReg.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = scanReg.exec(maskedSrc))) {
       const r = readDelimMatch(m);
-      if (!r) continue;
-      pos.push(m.index);
-      rStart.push(m.index + m[0].length - r.length);
-      len.push(r.length);
-      kind.push(readDelimKind(m));
+      if (r) ev.push(m.index, m.index + m[0].length - r.length, r.length, readDelimKind(m));
     }
-    idxs[slot] = index = [pos, rStart, len, kind, []];
+    idxs[slot] = index = [ev, []];
     regs[slot] = scanReg;
   }
   return index;
 }
 
 function getMaxCloseable(index: DelimIndex, classId: number, isDel?: boolean): Int32Array {
-  let arr = index[4][classId];
+  let arr = index[1][classId];
   if (arr) return arr;
-  const [, , len, kind] = index, m = len.length;
+  const ev = index[0], m = ev.length >> 2;
   arr = new Int32Array(m + 1);
-  const skipMod = isDel || !classId ? -1 : 3 - (classId >> 2), canClose = (classId & 2) !== 0, midRun = (classId & 1) !== 0;
+  const skipMod = isDel || !classId ? -1 : 3 - (classId >> 2), canClose = classId & 2, midRun = classId & 1;
   let mc = 0;
   for (let i = m - 1; i >= 0; i--) {
-    const rLen = len[i], k = kind[i];
+    const rLen = ev[(i << 2) + 2], k = ev[(i << 2) + 3];
     if (isDel && rLen !== classId + 1) {
       // ignore non-matching tilde run length
     } else if (!k) mc = mc > rLen ? mc - rLen : 0;
@@ -287,7 +278,7 @@ function getMaxCloseable(index: DelimIndex, classId: number, isDel?: boolean): I
     } else mc += rLen;
     arr[i] = mc;
   }
-  index[4][classId] = arr;
+  index[1][classId] = arr;
   return arr;
 }
 
@@ -364,11 +355,11 @@ export function scanDelimClose(
     if (checkIndex) {
       checkIndex = false;
       index ??= getOrBuildDelimIndex(frame!, slot, scanReg!);
-      const posArr = index[0];
-      let lo = 0, hi = posArr.length;
+      const ev = index[0];
+      let lo = 0, hi = ev.length >> 2;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1;
-        if (posArr[mid] < scanStart) lo = mid + 1;
+        if (ev[mid << 2] < scanStart) lo = mid + 1;
         else hi = mid;
       }
       k = lo;
@@ -385,11 +376,11 @@ export function scanDelimClose(
     }
     let rLength: number, evKind: number, rStart: number;
     if (index) {
-      if (k >= index[2].length) return;
-      rLength = index[2][k];
-      evKind = index[3][k];
-      rStart = index[1][k] - srcStart;
-      k++;
+      const ev = index[0], o = k++ << 2;
+      if (o >= ev.length) return;
+      rStart = ev[o + 1] - srcStart;
+      rLength = ev[o + 2];
+      evKind = ev[o + 3];
     } else {
       const match = reg.exec(haystack);
       if (!match || match.index > limit) {
@@ -649,4 +640,15 @@ export function scanLinkSpans(
     }
   }
   return last ? out + src.slice(last) : src;
+}
+
+export function withSaved<T extends object, R>(obj: T | undefined | null, keys: readonly (keyof T)[], fn: () => R): R {
+  if (!obj) return fn();
+  const prev: Partial<T> = {};
+  for (const k of keys) prev[k] = obj[k];
+  try {
+    return fn();
+  } finally {
+    Object.assign(obj, prev);
+  }
 }

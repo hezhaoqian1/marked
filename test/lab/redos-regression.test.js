@@ -1008,5 +1008,28 @@ describe('ReDoS time-complexity regression suite', () => {
         { sizes: [1000, 2000], options: PEDANTIC, maxMs: 60, maxRatio: 2.9 },
       );
     });
+
+    it('Audit #2 F1 & F4: keeps tight lists, lazy blockquotes, and unclosed < HTML mask strictly O(n)', () => {
+      assertLinearScaling(
+        'audit2-f1-tight-list-lines',
+        (n) => '- a\n' + '  abcdefg\n'.repeat(n),
+        { sizes: [8000, 16000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit2-f1-tight-list-codespan-lines',
+        (n) => '- a\n' + '  ```a```\n'.repeat(n),
+        { sizes: [4000, 8000], maxMs: 60, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit2-f1-bq-lazy-chunks',
+        (n) => '> a\nb\n'.repeat(n),
+        { sizes: [4000, 8000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit2-f4-unclosed-lt-mask',
+        (n) => '*' + '<a'.repeat(n) + '*',
+        { sizes: [10000, 20000], maxMs: 80, maxRatio: 2.9 },
+      );
+    });
   });
 });

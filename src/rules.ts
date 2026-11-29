@@ -1,6 +1,5 @@
 const noopTest = { exec: () => null } as unknown as RegExp;
-const listItemRegexCache: Record<string, RegExp> = Object.create(null);
-let listItemRegexCacheSize = 0;
+const listItemRegexCache = new Map<string, RegExp>();
 
 function cachedIndentRegex(pat: string, opt?: string) {
   const cache: RegExp[] = [];
@@ -32,22 +31,25 @@ try {
 }
 })();
 
-const gfmTableHeader = '^ *([^\\n ].*)\\n' // Header
-  + ' {0,3}((?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?)'; // Align
+const _tableAlign = '(?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?';
+const gfmTableHeader = '^ *([^\\n ].*)\\n {0,3}(' + _tableAlign + ')';
 
 const blockquoteStart = /^ {0,3}>/;
 const blockquoteSetextReplace2 = /^ {0,3}>[ \t]?/gm;
 const nestedBlockMarker = /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/;
 const _hrBody = '(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,}';
 const hrRegex = cachedIndentRegex(`(${_hrBody})(?:\\n+|$)`);
-const _tag = 'address|article|aside|base|basefont|blockquote|body|caption'
+const ci = (s: string) => s.replace(/[a-z]/g, c => '[' + c + c.toUpperCase() + ']');
+const _rawTag = ci('script|pre|style|textarea');
+const _tag = ci('address|article|aside|base|basefont|blockquote|body|caption'
   + '|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption'
   + '|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe'
   + '|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option'
   + '|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title'
-  + '|tr|track|ul';
-// HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot
-const _htmlInterruptCore = `(?:</?(?:${_tag})(?:[ \\t]+|\\n|/?>|$)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`;
+  + '|tr|track|ul');
+// HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot.
+// Type 5 (`<![CDATA[`) is strictly uppercase per CommonMark 0.31.2 §4.6.
+const _htmlInterruptCore = `(?:</?(?:${_tag})(?:[ \\t]+|\\n|/?>|$)|<(?:(?:${_rawTag})(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`;
 const _heading = '#{1,6}(?:[ \\t\\n]|$)';
 // CommonMark §4.5: a backtick fence's info string cannot contain backticks, so
 // inline code spans like ```` ```foo``` ```` do not open a fenced code block.
@@ -119,15 +121,12 @@ export const other = {
   notSpaceStart: /^\S*/,
   endingNewline: /\n$/,
   listItemRegex: (bull: string) => {
-    let regex = listItemRegexCache[bull];
-    if (!regex) {
-      regex = new RegExp(`^( {0,3}${bull})((?:[\t ][^\\n]*)?(?:\\n|$))`);
-      if (listItemRegexCacheSize < 16) {
-        listItemRegexCache[bull] = regex;
-        listItemRegexCacheSize++;
-      }
+    let r = listItemRegexCache.get(bull);
+    if (!r) {
+      r = new RegExp(`^( {0,3}${bull})((?:[\t ][^\\n]*)?(?:\\n|$))`);
+      if (listItemRegexCache.size < 16) listItemRegexCache.set(bull, r);
     }
-    return regex;
+    return r;
   },
   nextBulletRegex: cachedIndentRegex('(?:[*+-]|\\d{1,9}[.)])((?:[ \t][^\\n]*)?(?:\\n|$))'),
   hrRegex,
@@ -138,7 +137,7 @@ export const other = {
   pedanticHeadingBeginRegex: cachedIndentRegex('#'),
   // a list item ends where a paragraph would be interrupted, so this mirrors the
   // html start conditions in the paragraph rule below; type 7 is excluded there
-  htmlBeginRegex: cachedIndentRegex(_htmlInterruptCore, 'i'),
+  htmlBeginRegex: cachedIndentRegex(_htmlInterruptCore),
   blockquoteBeginRegex: cachedIndentRegex('>'),
   // list item and blockquote markers that open nested blocks at the start of a line, as in `- > # heading`
   nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/,
@@ -158,8 +157,8 @@ const _htmlInterrupt = ' {0,3}' + _htmlInterruptCore;
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
-const lheadingCore = /^(?!bull(?:[ \t\n]|$)|blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|list|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
-const createLheading = (tablePat: RegExp, tableVal: string | RegExp) => applyBlockInterrupts(
+const lheadingCore = /^(?!bull(?:[ \t\n]|$)|blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|list|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+const createLheading = (tablePat: string | RegExp, tableVal: string | RegExp) => applyBlockInterrupts(
   lheadingCore,
   other.listInterruptsParagraph, // only paragraph-interrupting lists can interrupt a setext heading
   'bull', bullet,
@@ -184,19 +183,16 @@ const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/, /bull/g, bullet);
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
 const html = edit(
   '^ {0,3}(?:' // optional indentation
-  + '<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</\\1>[^\\n]*\\n*|$)' // (1)
+  + `<(${_rawTag})(?:[\\s>]|$)[\\s\\S]*?(?:</(?:${_rawTag})>[^\\n]*\\n*|$)` // (1)
   + '|comment[^\\n]*(\\n+|$)' // (2)
   + '|<\\?[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)' // (3)
-  + '|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
+  + '|<![A-Za-z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
   + '|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)' // (5)
-  + '|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (6)
-  + '|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) open tag
-  + '|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)' // (7) closing tag
+  + `|(?:</?(tag)(?:[ \\t]+|\\n|/?>|$)|(?:<(?!(?:${_rawTag})(?![a-zA-Z0-9-]))([a-zA-Z][a-zA-Z0-9-]*)(?:attribute)*?[ \\t]*/?|</[a-zA-Z][a-zA-Z0-9-]*[ \\t]*)>(?=[ \\t]*(?:\\n|$)))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)` // (6)-(7)
   + ')',
   'comment', _comment,
   'tag', _tag,
   'attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/,
-  'i',
 );
 
 const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string, ...extra: (string | RegExp)[]) => edit(
@@ -207,11 +203,10 @@ const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string
   /fences/g, ' {0,3}' + _fenceOpen,
   'list', listInterrupt,
   /html/g, _htmlInterrupt, // blocks can be interrupted by html blocks of types (1) to (6)
-  'i',
 );
 
-const lheading = createLheading(/\|table/g, '');
-const lheadingGfm = createLheading(/table/g, / {0,3}\|?(?:[:\- \t]*\|)+[\:\- \t]*\n/);
+const lheading = createLheading('|table', '');
+const lheadingGfm = createLheading('table', ' {0,3}(?=[ \\t:-]*[:|])' + _tableAlign + '\\n');
 
 const createParagraph = (listInterrupt: RegExp, tableInterrupt?: RegExp) => applyBlockInterrupts(
   _paragraph,
@@ -238,7 +233,6 @@ const blockquote = edit(
   'first', edit(blockquoteLine, 'blank', /[ \t]*(?:\n|$)| {4}/),
   'next', edit(blockquoteLine, 'blank', /[ \t]*(?:\n|$)/),
   /paragraph/g, blockquoteParagraph,
-  'i',
 );
 
 /**
@@ -291,7 +285,6 @@ const pedanticParagraph = edit(
   'blockquote', ' {0,3}>',
   '|fences|list|html|table', '',
   'lheading', lheading, // last, so the replacements above do not match inside it
-  'i',
 );
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
@@ -345,7 +338,7 @@ const blockSkip = edit(
   'link', /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/,
   'precode-', supportsLookbehind ? '(?<!`)()' : '(^^|[^`])',
   'code', /(?<b>`+)[^`]+\k<b>(?!`)/,
-  'html', /<(?! )[^<>]*?>/,
+  'html', /<(?! )/,
   'g',
 );
 
@@ -495,7 +488,7 @@ const reflinkSearch = edit(
   'g',
 );
 
-const _caseInsensitiveProtocol = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
+const _caseInsensitiveProtocol = ci('https?|ftp');
 const _extendedEmail = /[A-Za-z0-9._+-]+@[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
 const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/, /email/g, _extendedEmail);
 

@@ -58,11 +58,11 @@ describe('spec & parser edge-case regression guards (Explorer B/C audit)', () =>
     );
   });
 
-  it('5. prevents GFM setext heading when interrupted by 4+ spaces and pipe (Explorer C Bug #3)', () => {
+  it('5. allows GFM setext heading when continuation line has 4+ spaces and bare pipe (CommonMark/GFM parity)', () => {
     const gfm = new Marked(DEFAULT_GFM);
     assert.strictEqual(
       gfm.parse('foo\n    |\n==='),
-      '<p>foo\n    |\n===</p>\n',
+      '<h1>foo\n    |</h1>\n',
     );
   });
 
@@ -2116,5 +2116,48 @@ describe('CommonMark §4.5 backtick code spans with backticks in info string do 
       const dt = performance.now() - t0;
       assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
     }
+  });
+});
+
+describe('Audit #2 regressions: CDATA case-sensitivity, HTML < mask, GFM lheading table lookahead, and uppercase HTML pre flag', () => {
+  it('enforces uppercase <![CDATA[, cross-tag Type 1 closing, inline HTML < masking, GFM lheading bare pipes, and case-insensitive html.pre', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+
+    // Finding #3: <![CDATA[ is strictly uppercase per CommonMark 0.31.2 §4.6
+    for (const m of [cm, gfm]) {
+      assert.strictEqual(m.parse('foo\n<![cdata[bar]]>'), '<p>foo\n&lt;![cdata[bar]]&gt;</p>\n');
+      assert.strictEqual(m.parse('foo\n<![CDATA[bar]]>'), '<p>foo</p>\n<![CDATA[bar]]>');
+      assert.strictEqual(m.parse('foo\n<![cdata[bar]]>\n==='), '<h1>foo\n&lt;![cdata[bar]]&gt;</h1>\n');
+      assert.strictEqual(m.parse('- a\n<![cdata[bar]]>'), '<ul>\n<li>a\n&lt;![cdata[bar]]&gt;</li>\n</ul>\n');
+      assert.strictEqual(m.parse('> a\n<![cdata[bar]]>'), '<blockquote>\n<p>a\n&lt;![cdata[bar]]&gt;</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('<PRE>\n*a*\n</pre>'), '<PRE>\n*a*\n</pre>');
+      assert.strictEqual(m.parse('<pre>\n*a*\n</script>'), '<pre>\n*a*\n</script>');
+
+      // Finding #4: inline HTML containing `<` is masked in #maskBlocks
+      assert.strictEqual(m.parse('*foo <!a <b*> bar*'), '<p><em>foo <!a <b*> bar</em></p>\n');
+      assert.strictEqual(m.parse('*foo <?x <b*?> bar*'), '<p><em>foo <?x <b*?> bar</em></p>\n');
+      assert.strictEqual(m.parse('*foo <!--<b*--> bar*'), '<p><em>foo <!--<b*--> bar</em></p>\n');
+      assert.strictEqual(m.parse('*foo <a title="<*"> bar*'), '<p><em>foo <a title="<*"> bar</em></p>\n');
+    }
+
+    // Finding #5: GFM lheading table lookahead requires `-` and does not reject line-1 `|---|`
+    assert.strictEqual(gfm.parse('|\n==='), '<h1>|</h1>\n');
+    assert.strictEqual(gfm.parse('a\n|\n==='), '<h1>a\n|</h1>\n');
+    assert.strictEqual(gfm.parse('a\n|\t\n==='), '<h1>a\n|</h1>\n');
+    assert.strictEqual(gfm.parse('a\n:|\n==='), '<h1>a\n:|</h1>\n');
+    assert.strictEqual(gfm.parse('a\n  |  \n---'), '<h2>a\n  |</h2>\n');
+    assert.strictEqual(gfm.parse('|---|\n==='), '<h1>|---|</h1>\n');
+    assert.strictEqual(gfm.parse('a | b\n--- | ---\n==='), '<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>===</td>\n<td></td>\n</tr>\n</tbody></table>\n');
+
+    // Finding #6a: case-insensitive `pre` flag on Type 1 HTML block tokens
+    for (const tag of ['PRE', 'SCRIPT', 'STYLE', 'Pre', 'Script', 'Style']) {
+      const toks = gfm.lexer(`<${tag}>\nx\n</${tag}>`);
+      assert.strictEqual(toks[0].type, 'html');
+      assert.strictEqual(toks[0].pre, true, `expected pre: true for <${tag}>`);
+    }
+    const taToks = gfm.lexer('<TEXTAREA>\nx\n</TEXTAREA>');
+    assert.strictEqual(taToks[0].type, 'html');
+    assert.strictEqual(taToks[0].pre, false);
   });
 });

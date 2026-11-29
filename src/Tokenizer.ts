@@ -32,6 +32,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 
 const PED_LINE_BREAK_RE = /[\n\r\u2028\u2029]/g;
 const BQ_STRIP_ONE = /^ {0,3}> ?/;
+const BQ_STRIP_Y = / {0,3}>[ \t]?/y;
 const TBL_L2 = / {0,3}[|:-]/y;
 let pedLabelOpen: RegExp | undefined;
 
@@ -161,7 +162,6 @@ function backpedalUrl(url: string): string {
 
 const nestedBlockMarkerSticky = new RegExp(origNestedBlockMarker.source.slice(1), 'y');
 const listBulletPrefix = /^ {0,3}(?:[*+-]|\d{1,9}[.)])/;
-const setextUnderlineLine = /^ {0,3}(?:=+|-+) *$/;
 const setextUnderlineWithTabs = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const leadingUpToThreeSpaces = /^ {0,3}/;
 
@@ -225,9 +225,7 @@ function joinLines(a: string, b: string): string {
  * `/^ {0,maxSpaces}((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/`.
  */
 function isHrLine(str: string, maxSpaces: number): boolean {
-  let end = str.length;
-  while (end > 0 && str.charCodeAt(end - 1) === 10) end--;
-  while (end > 0 && (str.charCodeAt(end - 1) === 32 || str.charCodeAt(end - 1) === 9)) end--;
+  const end = rtrim(rtrim(str, '\n'), ' \t').length;
   if (end < 3) return false;
   const hr = str.charCodeAt(end - 1);
   if (hr !== 45 && hr !== 95 && hr !== 42) return false;
@@ -274,7 +272,7 @@ function parseTableHeader(row1: string, row2: string, ro: Rules['other']): [stri
 
 function isSetextLazyContinuation(pedantic: boolean, prevLine: string, nextLine: string, rules: Rules): boolean {
   return !pedantic
-    && setextUnderlineLine.test(nextLine)
+    && setextUnderlineWithTabs.test(nextLine)
     && rules.block.lheading.test(`${prevLine}\n${nextLine}`);
 }
 
@@ -289,15 +287,8 @@ function stripQuoteMarkers(line: string, depth: number, rules: Rules): string {
     while (depth-- > 0 && (next = result.replace(rules.other.blockquoteSetextReplace2, '')) !== result) result = next;
     return result;
   }
-  let pos = 0;
-  while (depth-- > 0) {
-    let s = 0;
-    while (s < 3 && line.charCodeAt(pos + s) === 32) s++;
-    if (line.charCodeAt(pos + s) !== 62) break;
-    pos += s + 1;
-    const c = line.charCodeAt(pos);
-    if (c === 32 || c === 9) pos++;
-  }
+  let pos = 0, m;
+  while (depth-- > 0 && ((BQ_STRIP_Y.lastIndex = pos), (m = BQ_STRIP_Y.exec(line)))) pos += m[0].length;
   return pos ? line.slice(pos) : line;
 }
 
@@ -332,15 +323,12 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockH
   const ro = rules.other, c = line.charCodeAt(pos);
   return c === 35
     ? ro.headingBeginRegex(4).test(line)
-    : c === 95
-      ? isBlockHr(line, rules, useFastBlockHr)
-      : c === 42 || c === 45
-        ? isBlockHr(line, rules, useFastBlockHr) || ro.blockquoteListItemStart.test(line)
-        : c === 43 || (c >= 48 && c <= 57)
-          ? ro.blockquoteListItemStart.test(line)
-          : c === 96 || c === 126
-            ? ro.blockquoteFenceOpen.test(line)
-            : c === 60 && ro.htmlBeginRegex(4).test(line);
+    : c === 60
+      ? ro.htmlBeginRegex(4).test(line)
+      : c === 96 || c === 126
+        ? ro.blockquoteFenceOpen.test(line)
+        : ((c === 95 || c === 42 || c === 45) && isBlockHr(line, rules, useFastBlockHr))
+      || ((c === 42 || c === 45 || c === 43 || (c >= 48 && c <= 57)) && ro.blockquoteListItemStart.test(line));
 }
 
 function stripNestedBlockMarkers(line: string, lm: ListMatchers, rules: Rules): string {
@@ -501,7 +489,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   space(src: string): Tokens.Space | undefined {
     const cap = this.rules.block.newline.exec(src);
-    if (cap && cap[0].length > 0) {
+    if (cap?.[0]) {
       return {
         type: 'space',
         raw: cap[0],
@@ -1082,13 +1070,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
         if (!endEarly) {
           const matchers = makeListMatchers(r, indent, pedantic);
-          let lineIsLazy = false;
+          let lineIsLazy = false, singleLine = true;
 
           while (src) {
             const rawLine = firstLineOf(src);
-            const step = stepListLine(rawLine, line, blankLine, !itemContents.includes('\n'), lineIsLazy, indent, pedantic, matchers, r);
+            const step = stepListLine(rawLine, line, blankLine, singleLine, lineIsLazy, indent, pedantic, matchers, r);
             if (!step) break;
             itemContents += '\n' + step[0];
+            singleLine = false;
             blankLine = step[1];
             lineIsLazy = step[2];
             src = src.slice(rawLine.length + 1);
@@ -1168,7 +1157,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         type: 'html',
         block: true,
         raw,
-        pre: cap[1] === 'pre' || cap[1] === 'script' || cap[1] === 'style',
+        pre: /^(?:pre|script|style)$/i.test(cap[1] || ''),
         text: raw,
       };
     }
@@ -1527,7 +1516,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return makeAutolink(s, s, 'mailto:' + s);
     }
     const bp = ri._backpedal;
-    if (bp === origBackpedal || (bp.source === origBackpedal.source && bp.flags === origBackpedal.flags)) {
+    if (bp === origBackpedal || '' + bp === '' + origBackpedal) {
       cap[0] = backpedalUrl(cap[0]);
     } else {
       let prev;

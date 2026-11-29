@@ -1306,5 +1306,79 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
         '<p>Check <em>ok!</em> and <code>VAR</code> [end]</p>\n',
       );
     });
+
+    it('Audit #2 F2: preserves shared tokenizer and renderer bindings across re-entrant parse/parseInline calls', () => {
+      // 1. Re-entrant m.parseInline inside a custom block tokenizer must not drop outer inline queue
+      const mBlock = new Marked(DEFAULT_GFM);
+      mBlock.use({
+        tokenizer: {
+          heading(src) {
+            if (src.startsWith('# ')) {
+              const inner = mBlock.parseInline('**inner**');
+              return { type: 'html', raw: '# hi\n', text: `<h1>${inner}</h1>\n` };
+            }
+            return false;
+          },
+        },
+      });
+      assert.strictEqual(mBlock.parse('# hi\n\nafter'), '<h1><strong>inner</strong></h1>\n<p>after</p>\n');
+
+      // 2. Re-entrant m.parseInline inside a custom link tokenizer must preserve outer inLink / inRawBlock / urlNoWww
+      const mInl = new Marked(DEFAULT_GFM);
+      mInl.use({
+        tokenizer: {
+          codespan(src) {
+            if (src.startsWith('`CALL`')) {
+              const h = mInl.parseInline('**ok**');
+              return { type: 'html', raw: '`CALL`', text: h };
+            }
+            return false;
+          },
+        },
+      });
+      assert.strictEqual(
+        mInl.parse('[`CALL` [nested](/b)](/a)'),
+        '<p>[<strong>ok</strong> <a href="/b">nested</a>](/a)</p>\n',
+      );
+      assert.strictEqual(
+        mInl.parse('`CALL`foo.www.example.com'),
+        '<p><strong>ok</strong>foo.www.example.com</p>\n',
+      );
+      assert.strictEqual(
+        mInl.parse('x <script>`CALL`a<b</script>'),
+        '<p>x <script><strong>ok</strong>a<b</script></p>\n',
+      );
+
+      // 3. Re-entrant m.parseInline with different options inside a custom renderer must not leak options/parser
+      const mRend = new Marked(DEFAULT_GFM);
+      mRend.use({
+        renderer: {
+          heading({ tokens, depth }) {
+            const inner = mRend.parseInline('**nested**', { silent: true });
+            return `<h${depth} silent="${!!this.options.silent}">${this.parser.parseInline(tokens)} ${inner}</h${depth}>\n`;
+          },
+        },
+      });
+      assert.strictEqual(
+        mRend.parse('# hi'),
+        '<h1 silent="false">hi <strong>nested</strong></h1>\n',
+      );
+
+      // 4. Restores bindings even when inner re-entrant call throws
+      const mThrow = new Marked(DEFAULT_GFM);
+      mThrow.use({
+        renderer: {
+          heading({ tokens }) {
+            try {
+              mThrow.parse(/** @type {any} */ (null), { silent: false });
+            } catch {
+              // expected non-string error
+            }
+            return `<h1 silent="${!!this.options.silent}">${this.parser.parseInline(tokens)}</h1>\n`;
+          },
+        },
+      });
+      assert.strictEqual(mThrow.parse('# ok'), '<h1 silent="false">ok</h1>\n');
+    });
   });
 });

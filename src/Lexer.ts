@@ -22,6 +22,7 @@ import {
   normalizeLabel,
   scanLinkSpans,
   swapCloserFrame,
+  withSaved,
 } from './helpers.ts';
 import type { BacktickState, HtmlCloserHints } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
@@ -66,21 +67,8 @@ function getLhSep(r: RegExp): RegExp {
   const k = r === origLheadingGfm ? 1 : 0;
   return lhSep[k] || (lhSep[k] = new RegExp(
     '[\\r\\u2028\\u2029]|\\n(?=' + r.source.slice(r.source.indexOf('\\n(?!') + 5, r.source.indexOf('))+?)')) + ')',
-    'gi',
+    'g',
   ));
-}
-
-function appendToBlockText(
-  lastToken: Tokens.Paragraph | Tokens.Text,
-  raw: string,
-  text: string,
-  inlineQueue: { src: string, tokens: Token[] }[],
-  popQueue?: boolean,
-): void {
-  lastToken.raw += (lastToken.raw.endsWith('\n') ? '' : '\n') + raw;
-  lastToken.text += '\n' + text;
-  if (popQueue) inlineQueue.pop();
-  inlineQueue.at(-1)!.src = lastToken.text;
 }
 
 function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean): void {
@@ -247,15 +235,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   /**
    * Static Lex Method
    */
-  static lex<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    return new _Lexer<ParserOutput, RendererOutput>(options).lex(src);
+  static lex<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>): TokensList {
+    return withSaved(options?.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).lex(src));
   }
 
   /**
    * Static Lex Inline Method
    */
-  static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    return new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src));
+  static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>): Token[] {
+    return withSaved(options?.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src)));
   }
 
   /**
@@ -304,6 +292,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let pedEnd = -1;
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
+    let lastEndsNl = !lastParagraphClipped && !!tokens.at(-1)?.raw.endsWith('\n');
+    const append = (tok: Tokens.Paragraph | Tokens.Text, raw: string, text: string, pop?: boolean) => {
+      tok.raw += (lastEndsNl ? '' : '\n') + raw;
+      tok.text += '\n' + text;
+      if (pop) this.inlineQueue.pop();
+      this.inlineQueue.at(-1)!.src = tok.text;
+      lastEndsNl = raw.endsWith('\n');
+    };
     const ext = this.options.extensions;
     const t = this.tokenizer;
     const p = _Tokenizer.prototype;
@@ -346,6 +342,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               // if there's a single \n as a spacer, it's terminating the last line,
               // so move it there so that we don't get unnecessary paragraph tags
               lastToken.raw += '\n';
+              lastEndsNl = true;
             } else {
               tokens.push(token);
             }
@@ -357,7 +354,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             src = src.slice(token.raw.length);
             // An indented code block cannot interrupt a paragraph.
             if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-              appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.text, this.inlineQueue);
+              append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.text);
             } else {
               tokens.push(token);
             }
@@ -376,7 +373,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if ((!stockBlock || c0 === 32 || c0 === 91) && (token = t.def(src))) {
           src = src.slice(token.raw.length);
           if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-            appendToBlockText(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.raw, this.inlineQueue);
+            append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.raw);
           } else {
             // The first definition of a label wins, but a later one still consumes its text
             this.tokens.links[token.tag] ||= { href: token.href, title: token.title };
@@ -407,7 +404,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           if (pedEnd > pos) {
             let end = pedEnd, q = fullSrc.indexOf('\n', pos) + 1;
             if (q > 0 && q < end) {
-              const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'yi');
+              const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
               while (q > 0 && q < end) {
                 const hit = hasSetext(q, origLheading);
                 if (nextSetext === Infinity) break;
@@ -430,11 +427,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // paragraph continuation, not a new block. Keep custom paragraph
         // tokenizers' choice to emit separate paragraphs unchanged.
         if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
-          appendToBlockText(lastToken as Tokens.Paragraph, token.raw, token.text, this.inlineQueue, true);
+          append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
           lastParagraph = lastToken;
         } else {
           tokens.push(token);
           lastParagraph = token;
+          lastEndsNl = token.raw.endsWith('\n');
         }
         lastParagraphClipped = cutSrc.length !== src.length;
         src = src.slice(token.raw.length);
@@ -445,9 +443,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = t.text(src)) {
         src = src.slice(token.raw.length);
         if (lastToken?.type === 'text') {
-          appendToBlockText(lastToken as Tokens.Text, token.raw, token.text, this.inlineQueue, true);
+          append(lastToken as Tokens.Text, token.raw, token.text, true);
         } else {
           tokens.push(token);
+          lastEndsNl = token.raw.endsWith('\n');
         }
         continue;
       }

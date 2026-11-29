@@ -1,6 +1,7 @@
 import { _Renderer } from './Renderer.ts';
 import { _TextRenderer } from './TextRenderer.ts';
 import { _defaults } from './defaults.ts';
+import { withSaved } from './helpers.ts';
 import type { MarkedToken, Token, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
@@ -72,14 +73,14 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    * Static Parse Method
    */
   static parse<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    return new _Parser<ParserOutput, RendererOutput>(options).parse(tokens);
+    return withSaved(options?.renderer, ['options', 'parser'], () => new _Parser<ParserOutput, RendererOutput>(options).parse(tokens));
   }
 
   /**
    * Static Parse Inline Method
    */
   static parseInline<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    return new _Parser<ParserOutput, RendererOutput>(options).parseInline(tokens);
+    return withSaved(options?.renderer, ['options', 'parser'], () => new _Parser<ParserOutput, RendererOutput>(options).parseInline(tokens));
   }
 
   /**
