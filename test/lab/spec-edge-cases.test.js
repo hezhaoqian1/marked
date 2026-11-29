@@ -1717,3 +1717,54 @@ describe('CommonMark §5.2 leading-zero ordered list (0{0,8}1) paragraph/table/l
     }
   });
 });
+
+describe('CommonMark §4.7 / §6.3 bare link destination non-ASCII whitespace & ASCII control-char boundaries', () => {
+  it('accepts NBSP/ideographic spaces in def and inline bare destinations while rejecting ASCII control chars (0x00-0x1F, 0x7F)', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      // Non-ASCII Unicode whitespace is valid inside bare link destinations (mirrors CommonMark Ex. 507)
+      assert.strictEqual(m.parse('[a]: /foo\u00a0bar\n\n[a]'), '<p><a href="/foo%C2%A0bar">a</a></p>\n');
+      assert.strictEqual(m.parse('[a]: /路径\u3000测试 "t"\n\n[a]'), '<p><a href="/%E8%B7%AF%E5%BE%84%E3%80%80%E6%B5%8B%E8%AF%95" title="t">a</a></p>\n');
+      assert.strictEqual(m.parse('[a]: /url\u00a0"title"\n\n[a]'), '<p><a href="/url%C2%A0%22title%22">a</a></p>\n');
+      assert.strictEqual(m.parse('[a]:\u00a0/u\n\n[a]'), '<p><a href="%C2%A0/u">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/foo\u00a0bar)'), '<p><a href="/foo%C2%A0bar">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/路径\u3000测试)'), '<p><a href="/%E8%B7%AF%E5%BE%84%E3%80%80%E6%B5%8B%E8%AF%95">a</a></p>\n');
+
+      // ASCII control characters (0x00-0x1F and 0x7F DEL) are forbidden in bare destinations
+      for (const ctrl of ['\x01', '\x0b', '\x0c', '\x1f', '\x7f']) {
+        assert.strictEqual(m.parse(`[a]: /foo${ctrl}bar\n\n[a]`), `<p>[a]: /foo${ctrl}bar</p>\n<p>[a]</p>\n`);
+        assert.strictEqual(m.parse(`[a](/foo${ctrl}bar)`), `<p>[a](/foo${ctrl}bar)</p>\n`);
+      }
+      // Trailing backslash before space/title still works in both def and inline link
+      assert.strictEqual(m.parse('[a]: /url\\ "t"\n\n[a]'), '<p><a href="/url%5C" title="t">a</a></p>\n');
+      assert.strictEqual(m.parse('[a](/url\\ "t")'), '<p><a href="/url%5C" title="t">a</a></p>\n');
+    }
+
+    // AST def.href holds raw unencoded Unicode whitespace
+    const defTok = cm.lexer('[a]: /foo\u00a0bar\n')[0];
+    assert.strictEqual(defTok.type, 'def');
+    assert.strictEqual(defTok.href, '/foo\u00a0bar');
+
+    // Pedantic mode stays unaffected
+    assert.strictEqual(ped.parse('[a]: /foo\u00a0bar\n\n[a]'), '<p>[a]: /foo\u00a0bar</p>\n<p>[a]</p>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial control-char and non-ASCII-space link/def inputs', () => {
+    const cm = new Marked(COMMONMARK);
+    const payloads = [
+      ['def with repeated NBSP segments and trailing control char', n => '[a]: /' + 'x\u00a0'.repeat(n) + '\x7f\n', 16000, 100],
+      ['inline link with repeated NBSP segments and DEL', n => '[a](/' + 'x\u00a0'.repeat(n) + '\x7f)', 16000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      cm.parse(gen(200));
+      const t0 = performance.now();
+      cm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});

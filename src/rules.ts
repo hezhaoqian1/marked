@@ -174,7 +174,7 @@ const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
 const _title = /"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\)/;
 const def = edit(
-  /^ {0,3}\[(label)\]:[ \t]*(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t]*(?:\n+|$)/,
+  /^ {0,3}\[(label)\]:[ \t]*(?:\n[ \t]*)?([^<\x00-\x20\x7f][^\x00-\x20\x7f]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t]*(?:\n+|$)/,
   'label', _blockLabel,
   // CommonMark §4.7 / §6.3: titles may span lines, must consume an escaped
   // delimiter, and cannot contain a blank line (empty or spaces/tabs only).
@@ -450,7 +450,7 @@ const _inlineLabel = edit(
 // least three levels of nesting) and backslash escapes, but must stop before
 // an unmatched ')' so adjacent links like `[a](b)[a](b)...` don't scan to the
 // end of the paragraph on every link.
-const _bareHrefChar = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/;
+const _bareHrefChar = /\\[^\x00-\x20\x7f]|\\(?=[ \t\n])|[^\x00-\x20\x7f\\()]/;
 let _bareHrefParens = '';
 for (let i = 0; i < 3; i++) {
   _bareHrefParens = `\\((?:${_bareHrefChar.source}${_bareHrefParens ? '|' + _bareHrefParens : ''})*\\)`;
