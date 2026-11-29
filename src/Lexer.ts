@@ -1,4 +1,4 @@
-import { _Tokenizer, execMaskedLink } from './Tokenizer.ts';
+import { _Tokenizer, execMaskedLink, urlNoWww } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import {
   other,
@@ -30,7 +30,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 const BLK_KEYS = 'code,fences,heading,hr,blockquote,list,html,def'.split(',');
 const INL_KEYS = 'escape,link,reflink,tag,codespan,br,inlineText,emStrong,del,autolink,url'.split(',');
 const IR_KEYS = 'tag,code,autolink,br,text,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
-const [origInGfm, origInNorm, origInBreaks, origInPed] = origInlineSets;
+const [origInGfm, origInNorm, origInBreaks] = origInlineSets;
 function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]): boolean {
   for (let i = 0; i < keys.length; i++) if (a[keys[i]] !== b[keys[i]]) return false;
   return true;
@@ -39,8 +39,8 @@ function isStockInline(t: { rules: _Tokenizer['rules'] }, ext?: { inline?: unkno
   if (ext?.inline || ext?.startInline || !sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)) return false;
   const ri = t.rules.inline as unknown as Record<string, unknown>;
   for (let i = 0; i < IR_KEYS.length; i++) {
-    const k = IR_KEYS[i] as keyof typeof origInGfm, v = ri[k];
-    if (v !== origInGfm[k] && v !== origInNorm[k] && v !== origInBreaks[k] && v !== origInPed[k]) return false;
+    const k = IR_KEYS[i] as keyof typeof origInGfm;
+    if (!origInlineSets.some(s => s[k] === ri[k])) return false;
   }
   return true;
 }
@@ -247,16 +247,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Static Lex Method
    */
   static lex<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
-    return lexer.lex(src);
+    return new _Lexer<ParserOutput, RendererOutput>(options).lex(src);
   }
 
   /**
    * Static Lex Inline Method
    */
   static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    const lexer = new _Lexer<ParserOutput, RendererOutput>(options);
-    return lexer.inlineTokens(src);
+    return new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(src);
   }
 
   /**
@@ -658,18 +656,21 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
         // url (gfm)
         if (!st.inLink && (!stockUrlGfm || hasUrlCue)) {
-          let canUrl = !stockUrlGfm;
-          if (!canUrl) {
-            const c0 = firstCode | 32;
-            if ((c0 === 104 || c0 === 102 || c0 === 119 || c0 === 109 || c0 === 120) && URL_PREFIX_RE.test(src)) {
-              canUrl = true;
-            } else if (pos >= noEmailBefore) {
-              if (lastAt === -2) lastAt = fullSrc.lastIndexOf('@');
-              canUrl = pos < lastAt;
-            }
-          }
+          // GFM §6.9: an extended `www.` autolink may only start at line start,
+          // after whitespace, or after `*`, `_`, `~`, or `(`. Non-text tokens
+          // like `[` (failed reflink) or `\[`/`\"`/`\.` (escape) must not allow
+          // a following `www.` to trigger an autolink.
+          const lt = firstCode === 119 && pos && ri.url === origInGfm.url && src.startsWith('www.') ? tokens.at(-1)?.type : '';
+          const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
+          const c0 = firstCode | 32;
+          const canUrl = !stockUrlGfm
+            || (!bw && (c0 === 104 || c0 === 102 || c0 === 119 || c0 === 109 || c0 === 120) && URL_PREFIX_RE.test(src))
+            || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
           if (canUrl) {
-            if (token = t.url(src)) {
+            urlNoWww[0] = bw;
+            token = t.url(src);
+            urlNoWww[0] = false;
+            if (token) {
               src = src.slice(token.raw.length);
               tokens.push(token);
               continue;
@@ -719,6 +720,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     } finally {
       if (hasDelimiter) endEmStrongDelCloserScan(prevCloser);
       // Restore the outer run's flag for the rest of its loop.
+      urlNoWww[0] = false;
       st.linkParenPossible = prevLP;
       st.pedParenLine = prevPL;
       st.htmlMasked = prevHM;
@@ -807,13 +809,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         punct ? '+'.repeat(match0.length) : code ? code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code : match0);
     }
 
-    // Mask out other blocks
+    // Mask out other blocks and blocks from extensions
     maskedSrc = this.#maskBlocks(maskedSrc);
-
-    // Mask out blocks from extensions
-    maskedSrc = this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;
-
-    return maskedSrc;
+    return this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;
   }
 
   private infiniteLoopError(byte: number) {

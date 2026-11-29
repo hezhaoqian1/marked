@@ -895,3 +895,75 @@ describe('Numeric character references in link href/title, defs, and fenced code
     }
   });
 });
+
+describe('GFM §6.9 extended www. autolink preceding-boundary enforcement', () => {
+  it('preserves standalone tokenizer.url, return-false spies, custom rules.inline.url, breaks, and CommonMark', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const cm = new Marked(COMMONMARK);
+
+    // Merged plain text AST on [www.example.com] and email fallback on [www.foo@bar.com]
+    const toks = gfm.lexer('[www.example.com]')[0].tokens;
+    assert.strictEqual(toks.length, 1);
+    assert.strictEqual(toks[0].type, 'text');
+    assert.strictEqual(toks[0].text, '[www.example.com]');
+    assert.strictEqual(gfm.parse('[www.foo@bar.com]'), '<p>[<a href="mailto:www.foo@bar.com">www.foo@bar.com</a>]</p>\n');
+
+    // GFM breaks & NBSP whitespace
+    assert.strictEqual(brk.parse('a\nwww.example.com'), '<p>a<br><a href="http://www.example.com">www.example.com</a></p>\n');
+    assert.strictEqual(brk.parse('[www.example.com]'), '<p>[www.example.com]</p>\n');
+    assert.strictEqual(gfm.parse('a\u00a0www.example.com'), '<p>a\u00a0<a href="http://www.example.com">www.example.com</a></p>\n');
+    assert.strictEqual(cm.parse('www.example.com'), '<p>www.example.com</p>\n');
+
+    // Standalone tokenizer.url('www.example.com') still works after a blocked parse
+    const lx = new Lexer(DEFAULT_GFM);
+    const urlTok = lx.options.tokenizer.url('www.example.com');
+    assert.strictEqual(urlTok?.type, 'link');
+    assert.strictEqual(urlTok?.href, 'http://www.example.com');
+
+    // Return-false spy on tokenizer.url sees unmodified src and matches stock Marked byte-for-byte
+    const seen = [];
+    const mSpy = new Marked(DEFAULT_GFM);
+    mSpy.use({
+      tokenizer: {
+        url(src) {
+          seen.push(src);
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(mSpy.parse('[www.example.com]'), '<p>[www.example.com]</p>\n');
+    assert.ok(seen.includes('www.example.com]'), 'return-false spy must receive unmodified src');
+    assert.strictEqual(mSpy.parse('[www.foo@bar.com]'), '<p>[<a href="mailto:www.foo@bar.com">www.foo@bar.com</a>]</p>\n');
+
+    // Custom rules.inline.url override is honored without GFM www. boundary interference
+    const lxCustom = new Lexer(DEFAULT_GFM);
+    const inRules = lxCustom.options.tokenizer.rules.inline;
+    const origUrl = inRules.url;
+    try {
+      inRules.url = /^(www\.)custom/;
+      const customToks = lxCustom.lex('[www.custom]');
+      assert.strictEqual(customToks[0].tokens[1].type, 'link');
+      assert.strictEqual(customToks[0].tokens[1].href, 'http://www.custom');
+    } finally {
+      inRules.url = origUrl;
+    }
+  });
+
+  it('stays strictly linear O(n) on adversarial bracketed and escaped www. inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated [www.example.com]', n => '[www.example.com]'.repeat(n)],
+      ['repeated \\[www.example.com]', n => '\\[www.example.com]'.repeat(n)],
+      ['repeated ![www.example.com]', n => '![www.example.com]'.repeat(n)],
+      ['repeated [www.foo@bar.com]', n => '[www.foo@bar.com]'.repeat(n)],
+    ];
+    for (const [name, gen] of payloads) {
+      gfm.parse(gen(500));
+      const t0 = performance.now();
+      gfm.parse(gen(15000));
+      const dt = performance.now() - t0;
+      assert.ok(dt < 400, `${name} took ${dt.toFixed(1)}ms at N=15000 (expected linear < 400ms)`);
+    }
+  });
+});

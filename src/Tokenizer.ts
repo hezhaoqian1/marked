@@ -36,6 +36,8 @@ const BQ_STRIP_ONE = /^ {0,3}> ?/;
 const TBL_L2 = / {0,3}[|:-]/y;
 let htmlInterruptY: RegExp | undefined;
 let pedLabelOpen: RegExp | undefined;
+/** Internal per-call flag set by `Lexer.inlineTokens` when `www.` cannot start after the preceding text/escape token. */
+export const urlNoWww = [false];
 
 type LinePuller = (index: number) => boolean;
 
@@ -69,14 +71,13 @@ function outputLink(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>, ra
 }
 
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
-  const m = raw.match(rules.other.indentCodeCompensation);
+  const ro = rules.other, m = ro.indentCodeCompensation.exec(raw);
   if (!m) return text;
   const indent = m[1].length;
   return text.split('\n').map(node => {
-    const n = node.match(rules.other.beginningSpace);
+    const n = ro.beginningSpace.exec(node);
     if (!n) return node;
-    const ind = n[0];
-    const tab = ind.indexOf('\t');
+    const ind = n[0], tab = ind.indexOf('\t');
     if (tab !== -1 && tab < indent) {
       if (canExpandTabs) return ' '.repeat(4 - indent) + node.slice(tab + 1);
       if (raw[indent] === '~') return node;
@@ -171,20 +172,13 @@ function isTextToken(tok: Token | undefined): tok is Tokens.Text | Tokens.Paragr
   return tok?.type === 'text' || tok?.type === 'paragraph';
 }
 
-function attachLooseCheckbox(item: Tokens.ListItem, checkboxToken: Tokens.Checkbox): void {
-  const firstTok = item.tokens[0];
-  if (isTextToken(firstTok) && firstTok.tokens) {
-    firstTok.raw = checkboxToken.raw + firstTok.raw;
-    firstTok.text = checkboxToken.raw + firstTok.text;
-    firstTok.tokens.unshift(checkboxToken);
-  } else {
-    item.tokens.unshift({
-      type: 'paragraph',
-      raw: checkboxToken.raw,
-      text: checkboxToken.raw,
-      tokens: [checkboxToken],
-    });
-  }
+function attachLooseCheckbox(item: Tokens.ListItem, cb: Tokens.Checkbox): void {
+  const f = item.tokens[0], r = cb.raw;
+  if (isTextToken(f) && f.tokens) {
+    f.raw = r + f.raw;
+    f.text = r + f.text;
+    f.tokens.unshift(cb);
+  } else item.tokens.unshift({ type: 'paragraph', raw: r, text: r, tokens: [cb] });
 }
 
 function stripTaskPrefix(
@@ -1019,20 +1013,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       let canLazy = false;
       pull = (targetIdx: number): boolean => {
         while (lines.length <= targetIdx && pos < len) {
-          const nl = src.indexOf('\n', pos);
-          const ln = nl === -1 ? src.slice(pos) : src.slice(pos, nl);
+          const nl = src.indexOf('\n', pos), ln = nl < 0 ? src.slice(pos) : src.slice(pos, nl);
           if (origBlockquoteStart.test(ln)) {
             const after = ln.replace(BQ_STRIP_ONE, '');
-            canLazy = !ro.blankLine.test(after)
-              && !(lines.length === 0 && after.startsWith('    '));
-            lines.push(ln);
-          } else if (canLazy && !interruptsBlockquoteParagraph(ln, r, useFastBlockHr, nl !== -1)) {
-            lines.push(ln);
-          } else {
+            canLazy = !ro.blankLine.test(after) && !(!lines.length && after.startsWith('    '));
+          } else if (!canLazy || interruptsBlockquoteParagraph(ln, r, useFastBlockHr, nl !== -1)) {
             pos = len;
             break;
           }
-          pos = nl === -1 ? len : nl + 1;
+          lines.push(ln);
+          pos = nl < 0 ? len : nl + 1;
         }
         return targetIdx < lines.length;
       };
@@ -1602,9 +1592,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   url(src: string): Tokens.Link | undefined {
-    const ri = this.rules.inline, cap = ri.url.exec(src);
+    const ri = this.rules.inline, bw = urlNoWww[0];
+    urlNoWww[0] = false;
+    // When `www.` is blocked by GFM §6.9's preceding-character rule, flipping
+    // the leading `w` to `W` on just the candidate email prefix skips the
+    // case-sensitive `www.` branch in O(1) while still allowing an email
+    // autolink match (e.g. `[www.foo@bar.com]`).
+    const cap = ri.url.exec(bw && src.startsWith('www.') ? 'W' + /^[\w.+@-]+/.exec(src)![0].slice(1) : src);
     if (!cap) return;
-    if (cap[2] === '@') return makeAutolink(cap[0], cap[0], 'mailto:' + cap[0]);
+    if (cap[2] === '@') {
+      const s = src.slice(0, cap[0].length);
+      return makeAutolink(s, s, 'mailto:' + s);
+    }
     const bp = ri._backpedal;
     if (bp === origBackpedal || (bp.source === origBackpedal.source && bp.flags === origBackpedal.flags)) {
       cap[0] = backpedalUrl(cap[0]);

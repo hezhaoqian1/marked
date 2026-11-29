@@ -61,29 +61,25 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
   renderer: _Renderer<ParserOutput, RendererOutput>;
   textRenderer: _TextRenderer<RendererOutput>;
   constructor(options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    this.options = options || _defaults;
-    this.options.renderer = this.options.renderer || new _Renderer<ParserOutput, RendererOutput>();
-    this.renderer = this.options.renderer;
-    this.renderer.options = this.options;
-    this.renderer.parser = this;
-    this.textRenderer = new _TextRenderer<RendererOutput>();
-    this.textRenderer.parser = this;
+    const o = this.options = options || _defaults;
+    const r = this.renderer = o.renderer ||= new _Renderer<ParserOutput, RendererOutput>();
+    r.options = o;
+    r.parser = this;
+    (this.textRenderer = new _TextRenderer<RendererOutput>()).parser = this;
   }
 
   /**
    * Static Parse Method
    */
   static parse<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    const parser = new _Parser<ParserOutput, RendererOutput>(options);
-    return parser.parse(tokens);
+    return new _Parser<ParserOutput, RendererOutput>(options).parse(tokens);
   }
 
   /**
    * Static Parse Inline Method
    */
   static parseInline<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    const parser = new _Parser<ParserOutput, RendererOutput>(options);
-    return parser.parseInline(tokens);
+    return new _Parser<ParserOutput, RendererOutput>(options).parseInline(tokens);
   }
 
   /**
