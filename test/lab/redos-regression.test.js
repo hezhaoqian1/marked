@@ -328,51 +328,41 @@ describe('ReDoS time-complexity regression suite', () => {
       const mGfm = new Marked(DEFAULT_GFM);
       const mPedantic = new Marked(PEDANTIC);
 
-      // doc#61 repro: ` b` and `<h4>h</h4>` must stay inside <li> inside outer <blockquote>
+      // doc#61 repro (CommonMark §5.1): unquoted `   b` after closed HTML block in nested blockquote
+      // closes outer blockquote; `  > #### h` starts a separate blockquote
       const md61 = '> * a\n>   > <![CDATA[x]]>\n   b\n  > #### h';
       assert.strictEqual(
         mGfm.parse(md61),
-        '<blockquote>\n<ul>\n<li>a<blockquote>\n<![CDATA[x]]></blockquote>\n b<blockquote>\n<h4>h</h4>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n',
+        '<blockquote>\n<ul>\n<li>a<blockquote>\n<![CDATA[x]]></blockquote>\n</li>\n</ul>\n</blockquote>\n<p>   b</p>\n<blockquote>\n<h4>h</h4>\n</blockquote>\n',
       );
       const tok61 = Lexer.lex(md61, { ...DEFAULT_GFM });
-      assert.strictEqual(tok61.length, 1);
+      assert.strictEqual(tok61.length, 3);
       assert.strictEqual(tok61[0].type, 'blockquote');
-      assert.strictEqual(tok61[0].tokens.length, 1);
-      assert.strictEqual(tok61[0].tokens[0].type, 'list');
-      assert.strictEqual(tok61[0].tokens[0].items.length, 1);
-      assert.deepStrictEqual(
-        tok61[0].tokens[0].items[0].tokens.map((t) => t.type),
-        ['text', 'blockquote', 'text', 'blockquote'],
-      );
+      assert.strictEqual(tok61[1].type, 'paragraph');
+      assert.strictEqual(tok61[2].type, 'blockquote');
 
-      // doc#88 repro 1: `c` is a sibling AFTER nested </ul> inside outer <li> (not inside inner <li>)
+      // doc#88 repro 1 (CommonMark §5.1): unquoted `  c` after heading in nested list closes blockquote
       const md88a = '> - a\n>   - # h\n  c';
       assert.strictEqual(
         mGfm.parse(md88a),
-        '<blockquote>\n<ul>\n<li>a<ul>\n<li><h1>h</h1>\n</li>\n</ul>\nc</li>\n</ul>\n</blockquote>\n',
+        '<blockquote>\n<ul>\n<li>a<ul>\n<li><h1>h</h1>\n</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n<p>  c</p>\n',
       );
       const tok88a = Lexer.lex(md88a, { ...DEFAULT_GFM });
-      assert.strictEqual(tok88a.length, 1);
-      assert.strictEqual(tok88a[0].tokens.length, 1);
-      assert.strictEqual(tok88a[0].tokens[0].type, 'list');
-      assert.strictEqual(tok88a[0].tokens[0].items.length, 1);
-      assert.deepStrictEqual(
-        tok88a[0].tokens[0].items[0].tokens.map((t) => t.type),
-        ['text', 'list', 'text'],
-      );
+      assert.strictEqual(tok88a.length, 2);
+      assert.strictEqual(tok88a[0].type, 'blockquote');
+      assert.strictEqual(tok88a[1].type, 'paragraph');
 
-      // doc#88 repro 2: level-3 nested <ul> containing <li>c</li>
+      // doc#88 repro 2 (CommonMark §5.1 Ex. 238): unquoted 4-space `    - c` is lazy paragraph continuation of `b`
       const md88b = '> - a\n>   - b\n    - c';
       assert.strictEqual(
         mGfm.parse(md88b),
-        '<blockquote>\n<ul>\n<li>a<ul>\n<li>b<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n',
+        '<blockquote>\n<ul>\n<li>a<ul>\n<li>b\n- c</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n',
       );
 
-      // doc#379 repro 1: indented setext inside list item matches pre-PR#2 marked behavior
-      // (both unquoted indented and quoted indented become <h1>, while lazy under indent=3 stays text)
+      // doc#379 repro 1 (CommonMark §5.1): unquoted `  ======` stays lazy text; quoted `>   ======` becomes <h1>
       assert.strictEqual(
         mGfm.parse('> - a\n  ======'),
-        '<blockquote>\n<ul>\n<li><h1>a</h1>\n</li>\n</ul>\n</blockquote>\n',
+        '<blockquote>\n<ul>\n<li>a\n======</li>\n</ul>\n</blockquote>\n',
       );
       assert.strictEqual(
         mGfm.parse('> - a\n>   ======'),
@@ -389,21 +379,20 @@ describe('ReDoS time-complexity regression suite', () => {
         '<blockquote>\n<ol>\n<li>a\n======</li>\n</ol>\n</blockquote>\n',
       );
 
-      // pedantic doc#100 repro: dedents '  ' before nested blockquote
+      // pedantic doc#100 repro: lazy continuation into nested blockquote
       assert.strictEqual(
         mPedantic.parse('> - > a\n  | :---: |'),
-        '<blockquote>\n<ul>\n<li><blockquote>\n<p>a\n| :---: |</p>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n',
+        '<blockquote>\n<ul>\n<li><blockquote>\n<p>a\n  | :---: |</p>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n',
       );
 
-      // pedantic doc#108 repros: exact doc#108 input (' >  </section>') keeps *not em* literal inside
-      // <section> inside <li> (no <p> wrapper), and quoted '>   </section>' re-lexes & merges with foo\n
+      // pedantic doc#108 repros: unquoted `  *not em*` after open HTML block closes outer blockquote
       assert.strictEqual(
         mPedantic.parse('> 4. foo\n>   <section>\n  *not em*\n >  </section>'),
-        '<blockquote>\n<ol start="4">\n<li>foo<section>\n*not em*\n>  </section></li>\n</ol>\n</blockquote>\n',
+        '<blockquote>\n<ol start="4">\n<li>foo<section></li>\n</ol>\n</blockquote>\n<p>  <em>not em</em></p>\n<blockquote>\n<p> </section></p>\n</blockquote>\n',
       );
       assert.strictEqual(
         mPedantic.parse('> 4. foo\n>   <section>\n  *not em*\n>   </section>'),
-        '<blockquote>\n<ol start="4">\n<li>foo\n<section>\n<em>not em</em></li>\n</ol>\n<p>  </section></p>\n</blockquote>\n',
+        '<blockquote>\n<ol start="4">\n<li>foo<section></li>\n</ol>\n</blockquote>\n<p>  <em>not em</em></p>\n<blockquote>\n<p>  </section></p>\n</blockquote>\n',
       );
 
       // CommonMark Example 292: nested blockquote inside ordered list inside blockquote with lazy continuation
@@ -587,32 +576,45 @@ describe('ReDoS time-complexity regression suite', () => {
         '<blockquote>\n<blockquote>\n<ul>\n<li>a\nx</li>\n</ul>\n</blockquote>\n<hr>\n</blockquote>\n',
       );
 
-      // Bug 2: indented trailing leaf re-lex in #appendDedentedLinesToItem (setext, table, indented/fenced code)
+      // Bug 2: quoted indented trailing leaf re-lex in #appendDedentedLinesToItem (setext, table, indented/fenced code)
+      // and CommonMark §5.1 lazyOnly guard on unquoted indented lines
       assert.strictEqual(
-        mGfm.parse('> - a\n  b\n  ======'),
+        mGfm.parse('> - a\nb\n>   ======'),
         '<blockquote>\n<ul>\n<li><h1>a\nb</h1>\n</li>\n</ul>\n</blockquote>\n',
       );
       assert.strictEqual(
-        mGfm.parse('> - a | b\n  ---|---'),
-        '<blockquote>\n<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n</blockquote>\n',
+        mGfm.parse('> - a\n  b\n  ======'),
+        '<blockquote>\n<ul>\n<li>a\nb\n======</li>\n</ul>\n</blockquote>\n',
       );
       assert.strictEqual(
-        mGfm.parse('> - a | b\n>   ---|---\n  1 | 2'),
+        mGfm.parse('> - a | b\n  ---|---'),
+        '<blockquote>\n<ul>\n<li>a | b\n---|---</li>\n</ul>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        mGfm.parse('> - a | b\n>   ---|---\n>   1 | 2'),
         '<blockquote>\n<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n</blockquote>\n',
       );
       assert.strictEqual(
+        mGfm.parse('> - a | b\n>   ---|---\n  1 | 2'),
+        '<blockquote>\n<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n</blockquote>\n<p>  1 | 2</p>\n',
+      );
+      assert.strictEqual(
         mGfm.parse('> -     code1\n      code2'),
-        '<blockquote>\n<ul>\n<li><pre><code>code1\ncode2\n</code></pre>\n</li>\n</ul>\n</blockquote>\n',
+        '<blockquote>\n<ul>\n<li><pre><code>code1\n</code></pre>\n</li>\n</ul>\n</blockquote>\n<pre><code>  code2\n</code></pre>\n',
       );
       assert.strictEqual(
         mGfm.parse('> - ```js\n  x'),
-        '<blockquote>\n<ul>\n<li><pre><code class="language-js">x\n</code></pre>\n</li>\n</ul>\n</blockquote>\n',
+        '<blockquote>\n<ul>\n<li><pre><code class="language-js"></code></pre>\n</li>\n</ul>\n</blockquote>\n<p>  x</p>\n',
       );
 
-      // Bug 3: same-marker loose list merge inside nested list item
+      // Bug 3: same-marker loose list merge inside nested list item (quoted) and lazy continuation (unquoted)
+      assert.strictEqual(
+        mGfm.parse('> 100. a\n>      - b\nx\n>\n>      - c\n>      - d'),
+        '<blockquote>\n<ol start="100">\n<li>a<ul>\n<li><p>b\nx</p>\n</li>\n<li><p>c</p>\n</li>\n<li><p>d</p>\n</li>\n</ul>\n</li>\n</ol>\n</blockquote>\n',
+      );
       assert.strictEqual(
         mGfm.parse('> 100. a\n>      - b\n>\n>      - c\n     - d'),
-        '<blockquote>\n<ol start="100">\n<li>a<ul>\n<li><p>b</p>\n</li>\n<li><p>c</p>\n</li>\n<li><p>d</p>\n</li>\n</ul>\n</li>\n</ol>\n</blockquote>\n',
+        '<blockquote>\n<ol start="100">\n<li>a<ul>\n<li><p>b</p>\n</li>\n<li><p>c\n- d</p>\n</li>\n</ul>\n</li>\n</ol>\n</blockquote>\n',
       );
     });
   });

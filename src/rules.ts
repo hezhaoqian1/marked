@@ -157,62 +157,64 @@ const _htmlInterrupt = ' {0,3}' + _htmlInterruptCore;
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
-const lheadingCore = /^(?!bull(?:[ \t\n]|$)|blockCode|fences|blockquote|heading|html)((?:.|\n(?![ \t]*\n|list|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+// edit() block interrupt keys: J=bull, K=code, Y=hr, M=heading, G=blockquote,
+// Q=fences, O=list, U=html, V=table, W=lheading.
+const lheadingCore = /^(?!J(?:[ \t\n]|$)|K|Q|G|M|U)((?:.|\n(?![ \t]*\n|O|Q|G|M|Y|U|V))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
 const createLheading = (tablePat: string | RegExp, tableVal: string | RegExp) => applyBlockInterrupts(
   lheadingCore,
   other.listInterruptsParagraph, // only paragraph-interrupting lists can interrupt a setext heading
-  'bull', bullet,
-  'blockCode', /(?: {4}| {0,3}\t)/, // indented code can start a block but cannot interrupt a paragraph
-  'hr', ` {0,3}(?:${_hrBody})(?:\\n+|$)`, // thematic break can interrupt (non-capturing)
+  'J', bullet,
+  'K', /(?: {4}| {0,3}\t)/, // indented code can start a block but cannot interrupt a paragraph
+  'Y', ` {0,3}(?:${_hrBody})(?:\\n+|$)`, // thematic break can interrupt (non-capturing)
   tablePat, tableVal,
 );
-const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
+const _paragraph = /^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
 const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
 const _title = /"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\)/;
 const def = edit(
-  /^ {0,3}\[(label)\]:[ \t]*(?:\n[ \t]*)?([^<\x00-\x20\x7f][^\x00-\x20\x7f]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t]*(?:\n+|$)/,
-  'label', _blockLabel,
+  /^ {0,3}\[(J)\]:[ \t]*(?:\n[ \t]*)?([^<\x00-\x20\x7f][^\x00-\x20\x7f]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(K))?[ \t]*(?:\n+|$)/,
+  'J', _blockLabel,
   // CommonMark §4.7 / §6.3: titles may span lines, must consume an escaped
   // delimiter, and cannot contain a blank line (empty or spaces/tabs only).
-  'title', _title,
+  'K', _title,
 );
 
-const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/, /bull/g, bullet);
+const list = edit(/^(J)([ \t][^\n]*?)?(?:\n|$)/, /J/g, bullet);
 
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
 const html = edit(
   '^ {0,3}(?:' // optional indentation
   + `<(${_rawTag})(?:[\\s>]|$)[\\s\\S]*?(?:</(?:${_rawTag})>[^\\n]*\\n*|$)` // (1)
-  + '|comment[^\\n]*(\\n+|$)' // (2)
+  + '|M[^\\n]*(\\n+|$)' // (2)
   + '|<\\?[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)' // (3)
   + '|<![A-Za-z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
   + '|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)' // (5)
-  + `|(?:</?(tag)(?:[ \\t]+|\\n|/?>|$)|(?:<(?!(?:${_rawTag})(?![a-zA-Z0-9-]))([a-zA-Z][a-zA-Z0-9-]*)(?:attribute)*?[ \\t]*/?|</[a-zA-Z][a-zA-Z0-9-]*[ \\t]*)>(?=[ \\t]*(?:\\n|$)))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)` // (6)-(7)
+  + `|(?:</?(Q)(?:[ \\t]+|\\n|/?>|$)|(?:<(?!(?:${_rawTag})(?![a-zA-Z0-9-]))([a-zA-Z][a-zA-Z0-9-]*)(?:J)*?[ \\t]*/?|</[a-zA-Z][a-zA-Z0-9-]*[ \\t]*)>(?=[ \\t]*(?:\\n|$)))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)` // (6)-(7)
   + ')',
-  'comment', _comment,
-  'tag', _tag,
-  'attribute', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?/,
+  'M', _comment,
+  'Q', _tag,
+  'J', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?/,
 );
 
 const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string, ...extra: (string | RegExp)[]) => edit(
   s, ...extra,
-  'hr', hr,
-  /heading/g, ' {0,3}' + _heading,
-  /blockquote/g, blockquoteStart,
-  /fences/g, ' {0,3}' + _fenceOpen,
-  'list', listInterrupt,
-  /html/g, _htmlInterrupt, // blocks can be interrupted by html blocks of types (1) to (6)
+  'Y', hr,
+  /M/g, ' {0,3}' + _heading,
+  /G/g, blockquoteStart,
+  /Q/g, ' {0,3}' + _fenceOpen,
+  'O', listInterrupt,
+  /U/g, _htmlInterrupt, // blocks can be interrupted by html blocks of types (1) to (6)
 );
 
-const lheading = createLheading('|table', '');
-const lheadingGfm = createLheading('table', ' {0,3}(?=[ \\t:-]*[:|])' + _tableAlign + '\\n');
+const lheading = createLheading('|V', '');
+const lheadingGfm = createLheading('V', ' {0,3}(?=[ \\t:-]*[:|])' + _tableAlign + '\\n');
 
 const createParagraph = (listInterrupt: RegExp, tableInterrupt?: RegExp) => applyBlockInterrupts(
   _paragraph,
   listInterrupt,
-  '|lheading', '', // setext headings don't interrupt commonmark paragraphs
-  tableInterrupt ? 'table' : '|table', tableInterrupt ?? '',
+  '|W', '', // setext headings don't interrupt commonmark paragraphs
+  tableInterrupt ? 'V' : '|V', tableInterrupt ?? '',
 );
 
 // only non-empty lists starting from 1 can interrupt paragraphs
@@ -227,12 +229,12 @@ const blockquoteParagraph = createParagraph(/ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]
 // Only a paragraph can lazily continue the first quoted line. Indented code
 // must not scan the remaining document looking for paragraph continuation.
 // Later quoted lines may continue an earlier paragraph and keep the old rule.
-const blockquoteLine = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
+const blockquoteLine = / {0,3}> ?(?:(?!J)(K)|[^\n]*)(?:\n|$)/;
 const blockquote = edit(
-  /^(first)(?:next)*/,
-  'first', edit(blockquoteLine, 'blank', /[ \t]*(?:\n|$)| {4}/),
-  'next', edit(blockquoteLine, 'blank', /[ \t]*(?:\n|$)/),
-  /paragraph/g, blockquoteParagraph,
+  /^(M)(?:Q)*/,
+  'M', edit(blockquoteLine, 'J', /[ \t]*(?:\n|$)| {4}/),
+  'Q', edit(blockquoteLine, 'J', /[ \t]*(?:\n|$)/),
+  /K/g, blockquoteParagraph,
 );
 
 /**
@@ -262,9 +264,9 @@ type BlockKeys = keyof typeof blockNormal;
  */
 
 const gfmTable = applyBlockInterrupts(
-  gfmTableHeader + '(?:\\n((?:(?![ \\t]*\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)', // Cells
+  gfmTableHeader + '(?:\\n((?:(?![ \\t]*\\n|Y|M|G|K|Q|O|U).*(?:\\n|$))*)\\n*|$)', // Cells
   ' {0,3}(?:[*+-]|0{0,8}1[.)])[ \\t]', // any bullet ends the table rows
-  'code', '(?: {4}| {0,3}\t)[^\\n]',
+  'K', '(?: {4}| {0,3}\t)[^\\n]',
 );
 
 const blockGfm: Record<BlockKeys, RegExp> = {
@@ -280,21 +282,21 @@ const blockGfm: Record<BlockKeys, RegExp> = {
 
 const pedanticParagraph = edit(
   _paragraph,
-  'hr', hr,
-  'heading', ' *#{1,6} *[^\n]',
-  'blockquote', ' {0,3}>',
-  '|fences|list|html|table', '',
-  'lheading', lheading, // last, so the replacements above do not match inside it
+  'Y', hr,
+  'M', ' *#{1,6} *[^\n]',
+  'G', ' {0,3}>',
+  '|Q|O|U|V', '',
+  'W', lheading, // last, so the replacements above do not match inside it
 );
 
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
   html: edit(
-    '^ *(?:comment(?: *\\n|\\s*$)'
-    + '|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)' // closed tag
-    + '|<tag(?:"[^"]*"|\'[^\']*\'|\\s[^\'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))',
-    'comment', _comment,
-    /tag/g, '(?!(?:'
+    '^ *(?:M(?: *\\n|\\s*$)'
+    + '|<(Q)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)' // closed tag
+    + '|<Q(?:"[^"]*"|\'[^\']*\'|\\s[^\'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))',
+    'M', _comment,
+    /Q/g, '(?!(?:'
       + 'a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub'
       + '|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)'
       + '\\b)\\w+(?!:|[^\\w\\s@]*@)\\b',
@@ -319,7 +321,7 @@ const inlineText = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^
 const _punctuation = /[\p{P}\p{S}]/u;
 const _punctuationOrSpace = /[\s\p{P}\p{S}]/u;
 const _notPunctuationOrSpace = /[^\s\p{P}\p{S}]/u;
-const punctuation = edit(/^((?![*_])punctSpace)/, /punctSpace/g, _punctuationOrSpace, 'u');
+const punctuation = edit(/^((?![*_])K)/, /K/g, _punctuationOrSpace, 'u');
 
 /**
  * Opening punct/quotes excluded from pedantic LDelim nextChar so
@@ -334,26 +336,27 @@ const _notPunctuationOrSpaceGfmStrongEm = /(?:[^\s\p{P}\p{S}]|~)/u;
 
 // sequences em should skip over [title](link), `code`, <html>
 const blockSkip = edit(
-  /link|precode-code|html/,
-  'link', /\[[^\[\]]*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/,
-  'precode-', supportsLookbehind ? '(?<!`)' : '(?<p>^^|[^`])',
-  'code', /(?<a>`+)[^`]+\k<a>(?!`)/,
-  'html', /<(?! )/,
+  /J|KM|Q/,
+  'J', /\[[^\[\]]*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/,
+  'K', supportsLookbehind ? '(?<!`)' : '(?<p>^^|[^`])',
+  'M', /(?<a>`+)[^`]+\k<a>(?!`)/,
+  'Q', /<(?! )/,
   'g',
 );
 
-const emStrongLDelimCore = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;
+// edit() delimiter keys: J=notPunctSpace, K=punctSpace, M=punct, Q=openQuote.
+const emStrongLDelimCore = /^(?:\*+(?:((?!\*)M)|([^\s*]))?)|^_+(?:((?!_)M)|([^\s_]))?/;
 
-const emStrongLDelim = edit(emStrongLDelimCore, /punct/g, _punctuation, 'u');
+const emStrongLDelim = edit(emStrongLDelimCore, /M/g, _punctuation, 'u');
 
-const emStrongLDelimGfm = edit(emStrongLDelimCore, /punct/g, _punctuationGfmStrongEm, 'u');
+const emStrongLDelimGfm = edit(emStrongLDelimCore, /M/g, _punctuationGfmStrongEm, 'u');
 
 // Pedantic: do not treat opening punct/quotes as left-delim punct (e.g. **( / **").
 const emStrongLDelimPedantic = edit(
   emStrongLDelimCore,
-  /punct/g, /(?!openQuote)punct/,
-  /openQuote/g, _openQuote,
-  /punct/g, _punctuation,
+  /M/g, /(?!Q)M/,
+  /Q/g, _openQuote,
+  /M/g, _punctuation,
   'u',
 );
 
@@ -364,21 +367,21 @@ const buildRDelim = (
   punct = _punctuation,
 ) => edit(
   core,
-  /notPunctSpace/g, notPunctSpace,
-  /punctSpace/g, punctSpace,
-  /punct/g, punct,
+  /J/g, notPunctSpace,
+  /K/g, punctSpace,
+  /M/g, punct,
   'gu',
 );
 
 const rDelimCore = (ch: string, q: string, run: string, prefix = '', pedantic = false, hasRule6 = true) =>
   prefix
   + `[^${ch}]+(?=[^${ch}])` // Consume to delim
-  + `|(?!${q})punct(${run})(?=[\\s]|$)` // (1) #*** can only be a Right Delimiter
-  + `|notPunctSpace(${run})(?!${q})(?=punctSpace|$)` // (2) a***#, a*** can only be a Right Delimiter
-  + `|(?!${q})${pedantic ? '[\\s]' : 'punctSpace'}(${run})(?=notPunctSpace)` // (3) Left Delimiter
-  + `|[\\s](${run})(?!${q})(?=punct)` // (4) Left Delimiter
-  + `|(?!${q})punct(${run})(?!${q})(?=punct)` // (5) Left or Right Delimiter
-  + (hasRule6 ? (pedantic ? `|(?:(?!${q})punct|notPunctSpace)(${run})(?!${q})(?=notPunctSpace)` : `|notPunctSpace(${run})(?=notPunctSpace)`) : ''); // (6)
+  + `|(?!${q})M(${run})(?=[\\s]|$)` // (1) #*** can only be a Right Delimiter
+  + `|J(${run})(?!${q})(?=K|$)` // (2) a***#, a*** can only be a Right Delimiter
+  + `|(?!${q})${pedantic ? '[\\s]' : 'K'}(${run})(?=J)` // (3) Left Delimiter
+  + `|[\\s](${run})(?!${q})(?=M)` // (4) Left Delimiter
+  + `|(?!${q})M(${run})(?!${q})(?=M)` // (5) Left or Right Delimiter
+  + (hasRule6 ? (pedantic ? `|(?:(?!${q})M|J)(${run})(?!${q})(?=J)` : `|J(${run})(?=J)`) : ''); // (6)
 
 const emStrongRDelimAstCore = rDelimCore('*', '\\*', '\\*+', '^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|');
 const emStrongRDelimAst = buildRDelim(emStrongRDelimAstCore);
@@ -399,35 +402,35 @@ const emStrongRDelimUnd = buildRDelim(rDelimCore('_', '_', '_+', '^[^_*]*?\\*\\*
 const emStrongRDelimUndPedantic = buildRDelim(rDelimCore('_', '_', '_+', '^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|', true));
 
 // Tilde left delimiter for strikethrough (similar to emStrongLDelim for asterisk)
-const delLDelim = edit(/^~~?(?:((?!~)punct)|[^\s~])/, /punct/g, _punctuation, 'u');
+const delLDelim = edit(/^~~?(?:((?!~)M)|[^\s~])/, /M/g, _punctuation, 'u');
 
 // Tilde delimiter patterns for strikethrough (similar to asterisk)
 const delRDelim = buildRDelim(rDelimCore('~', '~', '~~?'));
 
-const anyPunctuation = edit(/\\(punct)/, /punct/g, _punctuation, 'gu');
+const anyPunctuation = edit(/\\(M)/, /M/g, _punctuation, 'gu');
 
 // `anyPunctuation` for the em/strong mask. A backslash is literal inside a code
 // span, so a code span (matched like `inline.code`), or a backtick run that
 // opens none, is matched whole and kept; only the escapes outside code spans
 // are masked.
-const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(punct)/, /punct/g, _punctuation, 'gu');
+const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(M)/, /M/g, _punctuation, 'gu');
 
 const autolink = edit(
-  /^<(scheme:[^\x00-\x20\x7f<>]*|email)>/,
-  'scheme', /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/,
-  'email', /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*/,
+  /^<(J:[^\x00-\x20\x7f<>]*|K)>/,
+  'J', /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/,
+  'K', /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*/,
 );
 
 const _inlineComment = edit(_comment, '(?:-->|$)', '-->');
 const tag = edit(
-  '^(?:comment'
+  '^(?:M'
   + '|</[a-zA-Z][a-zA-Z0-9-]*\\s*>' // self-closing tag
-  + '|<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>' // open tag
+  + '|<[a-zA-Z][a-zA-Z0-9-]*(?:J)*?\\s*/?>' // open tag
   + '|<\\?[\\s\\S]*?\\?>' // processing instruction, e.g. <?php ?>
   + '|<![a-zA-Z][^>]*>' // declaration, e.g. <!DOCTYPE html>
   + '|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>)', // CDATA section
-  'comment', _inlineComment,
-  'attribute', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/,
+  'M', _inlineComment,
+  'J', /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/,
 );
 
 // One matched pair of brackets, holding no bracket of its own.
@@ -436,8 +439,8 @@ const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
 // cannot follow, so it stops at a fixed one. Two levels is what the spec suite
 // asks for: a third and a fourth flip no further example.
 const _inlineLabel = edit(
-  /(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|[^\[\]\\])*?/,
-  'brackets', _inlineLabelBrackets,
+  /(?:\[(?:J|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|[^\[\]\\])*?/,
+  'J', _inlineLabelBrackets,
 );
 
 // Bare link destinations allow balanced parentheses (CommonMark asks for at
@@ -452,15 +455,15 @@ for (let i = 0; i < 3; i++) {
 const _bareHref = new RegExp(`(?!<)(?:${_bareHrefChar.source}|${_bareHrefParens})+`);
 
 const link = edit(
-  /^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/,
-  'label', _inlineLabel,
-  'href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/, 'bareHref', _bareHref),
-  'title', _title,
+  /^!?\[(J)\]\([ \t\n]*(K)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(M))?[ \t\n]*\)/,
+  'J', _inlineLabel,
+  'K', edit(/<(?:\\.|[^\n<>\\])*>|K|(?=\))/, 'K', _bareHref),
+  'M', _title,
 );
 
-const reflink = edit(/^!?\[(label)\]\[(ref)\]/, 'label', _inlineLabel, 'ref', _blockLabel);
+const reflink = edit(/^!?\[(J)\]\[(K)\]/, 'J', _inlineLabel, 'K', _blockLabel);
 
-const nolink = edit(/^!?\[(ref)\](?:\[\])?/, 'ref', _blockLabel);
+const nolink = edit(/^!?\[(K)\](?:\[\])?/, 'K', _blockLabel);
 
 // `reflink` and `nolink` are anchored, so the tokenizer tries each of them at a
 // single position. `reflinkSearch` drops the anchors and runs with the global
@@ -477,20 +480,20 @@ const nolink = edit(/^!?\[(ref)\](?:\[\])?/, 'ref', _blockLabel);
 // inside the square brackets."
 const _boundedBlockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
 const _boundedInlineLabel = edit(
-  /(?:[^\[\]\\]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S])){0,999}?[^\[\]\\]*?/,
-  'brackets', _inlineLabelBrackets,
+  /(?:[^\[\]\\]*(?:\[(?:J|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S])){0,999}?[^\[\]\\]*?/,
+  'J', _inlineLabelBrackets,
 );
 
 const reflinkSearch = edit(
-  'reflink|nolink(?!\\()',
-  'reflink', edit(/^!?\[(label)\]\[(ref)\]/, 'label', _boundedInlineLabel, 'ref', _boundedBlockLabel),
-  'nolink', edit(/^!?\[(ref)\](?:\[\])?/, 'ref', _boundedBlockLabel),
+  'M|Q(?!\\()',
+  'M', edit(/^!?\[(J)\]\[(K)\]/, 'J', _boundedInlineLabel, 'K', _boundedBlockLabel),
+  'Q', edit(/^!?\[(K)\](?:\[\])?/, 'K', _boundedBlockLabel),
   'g',
 );
 
 const _caseInsensitiveProtocol = ci('https?|ftp');
 const _extendedEmail = /[A-Za-z0-9._+-]+@[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
-const _extendedEmailProtocol = edit(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/, /email/g, _extendedEmail);
+const _extendedEmailProtocol = edit(/(?:mailto:K|xmpp:K(?:\/[A-Za-z0-9@.]+)?)/, /K/g, _extendedEmail);
 
 /**
  * Normal Inline Grammar
@@ -527,7 +530,7 @@ type InlineKeys = keyof typeof inlineNormal;
  * Pedantic Inline Grammar
  */
 
-const pedanticLink = edit(/^!?\[(label)\]\((.*?)\)/, 'label', _inlineLabel);
+const pedanticLink = edit(/^!?\[(J)\]\((.*?)\)/, 'J', _inlineLabel);
 
 const inlinePedantic: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
@@ -535,7 +538,7 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
   emStrongRDelimAst: emStrongRDelimAstPedantic,
   emStrongRDelimUnd: emStrongRDelimUndPedantic,
   link: pedanticLink,
-  reflink: edit(/^!?\[(label)\]\s*\[([^\]]*)\]/, 'label', _inlineLabel),
+  reflink: edit(/^!?\[(J)\]\s*\[([^\]]*)\]/, 'J', _inlineLabel),
 };
 
 /**
@@ -543,22 +546,22 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
  */
 
 const gfmUrl = edit(
-  /^emailProtocol|^((?:protocol):\/\/|www\.)[a-zA-Z0-9\-][^\s<]*|^email/,
-  'emailProtocol', _extendedEmailProtocol,
-  'protocol', _caseInsensitiveProtocol,
-  'email', /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/,
+  /^J|^((?:K):\/\/|www\.)[a-zA-Z0-9\-][^\s<]*|^M/,
+  'J', _extendedEmailProtocol,
+  'K', _caseInsensitiveProtocol,
+  'M', /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/,
 );
 const gfmBackpedal = /^(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)](?!$))+/;
 const inlineTextGfm = edit(
-  /^(?:[A-Za-z0-9.+-]+(?=@)|(`+|~+|[^`~emailChar])(?=[emailChar]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|urlStart|$)|[^ ](?= {2,}\n)|[^emailChar](?=[emailChar]+@))))/,
-  /emailChar/g, 'A-Za-z0-9._+-',
+  /^(?:[A-Za-z0-9.+-]+(?=@)|(`+|~+|[^`~J])(?=[J]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|K|$)|[^ ](?= {2,}\n)|[^J](?=[J]+@))))/,
+  /J/g, 'A-Za-z0-9._+-',
   // GFM §6.9: extended protocol/email-protocol autolinks cannot start mid-word (e.g. sftp://, foohttp://),
   // and `www.` may only start at line start, after whitespace, or after `*`, `_`, `~`, or `(`.
-  'urlStart', supportsLookbehind
-    ? '(?<![a-zA-Z0-9])(?:(?:protocol):\\/\\/|emailProtocol)|(?<![^\\s*_~(])www\\.'
-    : '(?:protocol):\\/\\/|emailProtocol|www\\.',
-  'protocol', _caseInsensitiveProtocol,
-  'emailProtocol', /(?:mailto|xmpp):/,
+  'K', supportsLookbehind
+    ? '(?<![a-zA-Z0-9])(?:(?:M):\\/\\/|Q)|(?<![^\\s*_~(])www\\.'
+    : '(?:M):\\/\\/|Q|www\\.',
+  'M', _caseInsensitiveProtocol,
+  'Q', /(?:mailto|xmpp):/,
 );
 
 const inlineGfm: Record<InlineKeys, RegExp> = {

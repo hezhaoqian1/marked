@@ -2229,7 +2229,10 @@ describe('CommonMark §4.3 / §5.1 blockquote lazy continuation with quoted sete
     const mCustomList = new Marked(DEFAULT_GFM);
     const parseCustomList = (src) => {
       const lex = new mCustomList.Lexer(mCustomList.defaults);
-      lex.tokenizer.rules.block.list = new RegExp(lex.tokenizer.rules.block.list.source);
+      lex.tokenizer.rules.block = {
+        ...lex.tokenizer.rules.block,
+        list: new RegExp(lex.tokenizer.rules.block.list.source),
+      };
       return mCustomList.Parser.parse(lex.lex(src));
     };
     assert.strictEqual(
@@ -2354,7 +2357,10 @@ describe('CommonMark §6.1 / §6.3 code-span and unmatched-backtick precedence i
 
     // Custom rules.inline.blockSkip with a positional capturing group must not crash #maskBlocks
     const lexCustomSkip = new gfm.Lexer(gfm.defaults);
-    lexCustomSkip.tokenizer.rules.inline.blockSkip = /(CUSTOM\*SKIP)/g;
+    lexCustomSkip.tokenizer.rules.inline = {
+      ...lexCustomSkip.tokenizer.rules.inline,
+      blockSkip: /(CUSTOM\*SKIP)/g,
+    };
     assert.strictEqual(
       gfm.Parser.parse(lexCustomSkip.lex('*a CUSTOM*SKIP b*')),
       '<p><em>a CUSTOM*SKIP b</em></p>\n',
@@ -2534,5 +2540,86 @@ describe('GFM HTML <a>/</a> autolink guard, cross-block inLink reset, and strike
       const dt = performance.now() - t0;
       assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
     }
+  });
+});
+
+describe('CommonMark §5.1 / §5.3 blockquote + list lazy continuation, list merge, and lazyOnly guard', () => {
+  it('merges blockquote-list items and continuations after lazy lines across CM, GFM, Breaks, Pedantic, and custom list tokenizers', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      // Tight and loose sibling list merges after lazy continuation
+      assert.strictEqual(m.parse('> - a\nb\n> - c'), `<blockquote>\n<ul>\n<li>a${nl}b</li>\n<li>c</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\nb\n>\n> - c'), `<blockquote>\n<ul>\n<li><p>a${nl}b</p>\n</li>\n<li><p>c</p>\n</li>\n</ul>\n</blockquote>\n`);
+      // Different markers do NOT merge in CM/GFM/Breaks
+      assert.strictEqual(m.parse('> - a\nb\n> * c'), `<blockquote>\n<ul>\n<li>a${nl}b</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> 1. a\nb\n> 2) c'), `<blockquote>\n<ol>\n<li>a${nl}b</li>\n</ol>\n<ol start="2">\n<li>c</li>\n</ol>\n</blockquote>\n`);
+      // Ordered lists preserve start number and merge matching delimiter
+      assert.strictEqual(m.parse('> 5. a\nb\n> 6. c'), `<blockquote>\n<ol start="5">\n<li>a${nl}b</li>\n<li>c</li>\n</ol>\n</blockquote>\n`);
+      // Quoted indented, blank+indented, lazy, setext, and 3-space-indented `>` continuations
+      assert.strictEqual(m.parse('> - a\nb\n>   c\n> - d'), `<blockquote>\n<ul>\n<li>a${nl}b${nl}c</li>\n<li>d</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\nb\n>\n>   c\n> - d'), `<blockquote>\n<ul>\n<li><p>a${nl}b</p>\n<p>c</p>\n</li>\n<li><p>d</p>\n</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\nb\n> c'), `<blockquote>\n<ul>\n<li>a${nl}b${nl}c</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\nb\n>   ==='), `<blockquote>\n<ul>\n<li><h1>a${nl}b</h1>\n</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\nb\n   > - c'), `<blockquote>\n<ul>\n<li>a${nl}b</li>\n<li>c</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\n      b\n> c'), `<blockquote>\n<ul>\n<li>a${nl}b${nl}c</li>\n</ul>\n</blockquote>\n`);
+      // Nested lists & nested blockquotes
+      assert.strictEqual(m.parse('> - a\n>   - b\nc\n>   - d'), `<blockquote>\n<ul>\n<li>a<ul>\n<li>b${nl}c</li>\n<li>d</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\n>   - b\nc\n>\n>   - d'), `<blockquote>\n<ul>\n<li>a<ul>\n<li><p>b${nl}c</p>\n</li>\n<li><p>d</p>\n</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> > - a\nb\n> > - c'), `<blockquote>\n<blockquote>\n<ul>\n<li>a${nl}b</li>\n<li>c</li>\n</ul>\n</blockquote>\n</blockquote>\n`);
+      // Unquoted indented lines after terminal blocks or blank lines must close blockquote (lazyOnly guard)
+      assert.strictEqual(m.parse('> - a\n>\n>       code\n  b'), '<blockquote>\n<ul>\n<li><p>a</p>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n</blockquote>\n<p>  b</p>\n');
+      assert.strictEqual(m.parse('> - a\n>   ```\n>   code\n>   ```\n  b'), '<blockquote>\n<ul>\n<li>a<pre><code>code\n</code></pre>\n</li>\n</ul>\n</blockquote>\n<p>  b</p>\n');
+      assert.strictEqual(m.parse('> - a\n>   # heading\n  b'), '<blockquote>\n<ul>\n<li>a<h1>heading</h1>\n</li>\n</ul>\n</blockquote>\n<p>  b</p>\n');
+      assert.strictEqual(m.parse('> - a\n>   > # h\n  b'), '<blockquote>\n<ul>\n<li>a<blockquote>\n<h1>h</h1>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n<p>  b</p>\n');
+      assert.strictEqual(m.parse('> - a\n>   \n  b'), '<blockquote>\n<ul>\n<li>a</li>\n</ul>\n</blockquote>\n<p>  b</p>\n');
+      assert.strictEqual(m.parse('> - a\n  ==='), `<blockquote>\n<ul>\n<li>a${nl}===</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> > - a\n> >\n> >       code\n>   b'), '<blockquote>\n<blockquote>\n<ul>\n<li><p>a</p>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n</blockquote>\n<p>  b</p>\n</blockquote>\n');
+      // 4+ space indented line continuing an open paragraph stays a paragraph and still accepts lazy continuation
+      assert.strictEqual(m.parse('> - a\n>       code1\n  \tcode2\n>   \n>       code3'), `<blockquote>\n<ul>\n<li><p>a${nl}code1${nl}code2</p>\n<pre><code>code3\n</code></pre>\n</li>\n</ul>\n</blockquote>\n`);
+    }
+
+    // GFM task list items merge cleanly in tight and loose modes
+    assert.strictEqual(
+      gfm.parse('> - [x] a\nb\n> - [ ] c'),
+      '<blockquote>\n<ul>\n<li><input checked="" disabled="" type="checkbox"> a\nb</li>\n<li><input disabled="" type="checkbox"> c</li>\n</ul>\n</blockquote>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('> - [x] a\nb\n>\n> - [ ] c'),
+      '<blockquote>\n<ul>\n<li><p><input checked="" disabled="" type="checkbox"> a\nb</p>\n</li>\n<li><p><input disabled="" type="checkbox"> c</p>\n</li>\n</ul>\n</blockquote>\n',
+    );
+
+    // Pedantic mode merges different bullet markers
+    assert.strictEqual(
+      ped.parse('> - a\nb\n> * c'),
+      '<blockquote>\n<ul>\n<li>a\nb</li>\n<li>c</li>\n</ul>\n</blockquote>\n',
+    );
+    assert.strictEqual(
+      ped.parse('> - a\nb\n>\n> - c'),
+      '<blockquote>\n<ul>\n<li><p>a\nb</p>\n</li>\n<li><p>c</p>\n</li>\n</ul>\n</blockquote>\n',
+    );
+
+    // Custom tokenizer.list override skips stock #continueList / mergeNextList safely
+    const customList = new Marked({ tokenizer: { list() { return false; } } });
+    assert.strictEqual(
+      customList.parse('> - a\nb\n> - c'),
+      '<blockquote>\n<ul>\n<li>a\nb</li>\n</ul>\n<ul>\n<li>c</li>\n</ul>\n</blockquote>\n',
+    );
+  });
+
+  it('stays strictly linear O(n) on many repeated loose blockquote-list lazy splits', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const makePayload = n => '> - a\n>\n' + '> - a\nb\n'.repeat(n);
+    gfm.parse(makePayload(100));
+    const t0 = performance.now();
+    const html = gfm.parse(makePayload(2000));
+    const dt = performance.now() - t0;
+    assert.ok(html.startsWith('<blockquote>\n<ul>\n'), 'merges all 2001 loose items into one list');
+    assert.strictEqual(html.match(/<ul>/g)?.length, 1);
+    assert.ok(dt < 200, `2000 loose blockquote-list lazy merges took ${dt.toFixed(1)}ms (expected linear < 200ms)`);
   });
 });
