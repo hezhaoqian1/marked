@@ -3,7 +3,7 @@ import {
   origInlineSets,
 } from './rules.ts';
 
-const [origInGfm, origInNorm, , origInPed] = origInlineSets;
+const [origInGfm] = origInlineSets;
 
 /**
  * Helpers
@@ -126,17 +126,13 @@ export function rtrim(str: string, c: string) {
 
 export function trimTrailingBlankLines(str: string): string {
   let end = str.length, blanks = 0;
-
-  while (end >= 0) {
+  for (;;) {
     const nl = end > 0 ? str.lastIndexOf('\n', end - 1) : -1;
-    let i = nl + 1;
-    while (i < end && (str.charCodeAt(i) === 32 || str.charCodeAt(i) === 9)) i++;
-    if (i < end) break;
+    if (rtrim(str.slice(nl + 1, end), ' \t')) break;
     blanks++;
     if (nl < 0) return blanks <= 1 ? str : '';
     end = nl;
   }
-
   return blanks <= 1 ? str : str.slice(0, end);
 }
 
@@ -202,10 +198,7 @@ const emStrongScanRegs = new WeakMap<RegExp, [RegExp, RegExp]>();
 let activeCloserFrame: EmStrongDelCloserHintFrame | null = null;
 
 function getBuiltInEmStrongRegs(endReg: RegExp, slot: 0 | 1): [RegExp, RegExp] | undefined {
-  const ok = slot
-    ? (endReg === origInGfm.emStrongRDelimUnd || endReg === origInPed.emStrongRDelimUnd)
-    : (endReg === origInGfm.emStrongRDelimAst || endReg === origInNorm.emStrongRDelimAst || endReg === origInPed.emStrongRDelimAst);
-  if (!ok) return;
+  if (!origInlineSets.some(s => s[slot ? 'emStrongRDelimUnd' : 'emStrongRDelimAst'] === endReg)) return;
   let pair = emStrongScanRegs.get(endReg);
   if (!pair) {
     const src = endReg.source;

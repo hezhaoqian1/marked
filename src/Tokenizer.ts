@@ -229,11 +229,10 @@ function isHrLine(str: string, maxSpaces: number): boolean {
   if (end < 3) return false;
   const hr = str.charCodeAt(end - 1);
   if (hr !== 45 && hr !== 95 && hr !== 42) return false;
-  let start = 0;
-  while (start < end && start < maxSpaces && str.charCodeAt(start) === 32) start++;
-  if (start >= end || str.charCodeAt(start) !== hr) return false;
-  let count = 0;
-  for (let i = start; i < end; i++) {
+  let i = 0, count = 0;
+  while (i < maxSpaces && str.charCodeAt(i) === 32) i++;
+  if (str.charCodeAt(i) !== hr) return false;
+  for (; i < end; i++) {
     const c = str.charCodeAt(i);
     if (c === hr) count++;
     else if (c !== 32 && c !== 9) return false;
@@ -738,12 +737,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const st = this.lexer.state, prev = st.inBlockquote;
         st.inBlockquote = true;
         try { cur = this.blockquote(newText)!; } finally { st.inBlockquote = prev; }
-        const leftover = newText.slice(cur.raw.length).replace(/^\n/, '');
-        consumed = (lines.length - idx) - (leftover ? leftover.split('\n').length : 0);
-      } else {
-        cur = this.list(newText)!;
-        consumed = cur.raw.length > oldLen ? newText.slice(oldLen + 1, cur.raw.length).split('\n').length : 0;
-      }
+      } else cur = this.list(newText)!;
+      if (cur.raw.length > oldLen) {
+        const tail = newText.slice(cur.raw.length).replace(/^[ \t]*(?:\n|$)/, '');
+        consumed = (lines.length - idx) - (tail ? tail.split('\n').length : 0);
+      } else consumed = 0;
       bqToken.tokens[bqToken.tokens.length - 1] = cur;
     }
     if (consumed > 0) {

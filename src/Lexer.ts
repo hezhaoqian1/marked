@@ -293,11 +293,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let srcLength = Infinity;
     let lastParagraph: Token | undefined;
     let lastEndsNl = !lastParagraphClipped && !!tokens.at(-1)?.raw.endsWith('\n');
+    const iq = this.inlineQueue;
     const append = (tok: Tokens.Paragraph | Tokens.Text, raw: string, text: string, pop?: boolean) => {
       tok.raw += (lastEndsNl ? '' : '\n') + raw;
       tok.text += '\n' + text;
-      if (pop) this.inlineQueue.pop();
-      this.inlineQueue.at(-1)!.src = tok.text;
+      if (pop) iq.pop();
+      iq.at(-1)!.src = tok.text;
       lastEndsNl = raw.endsWith('\n');
     };
     const ext = this.options.extensions;
@@ -329,6 +330,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (ext?.block && (token = runExtensions(this, ext.block, src, tokens))) {
         src = src.slice(token.raw.length);
         tokens.push(token);
+        lastParagraphClipped = false;
         continue;
       }
 
@@ -388,7 +390,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (token = t.table(src)
         || ((!stockLheading || hasSetext(pos, rb.lheading)) ? t.lheading(src) : undefined)) {
         src = src.slice(token.raw.length);
-        tokens.push(token);
+        if (!ped && lastParagraphClipped && lastToken?.type === 'paragraph' && token.type === 'heading'
+          && t.lheading === p.lheading && iq.at(-2)?.tokens === lastToken.tokens) {
+          append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
+          Object.assign(lastToken, { type: 'heading', depth: token.depth, text: iq.at(-1)!.src = lastToken.text.trim() });
+        } else {
+          tokens.push(token);
+        }
         continue;
       }
 

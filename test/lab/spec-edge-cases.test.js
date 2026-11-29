@@ -131,7 +131,7 @@ describe('spec & parser edge-case regression guards (Explorer B/C audit)', () =>
       const bqTokens = lxBq.lex('> a\nb\n===');
       assert.strictEqual(
         new Parser({ ...DEFAULT_GFM }).parse(bqTokens),
-        '<blockquote>\n<p>a</p>\n<h1>b</h1>\n</blockquote>\n',
+        '<blockquote>\n<h1>a\nb</h1>\n</blockquote>\n',
       );
     } finally {
       otherRules.blockquoteSetextReplace = origBqSetext;
@@ -2159,5 +2159,108 @@ describe('Audit #2 regressions: CDATA case-sensitivity, HTML < mask, GFM lheadin
     const taToks = gfm.lexer('<TEXTAREA>\nx\n</TEXTAREA>');
     assert.strictEqual(taToks[0].type, 'html');
     assert.strictEqual(taToks[0].pre, false);
+  });
+});
+
+describe('CommonMark §4.3 / §5.1 blockquote lazy continuation with quoted setext underline', () => {
+  it('merges lazy blockquote paragraph lines into quoted setext headings across presets, AST, and extensions', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm]) {
+      assert.strictEqual(m.parse('> foo\nbar\n> ==='), '<blockquote>\n<h1>foo\nbar</h1>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> foo\nbar\n> ---'), '<blockquote>\n<h2>foo\nbar</h2>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> **foo\nbar**\n> ==='), '<blockquote>\n<h1><strong>foo\nbar</strong></h1>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> [foo\nbar](/u)\n> ==='), '<blockquote>\n<h1><a href="/u">foo\nbar</a></h1>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> foo\n===\n> ==='), '<blockquote>\n<h1>foo\n===</h1>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> foo\nbar\n> baz\n> ==='), '<blockquote>\n<h1>foo\nbar\nbaz</h1>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> foo\nbar\n> ===\n> next'), '<blockquote>\n<h1>foo\nbar</h1>\n<p>next</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> foo\nbar\n> ===\nnext'), '<blockquote>\n<h1>foo\nbar</h1>\n</blockquote>\n<p>next</p>\n');
+      assert.strictEqual(m.parse('> > foo\nbar\n> > ==='), '<blockquote>\n<blockquote>\n<h1>foo\nbar</h1>\n</blockquote>\n</blockquote>\n');
+      assert.strictEqual(m.parse('- > foo\n  bar\n  > ==='), '<ul>\n<li><blockquote>\n<h1>foo\nbar</h1>\n</blockquote>\n</li>\n</ul>\n');
+      // Non-setext cases must stay unchanged
+      assert.strictEqual(m.parse('> foo\n>\n> ==='), '<blockquote>\n<p>foo</p>\n<p>===</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> foo\nbar\n> - - -'), '<blockquote>\n<p>foo\nbar</p>\n<hr>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> # h\n> ==='), '<blockquote>\n<h1>h</h1>\n<p>===</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('>     code\n> ==='), '<blockquote>\n<pre><code>code\n</code></pre>\n<p>===</p>\n</blockquote>\n');
+    }
+
+    // Breaks and Pedantic presets (pedantic lheading is strictly single-line)
+    assert.strictEqual(brk.parse('> foo\nbar\n> ---'), '<blockquote>\n<h2>foo<br>bar</h2>\n</blockquote>\n');
+    assert.strictEqual(ped.parse('> foo\nbar\n> ==='), '<blockquote>\n<p>foo</p>\n<h1>bar</h1>\n</blockquote>\n');
+    assert.strictEqual(ped.parse('> foo\nbar\n> baz\n> ==='), '<blockquote>\n<p>foo\nbar</p>\n<h1>baz</h1>\n</blockquote>\n');
+
+    // Custom rules.block.list fallback with trailing horizontal whitespace on lazy continuation line
+    const mCustomList = new Marked(DEFAULT_GFM);
+    const parseCustomList = (src) => {
+      const lex = new mCustomList.Lexer(mCustomList.defaults);
+      lex.tokenizer.rules.block.list = new RegExp(lex.tokenizer.rules.block.list.source);
+      return mCustomList.Parser.parse(lex.lex(src));
+    };
+    assert.strictEqual(
+      parseCustomList('> - item\ncont   '),
+      '<blockquote>\n<ul>\n<li>item\ncont</li>\n</ul>\n</blockquote>\n',
+    );
+    assert.strictEqual(
+      parseCustomList('> - item\ncont   \n> next'),
+      '<blockquote>\n<ul>\n<li>item\ncont</li>\n</ul>\n<p>next</p>\n</blockquote>\n',
+    );
+
+    // AST check: merged heading replaces paragraph token in-place
+    const bqToks = gfm.lexer('> foo\nbar\n> ===');
+    assert.strictEqual(bqToks[0].type, 'blockquote');
+    assert.strictEqual(bqToks[0].tokens.length, 1);
+    assert.strictEqual(bqToks[0].tokens[0].type, 'heading');
+    assert.strictEqual(bqToks[0].tokens[0].depth, 1);
+    assert.strictEqual(bqToks[0].tokens[0].text, 'foo\nbar');
+
+    // Custom paragraph tokenizer that skips inlineQueue must not throw on quoted setext merge
+    const mCustomPara = new Marked(DEFAULT_GFM);
+    mCustomPara.use({
+      tokenizer: {
+        paragraph(src) {
+          if (src === 'foo') {
+            return { type: 'paragraph', raw: 'foo', text: 'CUSTOM', tokens: [{ type: 'text', raw: 'CUSTOM', text: 'CUSTOM' }] };
+          }
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(mCustomPara.parse('> foo\nbar\n> ==='), '<blockquote>\n<p>CUSTOM</p>\n<h1>bar</h1>\n</blockquote>\n');
+
+    // Extension block returning paragraph after startBlock clip must not merge into subsequent lheading
+    const mExt = new Marked(DEFAULT_GFM);
+    mExt.use({
+      extensions: [{
+        name: 'customPara',
+        level: 'block',
+        start(src) { return src.indexOf('@@'); },
+        tokenizer(src) {
+          if (src.startsWith('@@')) {
+            const tokens = [];
+            this.lexer.inline('EXT', tokens);
+            return { type: 'paragraph', raw: '@@\n', text: 'EXT', tokens };
+          }
+        },
+      }],
+    });
+    assert.strictEqual(mExt.parse('> pre\n@@\n> bar\n> ==='), '<blockquote>\n<p>pre</p>\n<p>EXT</p>\n<h1>bar</h1>\n</blockquote>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial lazy blockquote setext inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated lazy blockquote setext headings', n => '> foo\nbar\n> ===\n\n'.repeat(n), 4000, 120],
+      ['single lazy blockquote with many lines before quoted setext', n => '> foo\n' + 'bar\n'.repeat(n) + '> ===', 8000, 120],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
   });
 });
