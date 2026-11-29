@@ -1,18 +1,18 @@
-# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · 用户可感知边缘场景专题 Round 2 已落地)
+# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · 用户可感知边缘场景专题 Round 3 已落地)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **新专题：用户可感知边缘场景（一轮一个）— Round 2 已干净落地（`598b09f`，#27）**：
-  - **场景（CommonMark §2.4/§2.5/§4.5/§4.7/§6.3）**：行内链接/图片 `href` 与 `title`、链接引用定义（`def`）、围栏代码块语言标识（info string）中的反斜杠转义与数字字符引用（`&#...;` / `&#x...;`）单遍从左到右解析。
+- **新专题：用户可感知边缘场景（一轮一个）— Round 3 已干净落地（`687ca64`，#29）**：
+  - **场景（GFM §6.9）**：扩展 `www.` 自动链接的前导边界强制检查（仅允许行首、空白字符或 `*`/`_`/`~`/`(` 后触发，修复非 `inlineText` token 后泄漏）。
   - **用户可感知修复**：
-    - `[a](/foo&#32;bar)`、`[a](/foo&#x20;bar)`、`[a](/foo&#41;bar)`、`[a](/foo&#0;bar)`：修复前把原始 `&#32;`/`&#41;`/`&#0;` 直接吐进 `href`，现正确解码为 `/foo%20bar`、`/foo)bar`、`/foo%EF%BF%BDbar`（对 `0`、代理项与越界码点输出 U+FFFD）。
-    - ```` ```&#106;s ````、```` ```js&#32;extra ````、```` ```&#32;js ````：正确解码围栏语言标识并按解码后首个空白截断（分别渲染 `class="language-js"`、`class="language-js"`、无 class）。
-    - `[a](/foo\&#35;bar)`、`[a](/foo\\&#35;bar)`、`[a](/foo\&amp;bar)`、`[a](/foo&#38;amp;bar)`、`[a](/u "a&#34;b &#0; &#x1F600;")`：单遍保持反斜杠转义与实体解码优先级，防止解码字符或转义 `&` 与邻接字符拼成伪实体；`<https://example.com/&#35;>` 自动链接按规范保持原样不解码。
-  - **体积与门禁**：`lib/marked.esm.js` = **`64,477 B` raw（`-6,616 B` vs 基线） / `23,592 B` gz（`+9.98%`，比 Round 1 `8a9ea36` 再小 `-3 B`，距离 `23,596 B` 硬上限留出 `4 B` 余量）**；只读审计 `880cf4fd` **`VERDICT: APPROVE`**；Specs **2057/2057**（新增 52 条精确用例）· Unit **275/276** · Lab **84/84**（含 6/6 oracle — 仅 Fuzz Doc #419 围栏 `&#65;`→`A` 修正 `-4 B`、20/20 extensions、27/27 edge-cases、26/26 redos-regression、5/5 fuzz）· `redos-inline-check` **24/24 LINEAR + 12/12** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）** · 8/8 golden SHA-256 一致；1 MB 交替吞吐 **10/10 全胜**（`1.04×–4.20×`，realistic GFM `1.52×` / prose GFM `4.20×`），小文档 `chat-1kb` `1.31×/1.59×`、`comment-5kb` CM `1.15×`（快于 `commonmark.js`），5 进程冷启动 `27.98 ms`（快于 `commonmark.js` `36.73 ms` 与 `markdown-it` `63.65 ms`）。
+    - `[www.example.com]`、`![www.example.com]`、`foo[www.example.com]bar`、`[[www.example.com]]`：修复前未闭合 `[` 后仍错误触发 `www.` 链接并把 `]` 吞成 `%5D`（甚至吞掉后续 `**bold**`、`` `code` `` 与实体），现按 GFM §6.9 保持原样并正确保留后续行内格式。
+    - `\[www.example.com]`、`\"www.example.com"`、`\<www.example.com>`、`a\.www.example.com`、`\\www.example.com`、`\~\]www.example.com`：与非转义形式保持一致，不再误转链接；同时 `[www.foo@bar.com]`、`\[www.foo@bar.com]`、`![www.a.b@bar.com]` 仍正确回落为邮箱自动链接 `mailto:www.foo@bar.com`，且 `a\*www.example.com`、`<span>www.example.com</span>`、`` `code`www.example.com ``、`a  \nwww.example.com` 等合法边界均保持自动链接。
+  - **体积与门禁**：`lib/marked.esm.js` = **`63,210 B` raw（`-7,883 B` / `-11.09%` vs 基线；比 Round 2 再小 `-1,267 B`） / `23,591 B` gz（`+9.98%`，比 Round 2 `598b09f` 再小 `-1 B`，距离 `23,596 B` 硬上限余量 `5 B`）**；233/233 编译正则字节等价（0 diffs）；只读审计 `880cf4fd` **`VERDICT: APPROVE`**；Specs **2059/2059**（新增 40 条精确用例）· Unit **275/276** · Lab **86/86**（含 6/6 oracle — 仅 7 篇 GFM/breaks fuzz 严格修正、20/20 extensions、29/29 edge-cases、26/26 redos-regression、5/5 fuzz）· `redos-inline-check` **24/24 LINEAR + 12/12** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）** · 8/8 golden SHA-256 一致；1 MB 交替吞吐 **10/10 全胜**（`1.09×–3.64×`，realistic GFM `1.47×` / prose `3.64×`），5 进程冷启动 `69.43 → 45.98 ms`（**`0.66×`**，import `31.68 → 20.81 ms`）。
   - **已落地 Round 1（`8a9ea36`，#25）**：行内 HTML 标签/注释/CDATA/PI/声明与自动链接在链接/图片文本中优先于 `[`、`]`、`` ` `` 与 `\[`/`\]` 转义（CommonMark §6.3/§6.4/§6.6/§6.7，44 条精确用例，`23,595 B` gz）。
-  - **下一轮候选（Round 3，待单轮推进）**：GFM §6.9 `www.` 扩展自动链接在非法前导文本边界（如 `[www.example.com]`、`![www.example.com]`、`\[www.example.com]`、`foo[www.example.com]bar` — 当前会错吐 `<a href="http://www.example.com%5D">www.example.com]</a>`）。
-- **Updated**: `2026-11-29 07:29 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `598b09f` + docs sync; **0 dirty/untracked files**; 11 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2057/2057 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2825`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
+  - **已落地 Round 2（`598b09f`，#27）**：链接 `href`/`title`、引用定义（`def`）与围栏代码块 info string 反斜杠转义 + 数字字符引用（`&#...;` / `&#x...;`）单遍解析（CommonMark §2.4/§2.5/§4.5/§4.7/§6.3，52 条精确用例，`23,592 B` gz）。
+  - **下一轮候选（Round 4，待单轮推进）**：GFM §6.9 扩展 `www.` / URL 自动链接的合法域名校验（如 `www.example`、`www.foo_bar.com`、`www.foo.bar_baz`、`www.-->`、`www.a..b.com` 等缺少点号或末两段含下划线的非域名文本不再误转超链接，同时保留 `www.a_b.c.d`、`https://localhost` 与路径内 `_`）。
+- **Updated**: `2026-11-29 08:51 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `687ca64` + docs sync; **0 dirty/untracked files**; 13 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2059/2059 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-2825`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -91,7 +91,7 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；用户可感知边缘场景 Round 1（`8a9ea36`，行内 HTML/自动链接括号与转义优先级）与 Round 2（`598b09f`，链接 `href`/`title`、引用定义与围栏代码 info string 数字字符引用单遍解码）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-2825`。
+  - Theme #1 ReDoS 专题已完全收尾并总结于顶部；用户可感知边缘场景 Round 1（`8a9ea36`）、Round 2（`598b09f`）与 Round 3（`687ca64`，GFM §6.9 `www.` 扩展自动链接前导边界强制检查）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-2825`。
 - **推送本地已验证提交到 `github`**（`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
