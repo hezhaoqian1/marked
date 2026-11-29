@@ -1,17 +1,17 @@
-# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 13 落地 `ac71291` · CommonMark §6.6 内联 HTML 声明规范化，再省 `-2 B` gzip)
+# Hourly Brief — Marked Perf & Security Lab (用户可感知边缘场景 Round 14 落地 `eea056a` · 前导零 `01.` 有序列表打断段落/列表/表格修复)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **用户可感知边缘场景 Round 13 — CommonMark 0.31.2 §6.6 内联 HTML 声明规范化已落地（`ac71291`，#51）**：
-  - **修复问题**：此前 `src/rules.ts:433` 的内联 HTML 声明分支仍沿用旧版规则 `|^<![a-zA-Z]+\s[\s\S]*?>`，强制要求声明关键字后必须有空白且仅允许纯字母，导致 `a <!DOCTYPE> b`、`a <!A> b`、`a <!A1 bar> b`、`a <!X-FOO> b`、`a <!doctype> b`、`[<!DOCTYPE>](/u)` 以及 `[<!X-FOO a]b>](/u)` 被误转义为字面文本（且破坏链接文本括号优先级），与 CommonMark 0.31.2 §6.6、Block HTML Type 4、`commonmark.js`、`markdown-it` 不一致。
-  - **极简改动（仅 `src/rules.ts:433` 1 行，再省 `-2 B` gzip）**：
-    - 改为 `|^<![a-zA-Z][^>]*>`：严格匹配 CommonMark 0.31.2 §6.6 定义（`<!` + 1 个 ASCII 字母 + 0 个及以上非 `>` 字符 + `>`），零回溯且同时修复链接内括号优先级（自动通过 `scanLinkSpans` -> `matchHtmlOrAutolinkLen` 生效）。
-  - **测试与审计**：新增 `test/specs/new/inline_html_declaration.{md,html}`（16 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 13（4 预设、链接括号优先级、AST 内联 `html` token 与 3 组 `N=16,000` O(n) 测试，并更新旧 Commit #12 对 `<!a>` 的旧断言）；`recheck --safe` **`inline.normal.tag` & `inline.gfm.tag` 2/2 `// safe`**；`oracle-hashes.json` **零改动**（0/2,028 差异）；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking）。
+- **用户可感知边缘场景 Round 14 — CommonMark 0.31.2 §5.2 前导零 `start=1` 有序列表打断修复已落地（`eea056a`，#53）**：
+  - **修复问题**：CommonMark 0.31.2 §5.2 规定 1–9 位数字且数值为 `1` 的有序列表标记（`1.`、`01.`、`001.` … `000000001.` 及 `01)` 等）均可打断段落、紧凑列表正文与 GFM 表格；此前 `src/rules.ts:54`（`other.listInterruptsParagraph`）与 `src/rules.ts:271`（`gfmTable`）仅匹配 `1[.)]`，导致现实文档常见的零补齐编号列表（如 `Steps:\n01. First step\n02. Second step`、`- outer\n  01. nested`、`| a |\n| - |\n| x |\n01. after table`）在缺少空行时整段塌陷为普通段落或被吞成表格行。
+  - **极简改动（仅 `src/rules.ts` 2 行）**：
+    - 将 `listInterruptsParagraph` 与 `gfmTable` 中的 `1[.)]` 扩展为 `0{0,8}1[.)]`：严格匹配 1–9 位起始为 1 的有序列表标记，继续拒绝 10 位 `0000000001.`、非 1 起始（`02.`/`00.`）、空项（`01. `）及 4 空格缩进，并保持 `pedantic` 隔离。
+  - **测试与审计**：新增 `test/specs/new/ordered_list_leading_zeros_interrupt.{md,html}`（18 组 `renderExact` 场景）与 `test/lab/spec-edge-cases.test.js` Round 14（4 预设、嵌套紧凑列表、GFM 表格/AST `list.start === 1` 与 3 组 `N=8,000–16,000` O(n) 测试）；`recheck --safe` **4/4 规则 `// safe`**；`oracle-hashes.json` **零改动**（0/2,028 差异）；长驻只读预提交审计 `880cf4fd` 给出 **`VERDICT: APPROVE`**（0 blocking / 0 non-blocking）。
   - **三组硬指标（vs `20e15f0` 永久基线）**：
-    - **打包体积 (`lib/marked.esm.js`)**：**`62,613 B` raw（`-9 B` vs Round 12，`-8,480 B` / `-11.93%` vs 基线） / `23,580 B` gz（`gz9 23,564 B`，较 Round 12 再省 `-2 B`，较 `23,596 B` 硬上限余量 `+16 B`）**；UMD `63,493 B` raw / `23,986 B` gz。
-    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.47×`** / CM **`1.36×`** · `prose` GFM **`3.95×`** / CM **`2.82×`** · `list` **`1.35×`/`1.52×`** · `table` **`1.41×`/`1.56×`** · `inline` **`1.14×`/`1.09×`**。
-    - **小文档热态 & 5 进程冷启动**：`chat-1kb` **`1.02×`/`1.27×`** · `comment-5kb` **`0.93×`/`1.24×`** · `readme-20kb` **`1.08×`/`1.10×`** · 5 进程冷启动 1 KB **`50.64 vs 49.45 ms` (`1.02×`，Import `21.08 vs 23.25 ms`)**（快于 `commonmark.js 63.48 ms`、`markdown-it 75.40 ms`）。
-  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2081/2081** · Unit **275/276** · Lab **110/110**（Oracle 6/6 0 差异、Extensions 20/20、Edge-cases 53/53、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,625 B` raw（`-8,468 B` / `-11.91%` vs 基线） / `23,585 B` gz（`gz9 23,569 B`，`+9.95%`，较 `23,596 B` 硬上限余量 `+11 B`）**；UMD `63,505 B` raw / `23,993 B` gz。
+    - **大文档 1 MB（交替对比基线，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`1.29×`** / CM **`1.42×`** · `prose` GFM **`3.35×`** / CM **`2.40×`** · `list` **`1.52×`/`1.29×`** · `table` **`1.23×`/`1.33×`** · `inline` **`1.18×`/`0.99×`**。
+    - **小文档热态（6/6 全胜）& 5 进程冷启动（1/1 胜）**：`chat-1kb` **`1.65×`/`1.94×`** · `comment-5kb` **`1.43×`/`1.40×`** · `readme-20kb` **`1.34×`/`1.42×`** · 5 进程冷启动 1 KB **`23.97 vs 31.46 ms` (`0.76×`)**（快于 `commonmark.js 37.56 ms`、`markdown-it 56.83 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2083/2083** · Unit **275/276** · Lab **112/112**（Oracle 6/6 0 差异、Extensions 20/20、Edge-cases 55/55、ReDoS 26/26、Fuzz 5/5）· `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
 - **前期已落地里程碑**：
   - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
   - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
@@ -26,9 +26,10 @@
   - **Round 10 (`7827e1b`, #45)**：CommonMark 0.31.2 §4.6 HTML Block Type 7 闭合标签单行边界修复（`recheck` 2/2 safe，`880cf4fd` APPROVE）。
   - **Round 11 (`939852f`, #47)**：CommonMark 0.31.2 §4.6 Type 1–6 HTML 块大小写/多行/EOF 打断统一修复（净省 `-36 B` gz，`recheck` 7/7 safe，`880cf4fd` APPROVE）。
   - **Round 12 (`e4648c6`, #49)**：CommonMark 0.31.2 §4.2 ATX 标题 ASCII 空格/制表符边界与首尾修剪修复（`recheck` 7/7 safe，`880cf4fd` APPROVE）。
-  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+16 B` gzip 余量，优先考察 `parseInline` 行内链接目标/标题前后跨空行拒绝（`src/rules.ts:461`）、GFM 扩展自动链接大小写或深度边缘场景排查；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-29 17:52 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `ac71291` + docs sync; **0 dirty/untracked files**; 37 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2081/2081 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-5682`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **Round 13 (`ac71291`, #51)**：CommonMark 0.31.2 §6.6 内联 HTML 声明规范化（`-2 B` gz，`recheck` 2/2 safe，`880cf4fd` APPROVE）。
+  - **下一轮候选（已写入 `MEMORY.md`）**：当前 `+11 B` gzip 余量，优先排查 CommonMark §6.3 / §6.6 / GFM §6.9 剩余高感知边缘场景（如 4+ 层括号链接目的地、`parseInline` 链接跨空行拒绝、或 GFM 扩展自动链接大小写/边界）；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
+- **Updated**: `2026-11-29 18:29 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `eea056a` + docs sync; **0 dirty/untracked files**; 39 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2083/2083 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-5682`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
@@ -107,8 +108,8 @@
 ## 4. 工作区状态与待用户操作
 
 - **工作区已完全清空（`git status` = 0 脏/未跟踪文件）**：
-  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 13（`ac71291`，CommonMark §6.6 内联 HTML 声明规范化，再省 `-2 B` gzip）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-5682`。
-- **推送本地已验证提交到 `github`**（37 笔本地提交，`7d7facd`..最新提交）：
+  - Theme #1 ReDoS 专题已完全收尾；用户可感知边缘场景 Round 1（`8a9ea36`）至 Round 14（`eea056a`，前导零 `01.` 有序列表打断段落/列表/表格修复）及质量回溯严审 #1（`b498402`）均已审计通过并提交，文档同步后工作区清零；15 分钟静默心跳运行于 `task-5682`。
+- **推送本地已验证提交到 `github`**（39 笔本地提交，`7d7facd`..最新提交）：
   ```powershell
   gh auth refresh -h github.com
   git push github ai-lab/marked-perf-security
