@@ -1,8 +1,15 @@
-# Hourly Brief — Marked Perf & Security Lab (质量回溯严审 #2 修复落地 `2eacc44` · 全套测试通过 & 2 项极小后续清单已入 MEMORY)
+# Hourly Brief — Marked Perf & Security Lab (Round 21 `2e3caa7` 落地 · 17/17 基准全胜 & `880cf4fd` APPROVE)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **27/27 PASS**，现由回归门禁长期守护。
 
-- **质量回溯严审 #2 核心修复已落地（`2eacc44`，#67；11 文件全套测试通过）**：
+- **用户可感知边缘场景 Round 21 已落地（`2e3caa7`, #69；`880cf4fd` `VERDICT: APPROVE`）**：
+  - **修复内容**：对齐 CommonMark 0.31.2 §4.3 / §5.1 **引用块懒延续后接带 `>` 前缀的 Setext 标题下划线**（`> foo\nbar\n> ===`、`> foo\nbar\n> ---`、`> **foo\nbar**\n> ===`、`> > foo\nbar\n> > ===` 等）。在 `src/Lexer.ts` `blockTokens` 中仅于非 `pedantic` 且 `lastParagraphClipped`、stock `lheading` 与前一个被截断 `paragraph` 配对 `inlineQueue` 时原地合并为 `heading`（并在 `ext.block` 推入 token 后重置 `lastParagraphClipped = false`）；同时精简 `isHrLine`、`#continueNestedInBlockquote` 自定义回退行计数（修复 `list.raw` 尾随空白截断导致的内容重复）、`trimTrailingBlankLines` 与 `getBuiltInEmStrongRegs`。
+  - **三组硬指标（vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz）**：
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,416 B` raw（`-8,677 B` / `-12.21%` vs 基线） / `23,590 B` gz（`gz9 23,570 B`，`+9.97%`，低于 `23,596 B` 硬上限 `6 B`）**；UMD `63,296 B` raw / `23,990 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜；8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`9.96 vs 6.35 MB/s (1.57×)`** / CM **`16.22 vs 11.82 MB/s (1.37×)`** · `prose` **`133.26 vs 34.02 (3.92×)`** / **`170.73 vs 59.60 (2.86×)`** · `list` **`1.50×`/`1.45×`** · `table` **`1.29×`/`1.37×`** · `inline` **`1.16×`/`1.04×`**。
+    - **小文档热态 & 5 进程冷启动（7/7 全胜，Hash 全 PASS）**：`chat-1kb` **`14.61 vs 9.71 MB/s (1.50×)`** / **`18.09 vs 13.17 (1.37×)`** · `comment-5kb` **`12.96 vs 7.69 (1.69×)`** / **`17.54 vs 10.11 (1.74×)`** · `readme-20kb` **`10.93 vs 9.50 (1.15×)`** / **`14.90 vs 9.94 (1.50×)`** · 5 进程冷启动 1 KB **`34.77 vs 41.87 ms (0.83×)`**（Import `14.69 vs 20.11 ms`，快于 `commonmark.js` `62.53 ms` 与 `markdown-it` `74.70 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2099/2099** · Unit PASS · Lab **129/129**（Oracle 6/6 仅同步非 pedantic 3 条验证 fuzz 文档 #73/#103/#303 & 0/28 仓库文档 diff、Extensions 20/20、Edge-cases 71/71、ReDoS 27/27、Fuzz 5/5）· `redos-inline-check` ALL LINEAR · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 60 LINEAR）**。
+- **质量回溯严审 #2 核心修复已落地（`2eacc44`, #67；11 文件全套测试通过）**：
   - **修复问题（6 项 `3efd4cc2` 确认缺陷闭环）**：
     1. **F1 (`CRITICAL`, O(n²) ConsString 压平)**：`src/Tokenizer.ts` `list()` 用 `singleLine` 替代逐行 `!itemContents.includes('\n')`；`src/Lexer.ts` `blockTokens()` 用 `lastEndsNl` + 局部 `append()` 替代对累计 `ConsString` 调用 `lastToken.raw.endsWith('\n')`（32k 紧密列表 `5,736.8 ms -> 18.22 ms`，`bq-lazy-chunks` / `tight-list-codespan` 全线性）。
     2. **F2 (`CRITICAL`, 共享 `tokenizer`/`renderer` 重入破坏)**：`src/helpers.ts` 新增 `withSaved` 并在 `Lexer.lex/lexInline`、`Parser.parse/parseInline` 的 `try/finally` 中保存并恢复绑定（stock 调用零分配）。
@@ -37,9 +44,9 @@
   - **Round 17 (`2a77997`, #59)**：CommonMark 0.31.2 §6.5 尖括号邮箱自动链接单段域名支持（`-5 B` gz，`recheck` 2/2 safe，`880cf4fd` APPROVE）。
   - **Round 18 (`27449b1`, #61)**：CommonMark 0.31.2 §6.3 行内链接与图片目标非 ASCII 空白保留（`0 B` raw，17/17 基准全胜，`880cf4fd` APPROVE）。
   - **Round 19 (`ae281f7`, #63)**：CommonMark 0.31.2 §4.3 / §5.2 Setext 标题列表打断与 ASCII 空行边界对齐（`-117 B` raw / `-5 B` gz，17/17 基准全胜，`recheck` 6/6 safe，`880cf4fd` APPROVE）。
-  - **下一轮候选（已写入 `MEMORY.md`）**：当前 **`+27 B`** gzip 余量（近 15 轮最高充裕空间），可优先评估 CommonMark §4.3 Setext 标题首尾仅修剪 ASCII `[ \t]`、§4.7 `def` 999 字符标签上限、或再做一轮独立质量回溯审计 / 性能回退收回；另已记录 `8a9ea36` 引起的 `CM-652` `+38%` 性能回退二分定位结果，留待性能专题收回。
-- **Updated**: `2026-11-30 00:55 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `2eacc44` + docs sync; **0 dirty/untracked files**; 52 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2097/2097 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-6464`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
+  - **下一轮并行推进计划（已写入 `MEMORY.md`）**：当前 gzip 余量 `+6 B`（`23,590 / 23,596 B`），已并行派发只读子代理 `1e84e384`（体积减负 `>= 150 B` + 修复 `8a9ea36` `CM-652`/`readme-20kb` 热点回退蓝图）与 `57fe5f60`（剩余未过 CommonMark/GFM spec 及高频用户感知边缘场景清单）；优先收口 `3efd4cc2` 的 2 项 P0 跟进修复并拿 `APPROVE`，随后立即落体积减负 + 性能回血提交。
+- **Updated**: `2026-11-30 02:00 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `2e3caa7` + docs sync; **0 dirty/untracked files**; 54+ local commits awaiting user `gh auth refresh -h github.com` to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2099/2099 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-7202`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
