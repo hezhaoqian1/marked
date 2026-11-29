@@ -1860,3 +1860,61 @@ describe('CommonMark §6.5 angle-bracket URI autolink non-ASCII whitespace & ASC
     }
   });
 });
+
+describe('CommonMark §6.5 angle-bracket email autolink single-label domains', () => {
+  it('accepts single-label host domains across modes while preserving DNS label bounds and bare GFM rules', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+    const max63 = 'a'.repeat(63);
+    const over64 = 'a'.repeat(64);
+
+    for (const m of [cm, gfm, brk, ped]) {
+      assert.strictEqual(m.parse('<foo@localhost>'), '<p><a href="mailto:foo@localhost">foo@localhost</a></p>\n');
+      assert.strictEqual(m.parse('<root@intranet>'), '<p><a href="mailto:root@intranet">root@intranet</a></p>\n');
+      assert.strictEqual(m.parse('<admin@dev-box>'), '<p><a href="mailto:admin@dev-box">admin@dev-box</a></p>\n');
+      assert.strictEqual(m.parse('<a@b>'), '<p><a href="mailto:a@b">a@b</a></p>\n');
+      assert.strictEqual(m.parse('<user+tag@host123>'), '<p><a href="mailto:user+tag@host123">user+tag@host123</a></p>\n');
+      assert.strictEqual(m.parse(`<u@${max63}>`), `<p><a href="mailto:u@${max63}">u@${max63}</a></p>\n`);
+      assert.strictEqual(m.parse(`<u@${over64}>`), `<p>&lt;u@${over64}&gt;</p>\n`);
+      // Emphasis precedence over delimiters inside email local-part
+      assert.strictEqual(m.parse('*<foo*bar@localhost>'), '<p>*<a href="mailto:foo*bar@localhost">foo*bar@localhost</a></p>\n');
+      assert.strictEqual(m.parse('_<foo_bar@localhost>'), '<p>_<a href="mailto:foo_bar@localhost">foo_bar@localhost</a></p>\n');
+      // Invalid host forms stay rejected
+      for (const bad of ['<user@-localhost>', '<user@localhost->', '<user@localhost_>', '<user@localhost.>', '<user@.localhost>', '<user@a..b>', '<@localhost>', '<user@>']) {
+        assert.strictEqual(m.parse(bad), `<p>&lt;${bad.slice(1, -1)}&gt;</p>\n`);
+      }
+      // Bare single-label email (no angle brackets) must NOT autolink even in GFM
+      assert.strictEqual(m.parse('foo@localhost'), '<p>foo@localhost</p>\n');
+    }
+
+    // GFM strikethrough precedence & non-pedantic image alt extraction
+    assert.strictEqual(gfm.parse('~~<foo~bar@localhost>'), '<p>~~<a href="mailto:foo~bar@localhost">foo~bar@localhost</a></p>\n');
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(m.parse('![<foo@localhost>](/u)'), '<p><img src="/u" alt="foo@localhost"></p>\n');
+    }
+
+    // AST token shape
+    const para = cm.lexer('<foo@localhost>')[0];
+    const linkTok = para.tokens[0];
+    assert.strictEqual(linkTok.type, 'link');
+    assert.strictEqual(linkTok.href, 'mailto:foo@localhost');
+    assert.strictEqual(linkTok.text, 'foo@localhost');
+  });
+
+  it('stays strictly linear O(n) on adversarial email autolink inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated unclosed single-label email autolinks', n => '<a@b'.repeat(n), 16000, 100],
+      ['overlong hyphenated domain label inside angle brackets', n => '<u@' + 'a-'.repeat(n) + 'a>', 16000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
