@@ -967,3 +967,91 @@ describe('GFM §6.9 extended www. autolink preceding-boundary enforcement', () =
     }
   });
 });
+
+describe('CommonMark §4.7 / §6.3 link reference definition title & label blank-line rejection', () => {
+  it('rejects blank lines (empty, spaces, tabs, and backslash-preceded) in def titles, labels, and parseInline titles', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const cm = new Marked(COMMONMARK);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [gfm, cm, brk]) {
+      // Double-quote, single-quote, and paren titles with empty / space / tab blank lines
+      assert.strictEqual(m.lexer('[a]: /u "first\n\nsecond"').links.a, undefined);
+      assert.strictEqual(m.lexer('[a]: /u "first\n  \nsecond"').links.a, undefined);
+      assert.strictEqual(m.lexer('[a]: /u "first\n\t\nsecond"').links.a, undefined);
+      assert.strictEqual(m.lexer("[a]: /u 'first\n  \nsecond'").links.a, undefined);
+      assert.strictEqual(m.lexer("[a]: /u 'first\n\t\nsecond'").links.a, undefined);
+      assert.strictEqual(m.lexer('[a]: /u (first\n\nsecond)').links.a, undefined);
+      assert.strictEqual(m.lexer('[a]: /u (first\n  \nsecond)').links.a, undefined);
+      assert.strictEqual(m.lexer('[a]: /u (first\n\t\nsecond)').links.a, undefined);
+
+      // Trailing backslash before blank line cannot jump across blank line in title or label
+      assert.strictEqual(m.lexer('[a]: /u "a\\\n\nb"').links.a, undefined);
+      assert.strictEqual(m.lexer('[a]: /u "a\\\n  \nb"').links.a, undefined);
+      assert.strictEqual(m.lexer("[a]: /u 'a\\\n\nb'").links.a, undefined);
+      assert.strictEqual(m.lexer('[a]: /u (a\\\n\nb)').links.a, undefined);
+      assert.strictEqual(m.lexer('[a\\\n\nb]: /u').links['a\\\n\nb'], undefined);
+
+      // Next-line invalid title falls back to title-less def and preserves both following paragraphs
+      const fbToks = m.lexer('[a]: /u\n"line1\n\nline2"');
+      assert.deepStrictEqual(fbToks.links.a, { href: '/u', title: undefined });
+      assert.deepStrictEqual(
+        fbToks.filter(t => t.type === 'paragraph').map(t => t.text),
+        ['"line1', 'line2"'],
+      );
+
+      // Blockquote-nested invalid title preserves blockquote paragraphs instead of collapsing
+      const bqHtml = m.parse('> [a]: /u "first\n>\n> second"\n\n[a]');
+      assert.strictEqual(
+        bqHtml,
+        '<blockquote>\n<p>[a]: /u &quot;first</p>\n<p>second&quot;</p>\n</blockquote>\n<p>[a]</p>\n',
+      );
+
+      // Valid single-newline multiline titles and backslash-before-newline still work
+      assert.deepStrictEqual(m.lexer('[a]: /u "line1\nline2"').links.a, { href: '/u', title: 'line1\nline2' });
+      assert.deepStrictEqual(m.lexer('[a]: /u "a\\\nb"').links.a, { href: '/u', title: 'a\\\nb' });
+      assert.deepStrictEqual(m.lexer('[a]: /u "a\\\\\nb"').links.a, { href: '/u', title: 'a\\\nb' });
+      assert.deepStrictEqual(m.lexer('[a]: /u (a \\(b\\)\nc)').links.a, { href: '/u', title: 'a (b)\nc' });
+
+      // parseInline rejects blank lines inside inline link titles too (CommonMark §6.3)
+      const isBrk = m === brk;
+      assert.strictEqual(
+        m.parseInline('[a](/u "first\n\nsecond")'),
+        isBrk ? '[a](/u &quot;first<br><br>second&quot;)' : '[a](/u &quot;first\n\nsecond&quot;)',
+      );
+      assert.strictEqual(
+        m.parseInline("[a](/u 'first\n  \nsecond')"),
+        isBrk ? '[a](/u &#39;first<br><br>second&#39;)' : '[a](/u &#39;first\n<br>second&#39;)',
+      );
+      assert.strictEqual(
+        m.parseInline('[a](/u (first\n\t\nsecond))'),
+        isBrk ? '[a](/u (first<br><br>second))' : '[a](/u (first\n\t\nsecond))',
+      );
+      assert.strictEqual(m.parseInline('[a](/u "first\nsecond")'), '<a href="/u" title="first\nsecond">a</a>');
+    }
+
+    // Pedantic mode keeps its own Gruber single-line def rule unaffected
+    assert.strictEqual(ped.parse('[a]: /u "first\n\nsecond"\n\n[a]'), '<p>[a]: /u &quot;first</p>\n<p>second&quot;</p>\n<p>[a]</p>\n');
+    assert.strictEqual(ped.parse('[a]: /u "ok"\n\n[a]'), '<p><a href="/u" title="ok">a</a></p>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial unclosed, escaped, and whitespace-heavy def titles & labels', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['unclosed dq with repeated backslashes', n => '[a]: /u "' + '\\\\'.repeat(n)],
+      ['unclosed dq with escaped newlines', n => '[a]: /u "' + 'a\\\n'.repeat(n)],
+      ['unclosed dq with alternating blank lines', n => '[a]: /u "' + '\n '.repeat(n)],
+      ['unclosed dq with wide indented lines', n => '[a]: /u "' + ('\n' + ' '.repeat(100) + 'a').repeat(n / 100)],
+      ['unclosed paren with escaped parens', n => '[a]: /u (' + '\\('.repeat(n)],
+      ['unclosed label with repeated backslashes', n => '[' + '\\\\'.repeat(n) + ': /u'],
+    ];
+    for (const [name, gen] of payloads) {
+      gfm.parse(gen(500));
+      const t0 = performance.now();
+      gfm.parse(gen(15000));
+      const dt = performance.now() - t0;
+      assert.ok(dt < 400, `${name} took ${dt.toFixed(1)}ms at N=15000 (expected linear < 400ms)`);
+    }
+  });
+});

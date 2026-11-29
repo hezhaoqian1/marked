@@ -171,14 +171,14 @@ const lheading = createLheading(/\|table/g, '');
 const lheadingGfm = createLheading(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/);
 const _paragraph = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
 const blockText = /^[^\n]+/;
-const _blockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
+const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
+const _title = /"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\)/;
 const def = edit(
   /^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)(title))? *(?:\n+|$)/,
   'label', _blockLabel,
-  // An escaped delimiter is part of the title, so a backslash must consume the
-  // next character. An optional closer (`\"?`) lets that character backtrack
-  // into the closing quote (`[foo]: /url "t\"` is not a title).
-  'title', /(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\\n]|\n(?!\n))*'|\((?:\\[\s\S]|[^()\\])*\))/,
+  // CommonMark §4.7 / §6.3: titles may span lines, must consume an escaped
+  // delimiter, and cannot contain a blank line (empty or spaces/tabs only).
+  'title', _title,
 );
 
 const list = edit(/^(bull)([ \t][^\n]*?)?(?:\n|$)/, /bull/g, bullet);
@@ -458,8 +458,7 @@ const link = edit(
   /^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/,
   'label', _inlineLabel,
   'href', edit(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/, 'bareHref', _bareHref),
-  // Same as the definition title: unescaped '(' and ')' cannot appear inside paren titles (CommonMark §6.3).
-  'title', /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/,
+  'title', _title,
 );
 
 const reflink = edit(/^!?\[(label)\]\[(ref)\]/, 'label', _inlineLabel, 'ref', _blockLabel);
