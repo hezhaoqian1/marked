@@ -1,21 +1,31 @@
-# Hourly Brief — Marked Perf & Security Lab (Theme #1 ReDoS 已完结 · 用户可感知边缘场景专题 Round 4 已落地)
+# Hourly Brief — Marked Perf & Security Lab (质量回溯严审 #1 10 项问题全部闭环落地 `b498402` · 暂停新主题)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **26/26 PASS**，现由回归门禁长期守护。
 
-- **新专题：用户可感知边缘场景（一轮一个）— Round 4 已干净落地（`d6764cc`，#31）**：
-  - **场景（CommonMark §4.7 / §6.3）**：链接引用定义（`def`）与行内链接标题/标签禁止跨空行（空白行、纯空格/Tab 空行、以及反斜杠前导空行 `\\\n\n`），修复未闭合或含空行标题把后续整段正文甚至整块引用吞没消失的问题。
-  - **用户可感知修复**：
-    - `[a]: /u "first\n\nsecond"`、`[a]: /u "first\n  \nsecond"`、`[a]: /u 'first\n\t\nsecond'`、`[a]: /u (first\n\nsecond)`、`[a]: /u "a\\\n\nb"`、`[lbl\\\n\n1]: /u`：修复前仅单引号做了 `\n(?!\n)` 防护且 `\\[\s\S]` 会跳过换行，导致双引号/圆括号/纯空格Tab空行/反斜杠+空行把后续多个段落静默吞进 `title` 属性消失；现严格按 CommonMark §4.7 拒绝跨空行并保留原段落。
-    - 下一行非法标题回退（`[a]: /u\n"line1\n\nline2"`）：修复前吞掉后续两段正文；现正确定义无标题 `[a]` 并完整保留 `<p>&quot;line1</p>\n<p>line2&quot;</p>`。
-    - 引用块内非法标题（`> [a]: /u "first\n>\n> second"`）：修复前把整块 `<blockquote>` 吞成空 `<blockquote>\n</blockquote>`；现完整保留引用段落。
-    - `marked.parseInline('[a](/u "first\n\nsecond")')`：共享 `_title` 同步遵循 CommonMark §6.3 拒绝标题内空行，且所有合法多行标题、转义引号/括号与 `a\\\nb` 均保持 100% 兼容。
-  - **体积与门禁**：`src/rules.ts` 仅改 5 行；`lib/marked.esm.js` = **`63,213 B` raw（`-7,880 B` / `-11.08%` vs 基线；`+3 B` vs `43b413b`） / `23,595 B` gz（`+9.99%`，gz9 `23,574 B`，严格守住 `<= 23,596 B` 硬上限，余量 `1 B`）**；`recheck --safe` 4/4（`block.normal.def` / `inline.normal.link` / `reflink` / `nolink` 全部 `safe`）；只读审计 `880cf4fd` **`VERDICT: APPROVE`**；Specs **2061/2061**（新增 `def_title_blank_lines` 精确用例）· Unit **275/276** · Lab **88/88**（6/6 oracle 0/500 diffs 未改哈希、20/20 extensions、31/31 edge-cases、26/26 redos-regression、5/5 fuzz）· `redos-inline-check` **24/24 LINEAR + 12/12** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）** · 8/8 golden SHA-256 一致；1 MB 交替吞吐 **10/10 全胜**（`1.01×–3.17×`，realistic GFM `1.56×` / prose `3.17×`），小文档热态 **6/6 全胜**（`1.28×–1.90×`），5 进程冷启动 `34.22 ms`（快于 `commonmark.js 44.99 ms` 与 `markdown-it 50.78 ms`）。
-  - **已落地 Round 1（`8a9ea36`，#25）**：行内 HTML 标签/注释/CDATA/PI/声明与自动链接在链接/图片文本中优先于 `[`、`]`、`` ` `` 与 `\[`/`\]` 转义（CommonMark §6.3/§6.4/§6.6/§6.7，44 条精确用例，`23,595 B` gz）。
-  - **已落地 Round 2（`598b09f`，#27）**：链接 `href`/`title`、引用定义（`def`）与围栏代码块 info string 反斜杠转义 + 数字字符引用（`&#...;` / `&#x...;`）单遍解析（CommonMark §2.4/§2.5/§4.5/§4.7/§6.3，52 条精确用例，`23,592 B` gz）。
-  - **已落地 Round 3（`687ca64`，#29）**：GFM §6.9 扩展 `www.` 自动链接前导边界强制检查（`[www.example.com]`、`![www.example.com]`、`\[www.example.com]`、`\"www.example.com"` 等不再误转链接，保留 `[www.foo@bar.com]` O(1) 邮箱回落，40 条精确用例，`23,591 B` gz）。
-  - **下一轮候选（Round 5，待单轮推进）**：GFM §6.9 扩展 `www.` / URL 自动链接的合法域名校验（如 `www.example`、`www.foo_bar.com`、`www.foo.bar_baz`、`www.-->`、`www.a..b.com` 等缺少点号或末两段含下划线的非域名文本不再误转超链接，需先配对小幅非热路径 gzip 压缩守住 `<= 23,596 B`）。
-- **Updated**: `2026-11-29 09:19 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `d6764cc` + docs sync; **0 dirty/untracked files**; 17 local commits awaiting GitHub re-auth to push)
-- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2061/2061 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4029`, long-lived role subagent `880cf4fd` for Pre-Commit Audit, read-only `VERDICT: APPROVE` before commit).
+- **质量回溯严审 #1 — 全部 10 项真问题先补复现再修复，已干净落地（`b498402`，#33）**：
+  - **独立只读审计（`3efd4cc2-0b78-4727-a995-4d38f292acb8`）**：对最近 7 笔核心提交（`8cbc5ac`..`d6764cc`）逐项严审，检出 **10 项真问题**（2 项 CRITICAL O(n²)、3 项 HIGH Spec/扩展、4 项 MEDIUM Spec/扩展/体积、1 项 LOW Spec），全部先补失败复现测试、修复后重审拿到 **`VERDICT: APPROVE`**。
+  - **关键修复**：
+    1. **#1 [CRITICAL O(n²)]** `src/Tokenizer.ts` / `src/Lexer.ts`：消除 `execMaskedLink` 与 `#maskSrc` 中等长不同字符串的 O(n) 比较，且 `!mRef` 拼接加 `mSrc` 差异与 `ri.reflink.test(cap[0] + '[a]')` 守护（16k 样本 `87.9→31.5 ms`、`176.6→35.7 ms`）。
+    2. **#2 [CRITICAL O(n²)]** `src/Tokenizer.ts` `url()`：被阻止 `www.` 邮箱回退改为单 `@` 前缀 `/^[\w.+-]+@[\w.-]+/`（16k `@www.+` `524.2→18.3 ms`）。
+    3. **#3 / #5 [HIGH Spec]** `src/helpers.ts` `scanLinkSpans`：Mode 1 对 HTML/注释/自动链接内的反引号 `` ` `` 也做遮蔽（顺带把 Fuzz Doc #383 & #462 修至与 `commonmark.js` 逐字节一致）；Mode 2 补 `else { i++; }` 跳过转义反引号 `` \` ``，保住代码跨度内 `\[`/`\]`。
+    4. **#4 [HIGH Extension]** `src/Lexer.ts` / `src/Tokenizer.ts`：删除模块全局 `urlNoWww`，迁入 `Lexer.state.urlNoWww` 并在 `inlineTokens` `try/finally` 保存恢复，隔离重入与独立 `Tokenizer` 实例。
+    5. **#6 / #11 [MEDIUM / LOW Spec]** `src/Lexer.ts` `#maskSrc` / `#resolveRef` / `linkInText`：改为显式 `reflinkSearch.exec` 循环，O(n) 还原被截断的 Mode-1 HTML 尾部，重置 `matchAll` 前 `lastIndex`，并正确遮蔽折叠引用链接 `[label][]`。
+    6. **#7 / #8 [MEDIUM Spec/Extension]** `src/helpers.ts` `decodeNumericCharacterReferences`：拦截 `&\#65;` / `&#65\;` / `&amp\;` 伪造实体，并兼容无 `g`/带 `y`/任意捕获组数（含命名组）的自定义 `rules.inline.anyPunctuation`。
+    7. **#9 [MEDIUM Spec]** `src/Lexer.ts` `lexInline`：通过 `normCr` 统一归一化 `\r\n|\r → \n`，阻止 `parseInline` 链接标题跨 CRLF 空行。
+    8. **#10 [Bundle]** 非热路径零行为压缩（`trimCell` 原生 `.trim()`、`imageTextTokens`、`stepListLine`、`swapCloserFrame`、`lastToken` 复用、`Instance` 统一 hook/fallback），未动任何 `rules.other` 导出键。
+  - **三组硬指标（vs `20e15f0` 永久基线）**：
+    - **打包体积 (`lib/marked.esm.js`)**：**`62,631 B` raw（`-8,462 B` / `-11.90%` vs 基线；`-582 B` vs `d6764cc`） / `23,584 B` gz（`gz9 23,570 B`，`+9.94%`，较 `23,596 B` 硬上限留出 `+12 B` 余量，比 `d6764cc` 反减 `-11 B`）**；UMD `63,511 B` raw / `23,978 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`9.76 MB/s (1.31×)`** / CM **`17.87 MB/s (1.31×)`** · `prose` GFM **`163.27 MB/s (4.50×)`** / CM **`216.50 MB/s (3.26×)`** · `list` **`1.42×`/`1.15×`** · `table` **`1.36×`/`1.61×`** · `inline` **`1.12×`/`1.05×`**。
+    - **小文档热态 & 冷启动**：`chat-1kb` **`58.2 / 46.3 us` (`1.53×`/`1.50×`)** · `comment-5kb` **`351.4 / 257.1 us` (`1.37×`/`1.57×`)** · `readme-20kb` **`1689.4 / 1367.0 us` (`0.98×`/`0.99×`)** · 5 进程冷启动 1 KB **`34.68 ms`**（快于 `commonmark.js 45.40 ms`、`markdown-it 90.84 ms`）。
+  - **全门禁**：`lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2063/2063** · Unit **275/276** · Lab **92/92**（Oracle 6/6 仅同步 Doc #383 & #462、Extensions 20/20、Edge-cases 35/35、ReDoS 26/26、Fuzz 5/5）· `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**。
+- **用户可感知边缘场景专题（Round 1–4 已落地；Round 5 暂存 stash，本轮不碰新主题）**：
+  - **Round 1 (`8a9ea36`, #25)**：HTML/注释/CDATA/PI/声明/自动链接在链接文本中的优先级。
+  - **Round 2 (`598b09f`, #27)**：链接 `href`/`title`、`def` 与围栏 info string 的转义 + 数字字符引用单遍解析。
+  - **Round 3 (`687ca64`, #29)**：GFM §6.9 扩展 `www.` 自动链接前导边界强制检查。
+  - **Round 4 (`d6764cc`, #31)**：CommonMark §4.7 / §6.3 链接引用定义标题/标签及 `parseInline` 标题拒绝跨空行。
+  - **待办清单（已写入 `MEMORY.md`）**：GitHub 推送重新鉴权、`stash@{0}` Round 5 域名校验、截断 HTML 注释内嵌套第二链接残留、Theme #2 Batch C 提速项。
+- **Updated**: `2026-11-29 12:24 +08:00` | **Branch**: `ai-lab/marked-perf-security` (HEAD `b498402` + docs sync; **0 dirty/untracked files**; 19 local commits awaiting GitHub re-auth to push)
+- **Active Hard Rules (D1–D19 + `SUBAGENT_POLICY.md`)**: 0 runtime deps · 2063/2063 specs · 6/6 oracle · 20/20 `extensions-compat` · **D10/D15** (`lib/marked.esm.js` gzip hard cap **`<= 23,596 B` / `<= +10.0%`** over `21,451 B` baseline) · **D11/D13** (large-doc, small-doc, cold-start + bundle size in every `src/` commit) · **D18 + `SUBAGENT_POLICY.md`** (15-min quiet heartbeat `task-4029`, long-lived read-only Auditors `880cf4fd` & `3efd4cc2`, explicit `VERDICT: APPROVE` before commit).
 
 ---
 
