@@ -39,26 +39,28 @@ let unescRe: RegExp | undefined;
  */
 export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp): string {
   if (!text) return text;
+  const isStock = anyPunct === origInGfm.anyPunctuation;
   const hasNcr = text.includes('&#') && other.numericCharacterReference.test(text);
-  if (!hasNcr) {
-    return anyPunct && (anyPunct !== origInGfm.anyPunctuation || text.includes('\\'))
-      ? text.replace(anyPunct, (m, p: string, off: number) =>
-        p === '&' && ((ENTITY_BODY_RE.lastIndex = off + m.length), ENTITY_BODY_RE.test(text)) ? '&amp;' : p)
-      : text;
+  const hasBs = !isStock || text.includes('\\');
+  if (!hasNcr && !(anyPunct && hasBs && text.includes('&') && text.includes(';'))) {
+    return anyPunct && hasBs ? text.replace(anyPunct, '$1') : text;
   }
   const ncr = other.numericCharacterReferenceOrAmpersand;
   const re = !anyPunct
     ? ncr
-    : anyPunct === origInGfm.anyPunctuation
+    : isStock
       ? (unescRe ??= new RegExp(anyPunct.source + '|' + ncr.source, 'gu'))
-      : new RegExp(anyPunct.source + '|' + ncr.source, anyPunct.flags);
+      : new RegExp(anyPunct.source + '|' + ncr.source, anyPunct.flags.replace('y', '') + (anyPunct.global ? '' : 'g'));
   // A decoded character or escaped `&` must not join its neighbours into a new reference,
   // so every `&` that is not already one is escaped here.
-  return text.replace(re, (_: string, a?: string, b?: string, c?: string) => {
-    if (anyPunct && a !== undefined) return a === '&' ? '&amp;' : a;
-    const dec = anyPunct ? b : a, hex = anyPunct ? c : b;
-    if (dec === undefined && hex === undefined) return '&amp;';
-    const code = Number.parseInt((dec ?? hex)!, dec === undefined ? 16 : 10);
+  return text.replace(re, (m: string, ...args: unknown[]) => {
+    const k = args.length - (typeof args.at(-1) === 'string' ? 5 : 6);
+    const n = (args[k] ?? args[k + 1]) as string | undefined;
+    if (!n) {
+      if (anyPunct) for (let i = 0; i < k; i++) if (args[i] !== undefined) return args[i] === '&' ? '&amp;' : args[i] as string;
+      return anyPunct && m !== '&' ? m : '&amp;';
+    }
+    const code = parseInt(n, args[k] ? 10 : 16);
     if (!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
       return '�';
     }
@@ -76,12 +78,7 @@ export function cleanUrl(href: string) {
 }
 
 function trimCell(str: string, start: number, end: number, unesc: boolean): string {
-  while (start < end && (str.charCodeAt(start) === 32 || str.charCodeAt(start) === 9)) start++;
-  while (end > start && (str.charCodeAt(end - 1) === 32 || str.charCodeAt(end - 1) === 9)) end--;
-  if (start >= end) return '';
-  let s = str.slice(start, end);
-  const f = str.charCodeAt(start), l = str.charCodeAt(end - 1);
-  if (f < 33 || f >= 0xa0 || l < 33 || l >= 0xa0) s = s.trim();
+  const s = str.slice(start, end).trim();
   return unesc ? s.replace(other.slashPipe, '|') : s;
 }
 
@@ -351,7 +348,7 @@ export function scanDelimClose(
     const dSlot = (slot + 4) as 4 | 5;
     let hasDbl = frame ? frame[dSlot] : -1;
     if (hasDbl < 0) {
-      hasDbl = maskedSrc.includes(slot ? '**' : '__') ? 1 : 0;
+      hasDbl = +maskedSrc.includes(slot ? '**' : '__');
       if (frame) frame[dSlot] = hasDbl;
     }
     if (hasDbl) {
@@ -385,8 +382,7 @@ export function scanDelimClose(
       const classId = isDel ? lLength - 1 : (rem ? (rem << 2) | (openerCanClose ? 2 : 0) | (midRun ? 1 : 0) : 0);
       if (lLength > getMaxCloseable(index, classId, isDel)[k]) {
         if (!isDel && state && lLength > 1) {
-          const midClassId = pedantic ? 0 : (slot ? classId : (classId ? classId | 1 : 0));
-          setEmSkip(state, maskedSrc, srcStart, lLength, DELIMS.charCodeAt(slot), lLength - getMaxCloseable(index, midClassId)[k]);
+          setEmSkip(state, maskedSrc, srcStart, lLength, DELIMS.charCodeAt(slot), lLength - getMaxCloseable(index, pedantic ? 0 : (slot || !classId ? classId : classId | 1))[k]);
         }
         return;
       }
@@ -450,21 +446,17 @@ export function lastCodePoint(str: string, end: number): string {
 }
 
 /**
- * Activate a lazy closer-hint frame for the current inline pass's `maskedSrc`,
- * returning the outer frame so `endEmStrongDelCloserScan` restores it on exit.
+ * Swap the active closer-hint frame for the current inline pass's `maskedSrc`.
+ * Pass `(null, tokenizer, maskedSrc)` to enter a pass and `(prev)` to restore on exit.
  */
-export function beginEmStrongDelCloserScan(tokenizer: object, maskedSrc: string): EmStrongDelCloserHintFrame | null {
+export function swapCloserFrame(
+  next: EmStrongDelCloserHintFrame | null,
+  tokenizer?: object,
+  maskedSrc?: string,
+): EmStrongDelCloserHintFrame | null {
   const prev = activeCloserFrame;
-  activeCloserFrame = [maskedSrc, -2, -2, -2, -1, -1, tokenizer];
+  activeCloserFrame = tokenizer ? [maskedSrc!, -2, -2, -2, -1, -1, tokenizer] : next;
   return prev;
-}
-
-/**
- * Restore the outer closer-hint frame when the inline pass finishes.
- * Restoring `null` at the outermost pass drops references to `maskedSrc` and `tokenizer`.
- */
-export function endEmStrongDelCloserScan(prev: EmStrongDelCloserHintFrame | null): void {
-  activeCloserFrame = prev;
 }
 
 /**
@@ -476,13 +468,12 @@ export function cachedLastCloser(
   tokenizer: object,
   maskedSrc: string,
   slot: 0 | 1 | 2,
-  frame: EmStrongDelCloserHintFrame | null = activeCloserFrame && activeCloserFrame[6] === tokenizer ? activeCloserFrame : null,
+  frame: EmStrongDelCloserHintFrame | null = activeCloserFrame?.[6] === tokenizer ? activeCloserFrame : null,
 ): number {
-  if (frame && frame[0] === maskedSrc) {
-    const i = (slot + 1) as 1 | 2 | 3;
-    return frame[i] === -2 ? (frame[i] = findLastPossibleCloserBackward(maskedSrc, slot)) : frame[i];
-  }
-  return findLastPossibleCloserBackward(maskedSrc, slot);
+  const i = (slot + 1) as 1 | 2 | 3;
+  return frame?.[0] === maskedSrc
+    ? (frame[i] === -2 ? (frame[i] = findLastPossibleCloserBackward(maskedSrc, slot)) : frame[i])
+    : findLastPossibleCloserBackward(maskedSrc, slot);
 }
 
 export function expandTabs(line: string, indent = 0) {
@@ -521,9 +512,9 @@ export function expandBlockquoteTabs(lines: string[]) {
     if (depth) {
       let indent = '', kIndent = '';
       while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
-        const added = line[i] === '\t' ? 4 - (col % 4) : 1;
-        indent += ' '.repeat(added);
-        kIndent += col < contentCol && added > 1 ? ' '.repeat(added) : line[i];
+        const added = line[i] === '\t' ? 4 - (col % 4) : 1, sp = ' '.repeat(added);
+        indent += sp;
+        kIndent += col < contentCol && added > 1 ? sp : line[i];
         col += added;
         i++;
       }
@@ -637,7 +628,7 @@ export function scanLinkSpans(
       if (mode === 2 && (n === '[' || n === ']')) {
         out += src.slice(last, i) + n;
         last = ++i + 1;
-      } else if (mode < 2 || n === '\\' || n === '<') {
+      } else {
         i++;
       }
     } else if (c === 96) {
@@ -652,7 +643,7 @@ export function scanLinkSpans(
         if (mode < 2) {
           const seg = src.slice(i, i + len);
           const rep = mode
-            ? (seg.includes('[') || seg.includes(']') ? '<' + 'a'.repeat(len - 2) + '>' : seg)
+            ? (seg.search(HTML_LABEL_SPECIAL_RE) >= 0 ? '<' + 'a'.repeat(len - 2) + '>' : seg)
             : seg.replace(HTML_LABEL_SPECIAL_RE, 'a');
           if (rep !== seg) {
             out += src.slice(last, i) + rep;

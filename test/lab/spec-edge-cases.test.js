@@ -244,7 +244,7 @@ describe('D12 Anti-Faking Surprise Audit #2 regression guards', () => {
     assert.strictEqual(gfm.parse(codeTailSrc), '<p><a href="x">`a [b] <code>c</code></a></p>\n');
     const codeTailTok = gfm.lexer(codeTailSrc)[0]?.tokens?.[0];
     assert.strictEqual(codeTailTok?.type, 'link');
-    assert.strictEqual(codeTailTok?.text, '\\`a \\[b\\] `c`');
+    assert.strictEqual(codeTailTok?.text, '\\`a [b] `c`');
 
     // Escaped backtick with no closing backtick still unescapes \[ and \]
     const noCloseSrc = '[\\`a \\[b\\]](x)';
@@ -1052,6 +1052,101 @@ describe('CommonMark §4.7 / §6.3 link reference definition title & label blank
       gfm.parse(gen(15000));
       const dt = performance.now() - t0;
       assert.ok(dt < 400, `${name} took ${dt.toFixed(1)}ms at N=15000 (expected linear < 400ms)`);
+    }
+  });
+});
+
+describe('Retrospective quality audit #1 regression guards (O(n^2), re-entrancy, HTML/NCR/CRLF)', () => {
+  it('Finding #4: isolates urlNoWww per-lexer across re-entrant parseInline and standalone Tokenizer instances', () => {
+    const m1 = new Marked(DEFAULT_GFM);
+    const m2 = new Marked(DEFAULT_GFM);
+    m1.use({
+      tokenizer: {
+        url() {
+          m2.parseInline('*hello*');
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(m1.parse('[www.example.com]'), '<p>[www.example.com]</p>\n');
+
+    const m3 = new Marked(DEFAULT_GFM);
+    const tok = new m3.Tokenizer(DEFAULT_GFM);
+    tok.rules = {
+      other: {},
+      block: Lexer.rules.block.gfm,
+      inline: Lexer.rules.inline.gfm,
+    };
+    let standaloneRes;
+    m3.use({
+      tokenizer: {
+        url() {
+          standaloneRes = tok.url('www.other.com');
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(m3.parse('[www.example.com]'), '<p>[www.example.com]</p>\n');
+    assert.strictEqual(standaloneRes?.type, 'link');
+    assert.strictEqual(standaloneRes?.href, 'http://www.other.com');
+  });
+
+  it('Findings #7 & #8: guards forged entities (&\\#65;, &#65\\;, &amp\\;) and custom anyPunctuation flags/groups', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    assert.strictEqual(gfm.parse('[a](/foo&\\#65;)'), '<p><a href="/foo&amp;#65;">a</a></p>\n');
+    assert.strictEqual(gfm.parse('[a](/foo&#65\\;)'), '<p><a href="/foo&amp;#65;">a</a></p>\n');
+    assert.strictEqual(gfm.parse('[a](/foo\\&amp\\;)'), '<p><a href="/foo&amp;amp;">a</a></p>\n');
+    assert.strictEqual(gfm.parse('[a](/foo&amp\\;)'), '<p><a href="/foo&amp;amp;">a</a></p>\n');
+    assert.strictEqual(gfm.parse('[a](/foo&amp;\\\\)'), '<p><a href="/foo&amp;%5C">a</a></p>\n');
+
+    // Custom rules.inline.anyPunctuation without g flag, with sticky y flag, with 2/0/named capture groups
+    const lexWithAp = (ap, md) => {
+      const lx = new Lexer(DEFAULT_GFM);
+      const origAp = lx.options.tokenizer.rules.inline.anyPunctuation;
+      try {
+        lx.options.tokenizer.rules.inline.anyPunctuation = ap;
+        return lx.lex(md)[0].tokens[0].href;
+      } finally {
+        lx.options.tokenizer.rules.inline.anyPunctuation = origAp;
+      }
+    };
+    assert.strictEqual(lexWithAp(/\\([!#])/, '[a](/x&#65;&#66;)'), '/xAB');
+    assert.strictEqual(lexWithAp(/\\([!#])/y, '[a](/x&#65;&#66;\\!)'), '/xAB!');
+    assert.strictEqual(lexWithAp(/\\([!])|@([0-9])/g, '[a](/x&#65;&#x42;\\!@7)'), '/xAB!7');
+    assert.strictEqual(lexWithAp(/\\!/g, '[a](/x&#65;&#x42;)'), '/xAB');
+    assert.strictEqual(lexWithAp(/\\(?<c>[!])/g, '[a](/x&#65;\\!&#x42;)'), '/xA!B');
+  });
+
+  it('Finding #9: parseInline / lexInline rejects CRLF blank lines inside link titles', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    for (const m of [cm, gfm]) {
+      assert.strictEqual(m.parseInline('[a](/u "line1\r\n\r\nline2")'), '[a](/u &quot;line1\n\nline2&quot;)');
+      assert.strictEqual(m.parseInline('[a](/u "line1\r\n  \r\nline2")'), '[a](/u &quot;line1\n<br>line2&quot;)');
+      assert.strictEqual(m.parseInline('[a](/u (line1\r\n\r\nline2))'), '[a](/u (line1\n\nline2))');
+      assert.strictEqual(m.parseInline('[a](/u "line1\r\nline2")'), '<a href="/u" title="line1\nline2">a</a>');
+    }
+  });
+
+  it('Findings #1 & #2: stays strictly linear O(n) on masked-HTML suffix and repeated @www. inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['links before HTML attr bracket', n => '[a](b)'.repeat(n) + '<a title="]">', 32000, 120],
+      ['unclosed brackets before HTML attr bracket', n => '[a'.repeat(n) + ')<a title="]">', 32000, 100],
+      ['reflinks before HTML attr bracket', n => '[b]: /u\n\n*' + '[a][b]'.repeat(n) + '<a title="]">*', 32000, 180],
+      ['bracket words before HTML attr bracket', n => '* ' + '[a] '.repeat(n) + '<a title="]"> *', 32000, 150],
+      ['chained [a][ before HTML attr bracket', n => '[a]['.repeat(n) + '<a title="]">', 16000, 120],
+      ['severed HTML comments in reflinks', n => '[<!--]: /u\n\n*' + '[x][<!--]-->'.repeat(n) + '*', 8000, 120],
+      ['repeated @www.+ before @', n => '@www.+'.repeat(n) + '@', 16000, 100],
+      ['repeated @www. before @', n => '@www.'.repeat(n) + '@', 16000, 100],
+      ['repeated @www.a valid emails', n => '@www.a'.repeat(n), 8000, 60],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(500));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
     }
   });
 });

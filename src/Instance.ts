@@ -40,11 +40,10 @@ function applyOverrides(
 }
 
 function wrapFallback(target: unknown, fn: UnknownFunction, prev: UnknownFunction, coerce?: boolean): UnknownFunction {
-  return (...args: unknown[]) => {
-    let ret = fn.apply(target, args);
-    if (ret === false) {
-      ret = prev.apply(target, args);
-    }
+  return function(this: unknown, ...args: unknown[]) {
+    const ctx = target ?? this;
+    let ret = fn.apply(ctx, args);
+    if (ret === false) ret = prev.apply(ctx, args);
     return coerce ? (ret === false ? '' : ret ?? '') : ret;
   };
 }
@@ -85,21 +84,21 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    */
   walkTokens(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[]) {
     const values: MaybePromise[] = [];
+    const walk = (ts: Token[] | TokensList) => pushValues(values, this.walkTokens(ts, callback));
     for (const token of tokens) {
       pushValues(values, callback.call(this, token));
       if (token.type === 'table') {
         const t = token as Tokens.Table;
-        for (const c of t.header) pushValues(values, this.walkTokens(c.tokens, callback));
-        for (const r of t.rows) for (const c of r) pushValues(values, this.walkTokens(c.tokens, callback));
+        for (const c of t.header) walk(c.tokens);
+        for (const r of t.rows) for (const c of r) walk(c.tokens);
       } else if (token.type === 'list') {
-        pushValues(values, this.walkTokens((token as Tokens.List).items, callback));
+        walk((token as Tokens.List).items);
       } else {
-        const g = token as Tokens.Generic;
-        const cts = this.defaults.extensions?.childTokens?.[g.type];
+        const g = token as Tokens.Generic, cts = this.defaults.extensions?.childTokens?.[g.type];
         if (cts) {
-          for (const k of cts) if (g[k]) pushValues(values, this.walkTokens(g[k].flat(Infinity) as Token[], callback));
+          for (const k of cts) if (g[k]) walk(g[k].flat(Infinity) as Token[]);
         } else if (g.tokens) {
-          pushValues(values, this.walkTokens(g.tokens, callback));
+          walk(g.tokens);
         }
       }
     }
@@ -119,8 +118,9 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     const extensions: MarkedOptions<ParserOutput, RendererOutput>['extensions'] = this.defaults.extensions || { renderers: Object.create(null), childTokens: Object.create(null) };
 
     for (const pack of args) {
+      const d = this.defaults;
       // copy options to new object and keep async if set earlier
-      const opts = { ...pack, async: this.defaults.async || pack.async || false } as MarkedOptions<ParserOutput, RendererOutput>;
+      const opts = { ...pack, async: d.async || pack.async || false } as MarkedOptions<ParserOutput, RendererOutput>;
 
       // ==-- Parse "addon" extensions --== //
       if (pack.extensions) {
@@ -128,12 +128,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           if (!ext.name) throw new Error('extension name required');
           if ('renderer' in ext) { // Renderer extensions
             const prev = extensions.renderers[ext.name];
-            extensions.renderers[ext.name] = prev
-              ? function(...a) {
-                const ret = ext.renderer.apply(this, a);
-                return ret === false ? prev.apply(this, a) : ret;
-              }
-              : ext.renderer;
+            extensions.renderers[ext.name] = prev ? wrapFallback(null, ext.renderer as UnknownFunction, prev as UnknownFunction) as typeof prev : ext.renderer;
           }
           if ('tokenizer' in ext) { // Tokenizer Extensions
             if (ext.level !== 'block' && ext.level !== 'inline') {
@@ -153,46 +148,44 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
 
       // ==-- Parse "overwrite" extensions --== //
       if (pack.renderer) {
-        const r = opts.renderer = this.defaults.renderer || new _Renderer<ParserOutput, RendererOutput>(this.defaults);
+        const r = opts.renderer = d.renderer || new _Renderer<ParserOutput, RendererOutput>(d);
         applyOverrides(r as unknown as Record<string, unknown>, pack.renderer as Record<string, unknown>, 'renderer', ['options', 'parser'], (_p, fn, prev) => wrapFallback(r, fn, prev, true));
       }
       if (pack.tokenizer) {
-        const t = opts.tokenizer = this.defaults.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(this.defaults);
+        const t = opts.tokenizer = d.tokenizer || new _Tokenizer<ParserOutput, RendererOutput>(d);
         applyOverrides(t as unknown as Record<string, unknown>, pack.tokenizer as Record<string, unknown>, 'tokenizer', ['options', 'rules', 'lexer'], (_p, fn, prev) => wrapFallback(t, fn, prev));
       }
 
       // ==-- Parse Hooks extensions --== //
       if (pack.hooks) {
-        const h = opts.hooks = this.defaults.hooks || new _Hooks<ParserOutput, RendererOutput>();
+        const h = opts.hooks = d.hooks || new _Hooks<ParserOutput, RendererOutput>();
         applyOverrides(h as unknown as Record<string, unknown>, pack.hooks as Record<string, unknown>, 'hook', ['options', 'block'], (prop, fn, prev) => {
-          if (_Hooks.passThroughHooks.has(prop)) {
-            return (arg: unknown) => h.options.async && _Hooks.passThroughHooksRespectAsync.has(prop)
-              ? (async() => prev.call(h, await fn.call(h, arg)))()
-              : prev.call(h, fn.call(h, arg));
-          }
-          const sync = wrapFallback(h, fn, prev);
-          return (...a: unknown[]) => h.options.async
-            ? (async() => {
-              const r = await fn.apply(h, a);
-              return r === false ? prev.apply(h, a) : r;
-            })()
-            : sync(...a);
+          const isPT = _Hooks.passThroughHooks.has(prop);
+          return (...a: unknown[]) => {
+            if (h.options.async && (!isPT || _Hooks.passThroughHooksRespectAsync.has(prop))) {
+              return (async() => {
+                const r = await fn.apply(h, a);
+                return isPT ? prev.call(h, r) : (r === false ? prev.apply(h, a) : r);
+              })();
+            }
+            const r = fn.apply(h, a);
+            return isPT ? prev.call(h, r) : (r === false ? prev.apply(h, a) : r);
+          };
         });
       }
 
       // ==-- Parse WalkTokens extensions --== //
       if (pack.walkTokens) {
-        const walkTokens = this.defaults.walkTokens;
-        const packWalktokens = pack.walkTokens;
+        const prev = d.walkTokens, next = pack.walkTokens;
         opts.walkTokens = function(token) {
           const values: MaybePromise[] = [];
-          pushValues(values, packWalktokens.call(this, token));
-          if (walkTokens) pushValues(values, walkTokens.call(this, token));
+          pushValues(values, next.call(this, token));
+          if (prev) pushValues(values, prev.call(this, token));
           return values;
         };
       }
 
-      this.defaults = { ...this.defaults, ...opts };
+      this.defaults = { ...d, ...opts };
     }
 
     return this;
@@ -218,9 +211,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): ParserOutput | Promise<ParserOutput>;
     };
 
+    const defLex = blockType ? _Lexer.lex : _Lexer.lexInline;
+    const defParse = blockType ? _Parser.parse : _Parser.parseInline;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const parse: overloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
-      const opt = options ? { ...this.defaults, ...options } : { ...this.defaults };
+      const opt = { ...this.defaults, ...options };
       const silent = !!opt.silent;
       const isAsync = !!opt.async;
 
@@ -240,8 +235,6 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         h.options = opt;
         h.block = blockType;
       }
-      const defLex = blockType ? _Lexer.lex : _Lexer.lexInline;
-      const defParse = blockType ? _Parser.parse : _Parser.parseInline;
 
       if (isAsync) {
         return (async() => {

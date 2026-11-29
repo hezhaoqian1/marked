@@ -21,13 +21,8 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
       const text = escapeHtmlEntities(token.text, true);
       if (text !== token.text) next = { ...token, text };
     } else if (token.type === 'link' && token.autolink) {
-      const text = escapeHtmlEntities(token.text, true);
-      const ch = token.tokens;
-      const nCh = ch
-        ? (ch.length === 1 && ch[0].type === 'text' && ch[0].text === token.text
-          ? (text !== token.text ? [{ ...ch[0], text }] : ch)
-          : imageTextTokens(ch, true))
-        : ch;
+      const text = escapeHtmlEntities(token.text, true), ch = token.tokens;
+      const nCh = ch ? imageTextTokens(ch, true) : ch;
       if (text !== token.text || nCh !== ch) next = nCh !== ch ? { ...token, text, tokens: nCh } : { ...token, text };
     } else {
       const ch = (token as Tokens.Generic).tokens;
