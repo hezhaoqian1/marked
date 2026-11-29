@@ -51,7 +51,7 @@ const _heading = '#{1,6}(?:[ \\t\\n]|$)';
 
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
-  listInterruptsParagraph: /^ {0,3}(?:[*+-]|1[.)])[ \t]+[^ \t\n]/,
+  listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
   outputLinkReplace: /\\([\[\]])/g,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
   beginningSpace: /^[ \t]{1,3}/,
@@ -268,7 +268,7 @@ type BlockKeys = keyof typeof blockNormal;
 
 const gfmTable = applyBlockInterrupts(
   gfmTableHeader + '(?:\\n((?:(?![ \\t]*\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)', // Cells
-  ' {0,3}(?:[*+-]|1[.)])[ \\t]', // any bullet ends the table rows
+  ' {0,3}(?:[*+-]|0{0,8}1[.)])[ \\t]', // any bullet ends the table rows
   'code', '(?: {4}| {0,3}\t)[^\\n]',
 );
 

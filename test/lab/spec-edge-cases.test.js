@@ -1658,3 +1658,62 @@ describe('CommonMark §6.6 inline HTML declaration without mandatory whitespace'
     }
   });
 });
+
+describe('CommonMark §5.2 leading-zero ordered list (0{0,8}1) paragraph/table/list interruption', () => {
+  it('interrupts paragraphs, tight list text, and GFM tables on 1-9 digit start=1 markers while rejecting 10-digit/non-1/empty markers', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      for (const marker of ['01.', '001.', '000000001.', '01)', '000000001)', '   01.']) {
+        assert.strictEqual(m.parse(`para\n${marker} item`), '<p>para</p>\n<ol>\n<li>item</li>\n</ol>\n');
+      }
+      assert.strictEqual(m.parse('para\n01.\titem'), '<p>para</p>\n<ol>\n<li>item</li>\n</ol>\n');
+      assert.strictEqual(m.parse('- outer\n  01. nested\n  02. two'), '<ul>\n<li>outer<ol>\n<li>nested</li>\n<li>two</li>\n</ol>\n</li>\n</ul>\n');
+      assert.strictEqual(m.parse('1. outer\n   01. nested'), '<ol>\n<li>outer<ol>\n<li>nested</li>\n</ol>\n</li>\n</ol>\n');
+
+      // 10 digits, start != 1, empty item, and 4-space indent do NOT interrupt paragraphs
+      assert.strictEqual(m.parse('para\n0000000001. item'), `<p>para${nl}0000000001. item</p>\n`);
+      assert.strictEqual(m.parse('para\n02. item'), `<p>para${nl}02. item</p>\n`);
+      assert.strictEqual(m.parse('para\n00. item'), `<p>para${nl}00. item</p>\n`);
+      assert.strictEqual(m.parse('para\n01. '), `<p>para${nl}01. </p>\n`);
+      assert.strictEqual(m.parse('para\n    01. item'), m === brk ? '<p>para<br>01. item</p>\n' : '<p>para\n    01. item</p>\n');
+    }
+
+    // GFM table interruption and AST verification
+    assert.deepStrictEqual(
+      gfm.lexer('| a |\n| - |\n| x |\n01. item').map(t => t.type),
+      ['table', 'list'],
+    );
+    assert.deepStrictEqual(
+      gfm.lexer('| a |\n| - |\n| x |\n0000000001. item').map(t => t.type),
+      ['table'],
+    );
+    const listTok = cm.lexer('para\n001. item')[1];
+    assert.strictEqual(listTok.type, 'list');
+    assert.strictEqual(listTok.ordered, true);
+    assert.strictEqual(listTok.start, 1);
+
+    // Pedantic mode stays unaffected (lists do not interrupt pedantic paragraphs)
+    assert.strictEqual(ped.parse('para\n01. item'), '<p>para\n01. item</p>\n');
+  });
+
+  it('stays strictly linear O(n) on adversarial zero-heavy ordered-list near-miss inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated 10-digit 0000000001. lines in paragraph', n => 'p\n' + '0000000001. a\n'.repeat(n), 16000, 150],
+      ['repeated 000000001. empty items in paragraph', n => 'p\n' + '000000001. \n'.repeat(n), 16000, 150],
+      ['repeated 0000000001. rows in GFM table', n => '| a |\n| - |\n' + '0000000001. x\n'.repeat(n), 8000, 150],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(200));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
