@@ -2623,3 +2623,96 @@ describe('CommonMark §5.1 / §5.3 blockquote + list lazy continuation, list mer
     assert.ok(dt < 200, `2000 loose blockquote-list lazy merges took ${dt.toFixed(1)}ms (expected linear < 200ms)`);
   });
 });
+
+describe('CommonMark §4.5 / §5.2 fenced code blocks inside list items do not swallow unindented paragraphs', () => {
+  it('closes unclosed, blank-line, nested-closer, and blockquote-continued fenced code blocks before unindented lines across CM, GFM, Breaks, and Pedantic', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      // Unclosed backtick and tilde fences in unordered & ordered lists
+      assert.strictEqual(
+        m.parse('- ```js\n  const x = 1;\nNormal text'),
+        '<ul>\n<li><pre><code class="language-js">const x = 1;\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n',
+      );
+      assert.strictEqual(
+        m.parse('- ~~~\n  code\nNormal text'),
+        '<ul>\n<li><pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n',
+      );
+      assert.strictEqual(
+        m.parse('1. ```js\n   const x = 1;\nNormal text'),
+        '<ol>\n<li><pre><code class="language-js">const x = 1;\n</code></pre>\n</li>\n</ol>\n<p>Normal text</p>\n',
+      );
+      // 4-space bullet-to-fence indent opens fence; 5-space is indented code
+      assert.strictEqual(
+        m.parse('-    ```js\n     const x = 1;\nNormal text'),
+        '<ul>\n<li><pre><code class="language-js">const x = 1;\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n',
+      );
+      // Fence interrupting paragraph, blank line inside fence, mismatched/shorter/4-space closers
+      assert.strictEqual(
+        m.parse('- foo\n  ```js\n  x\nbar'),
+        '<ul>\n<li>foo<pre><code class="language-js">x\n</code></pre>\n</li>\n</ul>\n<p>bar</p>\n',
+      );
+      assert.strictEqual(
+        m.parse('- ```js\n  a\n\n  b\nNormal text'),
+        '<ul>\n<li><pre><code class="language-js">a\n\nb\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n',
+      );
+      assert.strictEqual(
+        m.parse('- ````md\n  ```\n  code\nNormal text'),
+        '<ul>\n<li><pre><code class="language-md">```\ncode\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n',
+      );
+      assert.strictEqual(
+        m.parse('- ```js\n  a\n  ~~~\n  b\nNormal text'),
+        '<ul>\n<li><pre><code class="language-js">a\n~~~\nb\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n',
+      );
+      // Backtick in backtick-fence info string is NOT a fence; backtick in tilde-fence info IS a fence
+      assert.strictEqual(
+        m.parse('- ```a`b\n  x\nNormal text'),
+        `<ul>\n<li>\`\`\`a\`b${nl}x${nl}Normal text</li>\n</ul>\n`,
+      );
+      assert.strictEqual(
+        m.parse('- ~~~a`b\n  x\nNormal text'),
+        '<ul>\n<li><pre><code class="language-a`b">x\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n',
+      );
+      // Closed fence followed by paragraph still allows lazy continuation on that paragraph
+      assert.strictEqual(
+        m.parse('- ```js\n  const x = 1;\n  ```\n  para\nlazy'),
+        `<ul>\n<li><pre><code class="language-js">const x = 1;\n</code></pre>\npara${nl}lazy</li>\n</ul>\n`,
+      );
+      // Blockquote-quoted list and #continueList fence opened after lazy line
+      assert.strictEqual(
+        m.parse('> - ```js\n>   const x = 1;\n> Normal text'),
+        '<blockquote>\n<ul>\n<li><pre><code class="language-js">const x = 1;\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        m.parse('> - a\nb\n>   ```js\n>   const x = 1;\n> Normal text'),
+        `<blockquote>\n<ul>\n<li>a${nl}b<pre><code class="language-js">const x = 1;\n</code></pre>\n</li>\n</ul>\n<p>Normal text</p>\n</blockquote>\n`,
+      );
+    }
+
+    // Pedantic mode has no fenced code blocks (keeps lazy continuation intact)
+    assert.strictEqual(
+      ped.parse('- ```js\n  const x = 1;\nNormal text'),
+      '<ul>\n<li>```js\nconst x = 1;\nNormal text</li>\n</ul>\n',
+    );
+  });
+
+  it('stays strictly linear O(n) on long unclosed and repeated fenced code blocks inside list items', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['long unclosed fence inside list item', n => '- ```js\n' + '  const x = 1;\n'.repeat(n) + 'Normal text', 8000, 150],
+      ['many unclosed fenced items followed by paragraphs', n => '- ```js\n  x\nNormal\n\n'.repeat(n), 2000, 150],
+      ['many blockquote-continued list fences', n => '> - a\nb\n' + '>   ```js\n>   x\n>   ```\n'.repeat(n) + '> Normal', 1000, 150],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(100));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});

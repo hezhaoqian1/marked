@@ -460,6 +460,15 @@ export function expandTabs(line: string, indent = 0) {
   return out;
 }
 
+export function stepFence(fence: string | undefined, line: string, ro = other, skip?: boolean): string | undefined {
+  if (skip) return fence;
+  if (fence) {
+    const cl = ro.blockquoteFenceClose.exec(line)?.[1];
+    return cl && cl[0] === fence[0] && cl.length >= fence.length ? undefined : fence;
+  }
+  return ro.blockquoteFenceOpen.exec(line)?.[1];
+}
+
 /**
  * Expands the tabs in block quote markers and the indentation after them to spaces, with tab
  * stops measured from the start of the line. Inside fenced code the indentation is code content,
@@ -467,11 +476,11 @@ export function expandTabs(line: string, indent = 0) {
  * the item's columns and the fences inside it are not tracked here.
  */
 export function expandBlockquoteTabs(lines: string[]) {
-  let fence: [string, number] | undefined, inList = false;
+  let fence: string | undefined, fDepth = 0, inList = false;
   return lines.map((line) => {
     if (inList) return line;
     let i = 0, col = 0, depth = 0, contentCol = 0, prefix = '';
-    const maxDepth = fence ? fence[1] : Infinity;
+    const maxDepth = fence ? fDepth : Infinity;
     while (depth < maxDepth) {
       let j = i, markerCol = col;
       while (line[j] === ' ' || line[j] === '\t') markerCol += line[j++] === '\t' ? 4 - (markerCol % 4) : 1;
@@ -497,16 +506,13 @@ export function expandBlockquoteTabs(lines: string[]) {
       keptIndent = prefix + kIndent + rest;
       content = ' '.repeat(Math.max(0, col - contentCol)) + rest;
     }
-    if (fence?.[1] !== depth) fence = undefined;
+    if (fence && fDepth !== depth) fence = undefined;
     if (fence) {
-      const close = other.blockquoteFenceClose.exec(content)?.[1];
-      if (!close || close[0] !== fence[0][0] || close.length < fence[0].length) return keptIndent;
-      fence = undefined;
+      if (fence = stepFence(fence, content)) return keptIndent;
       return expanded;
     }
     if (inList = other.blockquoteListItemStart.test(content)) return line;
-    const open = other.blockquoteFenceOpen.exec(content)?.[1];
-    if (open) fence = [open, depth];
+    if (fence = stepFence(undefined, content)) fDepth = depth;
     return expanded;
   }).join('\n');
 }
@@ -619,22 +625,16 @@ export function scanLinkSpans(
         if (tm) i += tm[0].length;
       }
     } else if (c === 96 || (doHtml && c === 60)) {
-      let start = i, end = 0, maskEnd = 0;
-      if (c === 96) {
-        end = stockCode
-          ? findClosingBackticks(src, i, bt ??= [null, 0])
-          : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i;
-        if (end <= i) {
-          while (src.charCodeAt(i + 1) === 96) i++;
-          continue;
-        }
-        while (start < end && src.charCodeAt(start) === 96) start++;
-        maskEnd = end - (start - i);
-      } else {
-        const len = matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]);
-        if (!len) continue;
-        end = maskEnd = i + len;
+      let start = i;
+      const end = c === 96
+        ? (stockCode ? findClosingBackticks(src, i, bt ??= [null, 0]) : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i)
+        : matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]) + i;
+      if (end <= i) {
+        if (c === 96) while (src.charCodeAt(i + 1) === 96) i++;
+        continue;
       }
+      if (c === 96) while (start < end && src.charCodeAt(start) === 96) start++;
+      const maskEnd = end - (start - i);
       if (mode < 2 && maskEnd > start) {
         const seg = src.slice(start, maskEnd);
         const rep = c === 60 && mode

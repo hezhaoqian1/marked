@@ -12,6 +12,7 @@ import {
   scanDelimClose,
   scanLinkSpans,
   setEmSkip,
+  stepFence,
 } from './helpers.ts';
 import {
   origBackpedal,
@@ -899,10 +900,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const consumedRawLines: string[] = [];
         const dedentedLines: string[] = [];
 
+        let fence = stepFence(undefined, line, ro, pedantic);
         while (hasLine(lines, idx, pull)) {
           const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
           if (isBqLineInterrupted(rawLine, stripDepth, r, useFastBlockHr)) break;
-          const step = stepListLine(rawLine, line, blankLine, singleLine, lineIsLazy, itemIndent, pedantic, matchers, r);
+          const step = stepListLine(rawLine, line, blankLine || !!fence, singleLine, lineIsLazy, itemIndent, pedantic, matchers, r);
           if (!step) break;
           dedentedLines.push(step[0]);
           consumedRawLines.push(rawLine);
@@ -910,6 +912,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           lineIsLazy = step[2];
           singleLine = false;
           line = step[3];
+          fence = stepFence(fence, step[0], ro, pedantic || lineIsLazy);
           idx++;
         }
 
@@ -1077,11 +1080,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
         if (!endEarly) {
           const matchers = makeListMatchers(r, indent, pedantic);
-          let lineIsLazy = false, singleLine = true;
+          let lineIsLazy = false, singleLine = true, fence = stepFence(undefined, itemContents, ro, pedantic);
 
           while (src) {
             const rawLine = firstLineOf(src);
-            const step = stepListLine(rawLine, line, blankLine, singleLine, lineIsLazy, indent, pedantic, matchers, r);
+            const step = stepListLine(rawLine, line, blankLine || !!fence, singleLine, lineIsLazy, indent, pedantic, matchers, r);
             if (!step) break;
             itemContents += '\n' + step[0];
             singleLine = false;
@@ -1089,6 +1092,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             lineIsLazy = step[2];
             src = src.slice(rawLine.length + 1);
             line = step[3];
+            fence = stepFence(fence, step[0], ro, pedantic || lineIsLazy);
           }
         }
 

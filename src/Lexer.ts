@@ -73,25 +73,20 @@ function getLhSep(r: RegExp): RegExp {
   return lhSep[k];
 }
 
-function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean): void {
-  const text = !escaped && decode ? decodeNumericCharacterReferences(raw) : raw;
+function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic): void {
+  const text = tok ? tok.text : (!escaped && decode ? decodeNumericCharacterReferences(raw) : raw);
   const lastToken = tokens.at(-1);
   if (lastToken?.type === 'text') {
     lastToken.raw += raw;
     lastToken.text += text;
   } else {
-    tokens.push({ type: 'text', raw, text, escaped } as Tokens.Text);
+    tokens.push(tok ?? { type: 'text', raw, text, escaped } as Tokens.Text);
   }
 }
 
 function pushOrMergeText(tokens: Token[], token: Tokens.Generic): void {
-  const lastToken = tokens.at(-1);
-  if (token.type === 'text' && lastToken?.type === 'text') {
-    lastToken.raw += token.raw;
-    lastToken.text += token.text;
-  } else {
-    tokens.push(token);
-  }
+  if (token.type === 'text') pushRawText(tokens, token.raw, false, false, token);
+  else tokens.push(token);
 }
 
 function runExtensions<P, R>(
@@ -622,18 +617,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // #4099 follow-up: for a run of `*`, `_`, or `~` with no possible closer
           // anywhere ahead in maskedSrc, consume the whole run as literal text in
           // one step while preserving raw-block escaping state.
-          if (stockInline && (firstCode === 42 || firstCode === 95 || firstCode === 126)) {
-            const slot: 0 | 1 | 2 = firstCode === 42 ? 0 : (firstCode === 95 ? 1 : 2);
-            const maskPos = maskedSrc.length - src.length;
-            if (cachedLastCloser(t, maskedSrc, slot) <= maskPos) {
-              let runEnd = 1;
-              while (runEnd < src.length && src.charCodeAt(runEnd) === firstCode) runEnd++;
-              prevChar = src[0];
-              pushRawText(tokens, src.slice(0, runEnd), st.inRawBlock);
-              src = src.slice(runEnd);
-              keepPrevChar = true;
-              continue;
-            }
+          if (stockInline && (firstCode === 42 || firstCode === 95 || firstCode === 126)
+            && cachedLastCloser(t, maskedSrc, firstCode === 42 ? 0 : firstCode === 95 ? 1 : 2) <= maskedSrc.length - src.length) {
+            let n = 1;
+            while (src.charCodeAt(n) === firstCode) n++;
+            prevChar = src[0];
+            pushRawText(tokens, src.slice(0, n), st.inRawBlock);
+            src = src.slice(n);
+            keepPrevChar = true;
+            continue;
           }
 
           // em & strong, code, br, del (gfm), autolink
