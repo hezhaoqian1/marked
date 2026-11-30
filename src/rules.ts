@@ -314,8 +314,6 @@ const _openQuote = /[\p{Pi}\p{Ps}"']/u;
 
 // GFM allows ~ inside strong and em for strikethrough
 const _punctuationGfmStrongEm = /(?!~)[\p{P}\p{S}]/u;
-const _punctuationOrSpaceGfmStrongEm = /(?!~)[\s\p{P}\p{S}]/u;
-const _notPunctuationOrSpaceGfmStrongEm = /(?:[^\s\p{P}\p{S}]|~)/u;
 
 // sequences em should skip over [title](link), `code`, <html>
 const blockSkip = /\[[^\[\]]*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)|(?<!`)(?<a>`+)[^`]+\k<a>(?!`)|<(?! )/g;
@@ -336,16 +334,13 @@ const emStrongLDelimPedantic = edit(
   'u',
 );
 
-const buildRDelim = (
-  core: string,
-  notPunctSpace = _notPunctuationOrSpace,
-  punctSpace = _punctuationOrSpace,
-  punct = _punctuation,
-) => edit(
+const buildRDelim = (core: string, gfm?: boolean) => edit(
   core,
-  /J/g, notPunctSpace,
-  /K/g, punctSpace,
-  /M/g, punct,
+  /J/g, gfm ? /(?:[^\s\p{P}\p{S}]|~)/u : _notPunctuationOrSpace,
+  /K/g, gfm ? /(?!~)[\s\p{P}\p{S}]/u : _punctuationOrSpace,
+  /M/g, gfm ? _punctuationGfmStrongEm : _punctuation,
+  /N/g, _notPunctuationOrSpace,
+  /R/g, _punctuation,
   'gu',
 );
 
@@ -354,19 +349,14 @@ const rDelimCore = (ch: string, q: string, run: string, alt = '', pedantic = fal
   + `[^${ch}]+(?=[^${ch}])` // Consume to delim
   + `|(?!${q})M(${run})(?=[\\s]|$)` // (1) #*** can only be a Right Delimiter
   + `|J(${run})(?!${q})(?=K|$)` // (2) a***#, a*** can only be a Right Delimiter
-  + `|(?!${q})${pedantic ? '[\\s]' : 'K'}(${run})(?=J)` // (3) Left Delimiter
-  + `|[\\s](${run})(?!${q})(?=M)` // (4) Left Delimiter
-  + `|(?!${q})M(${run})(?!${q})(?=M)` // (5) Left or Right Delimiter
+  + `|(?!${q})${pedantic ? '[\\s]' : 'K'}(${run})(?=N)` // (3) Left Delimiter
+  + `|[\\s](${run})(?!${q})(?=R)` // (4) Left Delimiter
+  + `|(?!${q})M(${run})(?!${q})(?=R)` // (5) Left or Right Delimiter
   + (hasRule6 ? (pedantic ? `|(?:(?!${q})M|J)(${run})(?!${q})(?=J)` : `|J(${run})(?=J)`) : ''); // (6)
 
 const emStrongRDelimAstCore = rDelimCore('*', '\\*', '\\*+', '__');
 const emStrongRDelimAst = buildRDelim(emStrongRDelimAstCore);
-const emStrongRDelimAstGfm = buildRDelim(
-  emStrongRDelimAstCore,
-  _notPunctuationOrSpaceGfmStrongEm,
-  _punctuationOrSpaceGfmStrongEm,
-  _punctuationGfmStrongEm,
-);
+const emStrongRDelimAstGfm = buildRDelim(emStrongRDelimAstCore, true);
 
 // Pedantic: rule 3 requires whitespace before left delim; rule 6 allows punct before close (e.g. `:**bar`).
 const emStrongRDelimAstPedantic = buildRDelim(rDelimCore('*', '\\*', '\\*+', '__', true));
