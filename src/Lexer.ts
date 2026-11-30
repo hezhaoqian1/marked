@@ -20,6 +20,7 @@ import {
   lastCodePoint,
   matchHtmlOrAutolinkLen,
   normalizeLabel,
+  rtrim,
   scanLinkSpans,
   swapCloserFrame,
   withSaved,
@@ -351,7 +352,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             src = src.slice(token.raw.length);
             // An indented code block cannot interrupt a paragraph.
             if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-              append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.text);
+              append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, ped ? token.text : rtrim(token.text, '\n'));
             } else {
               tokens.push(token);
             }
@@ -519,15 +520,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     this.tokenizer.lexer = this;
     const t = this.tokenizer;
     const st = this.state;
-    const p = _Tokenizer.prototype;
     const ri = t.rules.inline;
-    const ext = this.options.extensions;
+    const o = this.options, ext = o.extensions, ped = !!o.pedantic;
     const stockInline = st._s ?? isStockInline(t, ext);
-    const maskHook = this.options.hooks?.emStrongMask;
+    const maskHook = o.hooks?.emStrongMask;
     const stockUrlGfm = stockInline && ri.url === origInGfm.url;
-    const hasHardBr = ri.br === origInNorm.br && ri.text !== origInBreaks.text
-      ? src.includes('  \n')
-      : src.includes('\n');
+    const hasHardBr = src.includes(ri.br === origInNorm.br && ri.text !== origInBreaks.text ? '  \n' : '\n');
     const hasUrlCue = stockInline && (stockUrlGfm || ri.text !== origInNorm.text) && URL_CUE_RE.test(src);
     const useFastText = stockInline && !hasHardBr && !hasUrlCue;
     const hasEntity = useFastText && src.includes('&#');
@@ -540,21 +538,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // quadratic backtracking over unterminated-link inputs like
     // `'[a](b'.repeat(n)`. Extension tokenizers can pass generated text to
     // nested runs, so each run must check its own source.
-    const hasDelimiter = src.includes('*') || src.includes('_') || src.includes('~');
-    const maskedSrc = hasDelimiter
-      || maskHook
-      || t.emStrong !== p.emStrong
-      || t.del !== p.del
-      ? this.#maskSrc(src)
-      : src;
+    const hasDelimiter = /[*_~]/.test(src);
+    const maskedSrc = hasDelimiter || maskHook || !stockInline ? this.#maskSrc(src) : src;
     const prevLP = st.linkParenPossible, prevPL = st._p, prevHM = st._h, prevUW = st._u;
     st.linkParenPossible = src.includes(')');
-    st._p = this.options.pedantic && st.linkParenPossible ? [src, 0, 0, 0] : undefined;
-    const hasOpenBracket = src.includes('[');
-    const hm = hasOpenBracket && (src.includes('`') || (!this.options.pedantic && src.includes('<')))
-      ? scanLinkSpans(src, ri, 0, !this.options.pedantic)
-      : src;
-    st._h = hasOpenBracket ? [src, hm === src ? '' : hm, src] : undefined;
+    st._p = ped && st.linkParenPossible ? [src, 0, 0, 0] : undefined;
+    let hm: string;
+    st._h = src.includes('[') ? [src, (hm = scanLinkSpans(src, ri, 0, !ped)) === src ? '' : hm, src] : undefined;
     const prevCloser = hasDelimiter ? swapCloserFrame(null, t, maskedSrc) : null;
     try {
       const fullSrc = src;
@@ -617,20 +607,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // #4099 follow-up: for a run of `*`, `_`, or `~` with no possible closer
           // anywhere ahead in maskedSrc, consume the whole run as literal text in
           // one step while preserving raw-block escaping state.
+          st._e = 0;
           if (stockInline && (firstCode === 42 || firstCode === 95 || firstCode === 126)
-            && cachedLastCloser(t, maskedSrc, firstCode === 42 ? 0 : firstCode === 95 ? 1 : 2) <= maskedSrc.length - src.length) {
+            && cachedLastCloser(t, maskedSrc, firstCode === 42 ? 0 : firstCode === 95 ? 1 : 2) <= pos) {
             let n = 1;
             while (src.charCodeAt(n) === firstCode) n++;
-            prevChar = src[0];
-            pushRawText(tokens, src.slice(0, n), st.inRawBlock);
-            src = src.slice(n);
-            keepPrevChar = true;
-            continue;
-          }
-
-          // em & strong, code, br, del (gfm), autolink
-          st._e = 0;
-          if (token = t.emStrong(src, maskedSrc, prevChar)
+            st._e = -n;
+          } else if (token = t.emStrong(src, maskedSrc, prevChar)
             || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) ? t.codespan(src) : undefined)
             || ((!stockInline || pos < trailingWsStart) ? t.br(src) : undefined)
             || t.del(src, maskedSrc, prevChar)
@@ -642,7 +625,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
 
         // url (gfm)
-        if (!st.inLink && (!stockUrlGfm || hasUrlCue)) {
+        if (!st.inLink && !(st._e! < 0) && (!stockUrlGfm || hasUrlCue)) {
           // GFM §6.9: an extended `www.` autolink may only start at line start,
           // after whitespace, or after `*`, `_`, `~`, or `(`. Non-text tokens
           // like `[` (failed reflink) or `\[`/`\"`/`\.` (escape) must not allow
@@ -658,6 +641,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             token = t.url(src);
             st._u = false;
             if (token) {
+              st._e = 0;
               src = src.slice(token.raw.length);
               tokens.push(token);
               continue;
@@ -670,23 +654,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
 
         // text
-        if (stockInline && (firstCode === 42 || firstCode === 95) && st._e! > 1) {
-          const skip = st._e!;
+        let raw: string;
+        const emE = stockInline ? st._e : 0;
+        if (emE) {
+          raw = src.slice(0, emE < 0 ? -emE : emE);
           st._e = 0;
-          pushRawText(tokens, src.slice(0, skip), st.inRawBlock);
-          src = src.slice(skip);
-          if (firstCode !== 95) {
-            prevChar = '*';
-          }
-          keepPrevChar = true;
-          continue;
-        }
-        if (stockInline && pos >= trailingWsStart) {
+          pushRawText(tokens, raw, st.inRawBlock);
+        } else if (stockInline && pos >= trailingWsStart) {
           pushRawText(tokens, src, st.inRawBlock);
           break;
-        }
-        let raw: string;
-        if (useFastText) {
+        } else if (useFastText) {
           raw = FAST_TEXT_RE.exec(src)![0];
           pushRawText(tokens, raw, st.inRawBlock, hasEntity);
         } else if (token = t.inlineText(clipToExtensionStart(this, src, ext?.startInline))) {
@@ -698,7 +675,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         src = src.slice(raw.length);
         const lc = lastCodePoint(raw, raw.length);
-        if (lc !== '_') prevChar = lc; // Track prevChar before string of ____ started
+        if (lc !== '_' || emE! < 0) prevChar = lc; // Track prevChar before string of ____ started
         keepPrevChar = true;
       }
 

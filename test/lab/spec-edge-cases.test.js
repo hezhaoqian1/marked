@@ -2716,3 +2716,86 @@ describe('CommonMark §4.5 / §5.2 fenced code blocks inside list items do not s
     }
   });
 });
+
+describe('CommonMark §4.3 / §4.4 / §5.2 list 4-space bullet, 4+ space paragraph continuation, and lazy-line preservation', () => {
+  it('preserves 4-space bullet, 4+ space indented paragraph continuation, and short/sliced lazy lines across CM, GFM, Breaks, and Pedantic', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      // 4-space bullet-to-paragraph lazy continuation (5-space remains indented code)
+      assert.strictEqual(m.parse('-    foo\nbar'), `<ul>\n<li>foo${nl}bar</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('-    foo\n    bar\nbaz'), `<ul>\n<li>foo${nl}bar${nl}baz</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('-    foo\n==='), `<ul>\n<li>foo${nl}===</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('-    - sub\nbar'), `<ul>\n<li><ul>\n<li>sub${nl}bar</li>\n</ul>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('-    > quote\nbar'), `<ul>\n<li><blockquote>\n<p>quote${nl}bar</p>\n</blockquote>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('-    # h\nbar'), '<ul>\n<li><h1>h</h1>\n</li>\n</ul>\n<p>bar</p>\n');
+      assert.strictEqual(m.parse('-     code\nbar'), '<ul>\n<li><pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>bar</p>\n');
+      assert.strictEqual(m.parse('1.    foo\nbar'), `<ol>\n<li>foo${nl}bar</li>\n</ol>\n`);
+      assert.strictEqual(m.parse('> -    foo\n> bar'), `<blockquote>\n<ul>\n<li>foo${nl}bar</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> -    ```js\n>      x\n> Normal'), '<blockquote>\n<ul>\n<li><pre><code class="language-js">x\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n');
+
+      // 4+ space indented paragraph continuation inside list items (indented code after blank/heading/fence preserved)
+      assert.strictEqual(m.parse('- foo\n      bar\nbaz'), `<ul>\n<li>foo${nl}bar${nl}baz</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n      bar\n      baz\nqux'), `<ul>\n<li>foo${nl}bar${nl}baz${nl}qux</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n      bar\n==='), `<ul>\n<li>foo${nl}bar${nl}===</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n      ===\nbar'), `<ul>\n<li>foo${nl}===${nl}bar</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n\t\tbar\nbaz'), `<ul>\n<li>foo${nl}${m === brk ? '' : '  '}bar${nl}baz</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n\n      code\nbaz'), '<ul>\n<li><p>foo</p>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>baz</p>\n');
+      assert.strictEqual(m.parse('- # h\n      code\nbaz'), '<ul>\n<li><h1>h</h1>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>baz</p>\n');
+      assert.strictEqual(m.parse('- ```js\n      x\nNormal'), '<ul>\n<li><pre><code class="language-js">    x\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- foo\n      bar\n  # h\nbaz'), `<ul>\n<li>foo${nl}bar<h1>h</h1>\n</li>\n</ul>\n<p>baz</p>\n`);
+      assert.strictEqual(m.parse('- foo\n      bar\n  ```js\n  x\nNormal'), `<ul>\n<li>foo${nl}bar<pre><code class="language-js">x\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n`);
+
+      // Audit regressions: no double newline when appending code into paragraph/text, and Setext/empty-blockquote + 4-space code must not swallow trailing paragraphs
+      assert.strictEqual(m.parse('> - a\nb\n>       c\n> d'), `<blockquote>\n<ul>\n<li>a${nl}b${nl}c${nl}d</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - foo\nx\n>       bar\n>       baz\n> qux'), `<blockquote>\n<ul>\n<li>foo${nl}x${nl}bar${nl}baz${nl}qux</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('- > foo\n      code\nbaz'), `<ul>\n<li><blockquote>\n<p>foo${nl}code${nl}baz</p>\n</blockquote>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n  ===\nbaz'), '<ul>\n<li><h1>foo</h1>\n</li>\n</ul>\n<p>baz</p>\n');
+      assert.strictEqual(m.parse('- foo\n  ===\n      code\nbaz'), '<ul>\n<li><h1>foo</h1>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>baz</p>\n');
+      assert.strictEqual(m.parse('- foo\n  ---\n      code\nbaz'), '<ul>\n<li><h2>foo</h2>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>baz</p>\n');
+      assert.strictEqual(m.parse('- foo\n  ===\n  ===\nbar'), `<ul>\n<li><h1>foo</h1>\n===${nl}bar</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- > foo\n  >\nbaz'), '<ul>\n<li><blockquote>\n<p>foo</p>\n</blockquote>\n</li>\n</ul>\n<p>baz</p>\n');
+      assert.strictEqual(m.parse('- > foo\n  >\n      code\nbaz'), '<ul>\n<li><blockquote>\n<p>foo</p>\n</blockquote>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>baz</p>\n');
+      assert.strictEqual(m.parse('> - a\n>   ===\n>       c\n> d'), '<blockquote>\n<ul>\n<li><h1>a</h1>\n<pre><code>c\n</code></pre>\n</li>\n</ul>\n<p>d</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('foo___*!bar!*'), '<p>foo___<em>!bar!</em></p>\n');
+
+      // Short / sliced lazy lines must not fabricate Setext headings or falsely end list items
+      assert.strictEqual(m.parse('- foo\nx\n==='), `<ul>\n<li>foo${nl}x${nl}===</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n=\n==='), `<ul>\n<li>foo${nl}=${nl}===</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('1. foo\nab\n==='), `<ol>\n<li>foo${nl}ab${nl}===</li>\n</ol>\n`);
+      assert.strictEqual(m.parse('- - foo\nbar\n==='), `<ul>\n<li><ul>\n<li>foo${nl}bar${nl}===</li>\n</ul>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- > foo\nbar\n==='), `<ul>\n<li>${m.parse('> foo\nbar\n===')}</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\nxx# bar\nbaz'), `<ul>\n<li>foo${nl}xx# bar${nl}baz</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\nxx---\nbaz'), `<ul>\n<li>foo${nl}xx---${nl}baz</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\nxx<div>\nbaz'), `<ul>\n<li>foo${nl}xx<div>${nl}baz</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('> - foo\nx\n   ==='), `<blockquote>\n<ul>\n<li>foo${nl}x${nl}===</li>\n</ul>\n</blockquote>\n`);
+    }
+
+    // GFM unmatched delimiter run before email preserves literal leading underscore
+    assert.strictEqual(gfm.parse('_a@b.com'), '<p>_<a href="mailto:a@b.com">a@b.com</a></p>\n');
+
+    // Pedantic mode remains unaffected
+    assert.strictEqual(ped.parse('-    foo\nbar'), '<ul>\n<li>foo</li>\n</ul>\n<p>bar</p>\n');
+    assert.strictEqual(ped.parse('- foo\n      bar\nbaz'), '<ul>\n<li>foo\nbar</li>\n</ul>\n<p>baz</p>\n');
+  });
+
+  it('stays strictly linear O(n) on long 4-space paragraph continuations and short lazy lines inside lists', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['long 4+ space indented continuation inside list item', n => '- foo\n' + '      bar\n'.repeat(n) + 'baz', 8000, 150],
+      ['long short lazy continuation lines before ===', n => '- foo\n' + 'x\n'.repeat(n) + '===', 4000, 150],
+      ['many 4-space bullet items with lazy continuation', n => '-    foo\nbar\n\n'.repeat(n), 2000, 150],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(100));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
