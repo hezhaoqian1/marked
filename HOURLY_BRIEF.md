@@ -1,7 +1,18 @@
-# Hourly Brief — Marked Perf & Security Lab (Round 28 `de2d16e` 落地 · CommonMark §4.6 HTML Block Type 3 `<?>` 单行闭合 & `880cf4fd` APPROVE)
+# Hourly Brief — Marked Perf & Security Lab (Round 29 `0fac6c7` 落地 · `T12` 死键清理 + 热路径提速 & `880cf4fd` APPROVE)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **27/27 PASS**，现由回归门禁长期守护。
 
+- **性能与体积专题 Round 29 已落地（`0fac6c7`, #87；`880cf4fd` `VERDICT: APPROVE`）**：
+  - **改动内容（5 个 `src/` 文件，净 `-1` 行，零语义/输出变更）**：
+    1. `src/rules.ts`（`T12`，用户批准）：清理 8 个零引用 `other.*` 死键（`outputLinkReplace`/`escapeReplace`/`escapeTestNoEncode`/`escapeReplaceNoEncode`/`findPipe`/`splitPipe`/`notSpaceStart`/`endingNewline`，保留 `other.escapeTest`），释放 `-77 B` gz 预算。
+    2. `src/helpers.ts`：`escapeHtmlEntities` 保留 `other.escapeTest` 快检并用 `recheck` 认证 `safe` 的 `ESC_ENCODE_RE`/`ESC_NOENCODE_RE` 配合 `html.replace` 取代逐字符 JS 循环（击中 README 20 KB 15.8% CPU 热点）；`getBuiltInEmStrongRegs` 改为先查 `emStrongScanRegs` WeakMap 并校验 `pair[2] === slot`（覆盖含 `pedantic` 的全部 4 预设，缓存命中零闭包）。
+    3. `src/Lexer.ts` & `src/Parser.ts`：`sameProps`/`isStockInline` 改为零闭包 `for` 循环（重排 `IR_KEYS` 以 `text,br` 优先快拒）；`Lexer.lex`/`lexInline` 与 `Parser.parse`/`parseInline` 在无自定义 `tokenizer`/`renderer` 时跳过 `withSaved` 数组+闭包分配（保留共享实例重入保护）；`inlineTokens` 与 `#maskSrc` 去重 `scanLinkSpans` 扫描，并在 `tokens.links` 无自有键时跳过 `maskRefs` 闭包与 `reflinkSearch`。
+    4. `src/Tokenizer.ts`：`endsListItem` 将列表项/引用块匹配前移；`Tokenizer.list` 以 `if (!endEarly && src)` 在末尾项跳过无用 `makeListMatchers`/`stepFence`。
+  - **三组硬指标（vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz；17/17 基准全胜；同步对照改造前 `de2d16e`）**：
+    - **打包体积 (`lib/marked.esm.js`)**：**`61,484 B` raw（较 `de2d16e` 再减 `-47 B`，`-9,609 B` / `-13.52%` vs 基线） / `23,590 B` gz（`gz9 23,572 B`，`+9.97%`，低于 `23,596 B` 硬上限 `+6 B` 余量）**；UMD `62,364 B` raw / `23,986 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`12.02 vs 8.77 MB/s (1.37×)`**（较 Round 28 `1.24×` 再提升） / CM **`18.96 vs 15.01 (1.26×)`** · `prose` **`140.04 vs 44.63 (3.14×)`** / **`217.84 vs 79.92 (2.73×)`** · `list` **`1.45×`/`1.31×`** · `table` **`1.17×`/`1.33×`** · `inline` **`1.20×`/`1.07×`**。
+    - **小文档热态 & 5 进程冷启动（7/7 全胜 `20e15f0`，Hash 6/6 PASS）**：`chat-1kb` **`22.35`/`33.03 MB/s`**（vs `20e15f0` **`1.41×`/`1.33×`**；vs `de2d16e` `+5.9%`/`+9.8%`）· `comment-5kb` **`20.47`/`26.87 MB/s`**（vs `20e15f0` **`1.38×`/`1.62×`**；vs `de2d16e` `+3.0%`/`+17.2%`）· `readme-20kb` **`17.90`/`25.02 MB/s`**（vs `20e15f0` **`1.17×`/`2.88×`**；vs `de2d16e` CM `+15.4%`、GFM p95 `-14%`）· 5 进程冷启动 1 KB **`21.61 ms`**（Import `8.63 ms`；vs `20e15f0` `26.78 ms` **`0.81×`**；vs `de2d16e` `26.23 ms` **`-17.6%`**；显著快于 `commonmark.js` `30.07 ms` 与 `markdown-it` `42.28 ms`）；官方 `node test/bench.js` `marked 4,755 ms` vs `commonmark 2,936 ms`（`62%`）/`markdown-it 6,386 ms`（`99.54%`）。
+  - **全门禁**：`recheck.checkSync` 2/2 safe · `build` PASS · `lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2113/2113** · Unit **275/276**（0 fail）· Lab **143/143**（Oracle 6/6 **0/2,028 diff 零 hash 改动**、Extensions 20/20、Edge-cases 85/85、ReDoS **27/27**、Fuzz 5/5）· `redos-inline-check` ALL LINEAR · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 59 LINEAR）**。
 - **用户可感知边缘场景 Round 28 已落地（`de2d16e`, #85；`880cf4fd` `VERDICT: APPROVE`）**：
   - **修复内容**：对齐 CommonMark 0.31.2 §4.6 **HTML Block Type 3 单行 `<?>` 闭合**：仅改 `src/rules.ts:190` 1 行（`|<\\?(?:>|[\\s\\S]*?(?:\\?>|$))[^\\n]*\\n*`，与上方 Type 2 `_comment` 对称，仅用非捕获分组，不改变 `cap[1]` 索引），修复 `<?>\nfoo`、`<?> trailing\nfoo`、`<?>\nbar\n?>\nbaz`、`foo\n<?>\nbar`、`> <?>\n> foo` 等单行 `<?>` 吞并后文至 EOF 的缺陷，同时严格保留 §6.6 行内 PI 需两个 `?`（`a <?> b` -> `&lt;?&gt;`）、未闭合 `<? >\nfoo` 与 `pedantic` 语义。
   - **三组硬指标（vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz；17/17 基准全胜）**：
