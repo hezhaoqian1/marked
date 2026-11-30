@@ -675,7 +675,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         src = src.slice(raw.length);
         const lc = lastCodePoint(raw, raw.length);
-        if (lc !== '_' || emE! < 0) prevChar = lc; // Track prevChar before string of ____ started
+        if (lc !== '_' || src[0] !== '_') prevChar = lc; // Track prevChar before string of ____ started
         keepPrevChar = true;
       }
 

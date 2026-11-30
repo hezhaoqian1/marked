@@ -283,11 +283,11 @@ function isHrLine(str: string, maxSpaces: number): boolean {
   return count >= 3;
 }
 
-function appendListRaw(listToken: Tokens.List, lastItem: Tokens.ListItem, rawStr: string, textStr: string, itemIndent: number): void {
+function appendListRaw(listToken: Tokens.List, lastItem: Tokens.ListItem, rawStr: string, textStr: string, itemIndent: number, lastRaw = lastLineOf(rawStr)): void {
   lastItem.raw += '\n' + rawStr;
   lastItem.text += '\n' + textStr;
   listToken.raw += '\n' + rawStr;
-  tailCache.set(lastItem, [lastLineOf(rawStr), itemIndent]);
+  tailCache.set(lastItem, [lastRaw, itemIndent]);
 }
 
 function expandLeadingTabs(line: string, rules: Rules, indent = 0): string {
@@ -376,7 +376,6 @@ type ListMatchers = [
   RegExp, // hrRegex
   number, // hrMaxSpaces
   boolean, // useFastHr
-  boolean, // useFastBlockHr
 ];
 
 function makeListMatchers(rules: Rules, indent: number, pedantic: boolean): ListMatchers {
@@ -390,7 +389,6 @@ function makeListMatchers(rules: Rules, indent: number, pedantic: boolean): List
     ro.hrRegex(indent),
     Math.max(0, Math.min(3, indent - 1)),
     ro.hrRegex === origHrRegex,
-    rules.block.hr === origHr,
   ];
 }
 
@@ -826,7 +824,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const ro = r.other;
     const itemIndent = tailCache.get(lastItem)?.[1] || computeListItemIndent(firstLineOf(lastItem.raw), pedantic, r);
     const matchers = makeListMatchers(r, itemIndent, pedantic);
-    const useFastBlockHr = matchers[8];
+    const useFastBlockHr = r.block.hr === origHr;
 
     let idx = startIdx;
 
@@ -879,8 +877,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const consumedRawStr = rtrim(consumedRawLines.join('\n'));
         const dedentedStr = rtrim(dedentedLines.join('\n'));
         this.#appendDedentedLinesToItem(listToken, lastItem, dedentedLines);
-        appendListRaw(listToken, lastItem, consumedRawStr, dedentedStr, itemIndent);
-        tailCache.set(lastItem, [consumedRawLines.at(-1)!, itemIndent]);
+        appendListRaw(listToken, lastItem, consumedRawStr, dedentedStr, itemIndent, consumedRawLines.at(-1)!);
         continue;
       }
 
