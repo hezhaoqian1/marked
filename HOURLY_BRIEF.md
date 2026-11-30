@@ -1,7 +1,16 @@
-# Hourly Brief — Marked Perf & Security Lab (Round 29 `0fac6c7` 落地 · `T12` 死键清理 + 热路径提速 & `880cf4fd` APPROVE)
+# Hourly Brief — Marked Perf & Security Lab (Round 30 `f6924e9` 落地 · 列表项多行 HTML Block Types 1–7 不吞段 & `880cf4fd` APPROVE)
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，达成 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC）**、`redos-regression` **27/27 PASS**，现由回归门禁长期守护。
 
+- **用户可感知边缘场景 Round 30 已落地（`f6924e9`, #89；`880cf4fd` 复审 `VERDICT: APPROVE`）**：
+  - **修复内容**：对齐 CommonMark 0.31.2 §4.6 / §5.2 **列表项内多行 HTML Block（Types 1–7）不再吞并后续未缩进段落**：
+    1. `src/Tokenizer.ts` & `src/helpers.ts`：将列表逐行步进改为单项可变元组 `ListState`（消除每行 5 元组分配），新增统一叶子状态机 `stepListLeaf`（同时管理围栏代码块与 HTML Block Types 1–7，复用 `rules.block.html`，零新增正则、严格 O(n)）：Types 1–5 跨空行保持开放并以 `line.trimStart().slice(0, 9) + '\n'` 记录前缀、仅在含 `>` 行检测闭合、闭合后转 `'!'` 阻断下一行懒延续；Types 6–7 以 `' '` 跨行保持至空行闭合（Type 6 可打断段落、Type 7 在开放段落中拒绝打断）；HTML 块与围栏块互不误触发；`#continueList` 初始化增加 `pedantic || lineIsLazy || isTextToken(lastChild)` 守卫防止懒延续段落行产生假状态；`pedantic` 与自定义 `rules.block.html` 完全隔离。
+    2. 零公共 API 删减、零行为变更安全压舱（127/127 编译后 `Lexer.rules` 正则字节级 0 diff）：移除 Node>=20 / ES2018 死分支 `supportsLookbehind`、去重 `rDelimCore` 前缀、收窄内部 `findClosingBracket` 为 `()`、精简 `interruptsBlockquoteParagraph` / `backpedalUrl` / `imageTextTokens` / `isStockInline` / `#continueNestedInBlockquote`。
+  - **三组硬指标（vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz；17/17 基准全胜）**：
+    - **打包体积 (`lib/marked.esm.js`)**：**`61,418 B` raw（较 Round 29 再减 `-66 B`，`-9,675 B` / `-13.61%` vs 基线） / `23,589 B` gz（`gz9 23,576 B`，较 Round 29 再降 `-1 B`，`+9.97%`，低于 `23,596 B` 硬上限 `+7 B` 余量）**；UMD `62,298 B` raw / `23,995 B` gz。
+    - **大文档 1 MB（交替对比基线，10/10 全胜，8/8 黄金 SHA-256 PASS）**：`realistic` GFM **`5.70 vs 4.52 MB/s (1.26×)`** / CM **`5.50 vs 4.74 (1.16×)`** · `prose` **`2.82×`/`2.68×`** · `list` **`1.54×`/`1.35×`**（受益于零分配 `ListState`）· `table` **`1.06×`/`1.79×`** · `inline` **`1.08×`/`1.17×`**。
+    - **小文档热态 & 5 进程冷启动（7/7 全胜，Hash 6/6 PASS）**：`chat-1kb` **`13.52 vs 10.04 MB/s (1.35×)`** / **`22.28 vs 15.58 (1.43×)`** · `comment-5kb` **`14.39 vs 10.68 (1.35×)`** / **`14.21 vs 11.79 (1.21×)`** · `readme-20kb` **`5.65 vs 4.83 (1.17×)`** / **`5.47 vs 4.52 (1.21×)`** · 5 进程冷启动 1 KB **`28.64 vs 36.34 ms (0.79×)`**（Import `13.26 vs 17.40 ms`，显著快于 `commonmark.js` `54.68 ms` 与 `markdown-it` `62.69 ms`）。
+  - **全门禁**：`build` PASS · `lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2115/2115**（含新增 `list_html_block_no_lazy` 25 组 `renderExact: true`）· Unit **275/276**（0 fail）· Lab **145/145**（Oracle 6/6 **0/2,028 diff 零 hash 改动**、Extensions 20/20、Edge-cases 87/87 含 6 条 Audit #1 回归与 5 组 O(n) 压测、ReDoS **27/27**、Fuzz 5/5）· `redos-inline-check` ALL LINEAR · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 58 LINEAR）**。
 - **性能与体积专题 Round 29 已落地（`0fac6c7`, #87；`880cf4fd` `VERDICT: APPROVE`）**：
   - **改动内容（5 个 `src/` 文件，净 `-1` 行，零语义/输出变更）**：
     1. `src/rules.ts`（`T12`，用户批准）：清理 8 个零引用 `other.*` 死键（`outputLinkReplace`/`escapeReplace`/`escapeTestNoEncode`/`escapeReplaceNoEncode`/`findPipe`/`splitPipe`/`notSpaceStart`/`endingNewline`，保留 `other.escapeTest`），释放 `-77 B` gz 预算。
