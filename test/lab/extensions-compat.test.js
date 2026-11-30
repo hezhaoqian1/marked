@@ -1380,5 +1380,22 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
       });
       assert.strictEqual(mThrow.parse('# ok'), '<h1 silent="false">ok</h1>\n');
     });
+
+    it('preserves upstream Rules["other"] regex keys on tokenizer.rules.other (Audit #3 F6)', () => {
+      const lx = new Lexer(DEFAULT_GFM);
+      const otherRules = lx.options.tokenizer.rules.other;
+      for (const key of [
+        'outputLinkReplace',
+        'escapeReplace',
+        'escapeTestNoEncode',
+        'escapeReplaceNoEncode',
+        'findPipe',
+        'splitPipe',
+        'notSpaceStart',
+        'endingNewline',
+      ]) {
+        assert.ok(otherRules[key] instanceof RegExp, `expected tokenizer.rules.other.${key} to be a RegExp`);
+      }
+    });
   });
 });

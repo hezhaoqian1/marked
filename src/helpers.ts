@@ -3,20 +3,18 @@ import {
   origInlineSets,
 } from './rules.ts';
 
-const [origInGfm] = origInlineSets;
+const [origInGfm, , , origInPed] = origInlineSets;
 
 /**
  * Helpers
  */
 const HTML_LABEL_SPECIAL_RE = /[\[\]`]/g;
-const ESC_ENCODE_RE = /[&<>"']/g;
-const ESC_NOENCODE_RE = /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g;
 const ESC_MAP: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escRep = (ch: string) => ESC_MAP[ch];
 
 export function escapeHtmlEntities(html: string, encode?: boolean): string {
   if (!other.escapeTest.test(html)) return html;
-  return html.replace(encode ? ESC_ENCODE_RE : ESC_NOENCODE_RE, escRep);
+  return html.replace(encode ? other.escapeReplace : other.escapeReplaceNoEncode, escRep);
 }
 
 let unescRe: RegExp | undefined;
@@ -538,7 +536,7 @@ export function scanLinkSpans(
 ): string {
   if (mode === 2 ? !src.includes('\\') : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
   const stockCode = ri.code === origInGfm.code, doHtml = skipHtml && (mode < 2 || src.includes('<'));
-  const skipLinkTail = mode < 2 && (ri.link === origInGfm.link || !skipHtml);
+  const skipLinkTail = mode < 2 && ri.link === (skipHtml ? origInGfm.link : origInPed.link);
   const bt: BacktickState = [null, 0], hints: HtmlCloserHints = [-2, -2, -2, -2];
   let out = '', last = 0, depth = 0, lastParen = -2;
   for (let i = 0; i < src.length; i++) {
@@ -556,7 +554,9 @@ export function scanLinkSpans(
     } else if (skipLinkTail && c === 93 && depth > 0) {
       depth--;
       if (src.charCodeAt(i + 1) === 40 && (lastParen === -2 ? (lastParen = src.lastIndexOf(')')) : lastParen) > i + 1) {
-        const lt = linkTailRe ??= new RegExp(origInGfm.link.source.slice(origInGfm.link.source.indexOf('\\]\\(') + 2), 'y');
+        const lt = skipHtml
+          ? (linkTailRe ??= new RegExp(origInGfm.link.source.slice(origInGfm.link.source.indexOf('\\]\\(') + 2), 'y'))
+          : PED_LINK_TAIL_RE;
         lt.lastIndex = i + 1;
         const tm = lt.exec(src);
         if (tm) i += tm[0].length;

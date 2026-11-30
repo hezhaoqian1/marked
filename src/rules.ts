@@ -25,7 +25,6 @@ const gfmTableHeader = '^ *([^\\n ].*)\\n {0,3}(' + _tableAlign + ')';
 
 const blockquoteStart = /^ {0,3}>/;
 const blockquoteSetextReplace2 = /^ {0,3}>[ \t]?/gm;
-const nestedBlockMarker = /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/;
 const _hrBody = '(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,}';
 const hrRegex = cachedIndentRegex(`(${_hrBody})(?:\\n+|$)`);
 const ci = (s: string) => s.replace(/[a-z]/g, c => '[' + c + c.toUpperCase() + ']');
@@ -47,6 +46,7 @@ const _fenceOpen = '(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)';
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
+  outputLinkReplace: /\\([\[\]])/g,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
   beginningSpace: /^[ \t]{1,3}/,
   endingHash: /#$/,
@@ -71,7 +71,7 @@ export const other = {
   blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/,
   blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/,
   blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/,
-  nestedBlockMarker,
+  nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/,
   listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g,
   listIsTask: /^\[[ xX]\][ \t]+\S/,
   listReplaceTask: /^\[[ xX]\][ \t]+/,
@@ -96,11 +96,18 @@ export const other = {
   numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/,
   numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   escapeTest: /[&<>"']/,
+  escapeReplace: /[&<>"']/g,
+  escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
+  escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   caret: /(^|[^\[])\^/g,
   percentDecode: /%25(?=[a-fA-F0-9]{2})/g,
+  findPipe: /\|/g,
+  splitPipe: / \|/,
   slashPipe: /\\\|/g,
   carriageReturn: /\r\n|\r/g,
   spaceLine: /^ +$/gm,
+  notSpaceStart: /^\S*/,
+  endingNewline: /\n$/,
   listItemRegex: (bull: string) => {
     let r = listItemRegexCache.get(bull);
     if (!r) {
@@ -566,7 +573,6 @@ export {
   blockquoteStart as origBlockquoteStart,
   blockquoteSetextReplace2 as origBlockquoteSetextReplace2,
   hrRegex as origHrRegex,
-  nestedBlockMarker as origNestedBlockMarker,
   anyPunctuationOutsideCode as origAnyPunctOutsideCode,
   blockSkip as origBlockSkip,
   gfmBackpedal as origBackpedal,

@@ -3157,7 +3157,7 @@ describe('Round 32: nested containers inside list items lazy-continuation bounda
   });
 });
 
-describe('CommonMark §4.7 multi-line lazy link definitions & pedantic link parity', () => {
+describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedantic link tail skip', () => {
   it('resolves multi-line link reference definitions split by lazy lines inside list items and preserves first-def-wins', () => {
     for (const opts of [COMMONMARK, DEFAULT_GFM, GFM_BREAKS]) {
       const m = new Marked(opts);
@@ -3205,8 +3205,21 @@ describe('CommonMark §4.7 multi-line lazy link definitions & pedantic link pari
     assert.strictEqual(gfm.parse('&#x1d800; &#x2d800; &#x10d800; &#xd800; &#xdfff;'), '<p>\u{1d800} \u{2d800} \u{10d800} \uFFFD \uFFFD</p>\n');
   });
 
-  it('preserves pedantic link fast-path parity across escapes, parens, and multiline labels', () => {
+  it('Audit #3 F5: skips pedantic link tails with spaces/quotes/backticks in scanLinkSpans and preserves pedantic link parity', () => {
     const ped = new Marked(PEDANTIC);
+    assert.strictEqual(
+      ped.parse('[a](url with spaces "`") [`x`](u)'),
+      '<p><a href="url%20with%20spaces" title="`">a</a> <a href="u"><code>x</code></a></p>\n',
+    );
+    assert.strictEqual(
+      ped.parse('[a](url with spaces "`") [`]`](/u)'),
+      '<p><a href="url%20with%20spaces" title="`">a</a> <a href="/u"><code>]</code></a></p>\n',
+    );
+    // Unclosed pedantic `[a](` must not skip past a following real link containing code-span brackets
+    assert.strictEqual(ped.parse('[a]([`]`](/u)'), '<p>[a](<a href="/u"><code>]</code></a></p>\n');
+    assert.strictEqual(ped.parse('[a](foo [b `]`](/u)'), '<p>[a](foo <a href="/u">b <code>]</code></a></p>\n');
+    assert.strictEqual(ped.parse('[a](foo ([b `]`](/u))'), '<p>[a](foo (<a href="/u">b <code>]</code></a>)</p>\n');
+    assert.strictEqual(ped.parse('[a](foo\u2028[`]`](/u)'), '<p>[a](foo\u2028<a href="/u"><code>]</code></a></p>\n');
     // Pedantic link fast-path edge cases (escaped/balanced parens, trailing backslashes, multiline labels)
     assert.strictEqual(ped.parse('[a](foo\\))'), '<p>[a](foo))</p>\n');
     assert.strictEqual(ped.parse('[a](foo\\)bar)'), '<p>[a](foo)bar)</p>\n');
