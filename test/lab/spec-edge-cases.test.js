@@ -2799,3 +2799,50 @@ describe('CommonMark §4.3 / §4.4 / §5.2 list 4-space bullet, 4+ space paragra
     }
   });
 });
+
+describe('CommonMark §4.6 HTML block Type 3 single-line <?> closing', () => {
+  it('closes <?> on the same line across CM, GFM, Breaks, and preserves unclosed <? and inline <?> semantics', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      assert.strictEqual(m.parse('<?>\nfoo'), '<?>\n<p>foo</p>\n');
+      assert.strictEqual(m.parse('<?>\n\nfoo'), '<?><p>foo</p>\n');
+      assert.strictEqual(m.parse('<?> trailing\nfoo'), '<?> trailing\n<p>foo</p>\n');
+      assert.strictEqual(m.parse('<?>\nbar\n?>\nbaz'), `<?>\n<p>bar${nl}?&gt;${nl}baz</p>\n`);
+      assert.strictEqual(m.parse('<??>\nfoo'), '<??>\n<p>foo</p>\n');
+      assert.strictEqual(m.parse('<? >\nfoo'), '<? >\nfoo');
+      assert.strictEqual(m.parse('<?\n>\nfoo'), '<?\n>\nfoo');
+      assert.strictEqual(m.parse('<?\n?>\nfoo'), '<?\n?>\n<p>foo</p>\n');
+      assert.strictEqual(m.parse('   <?>\nfoo'), '   <?>\n<p>foo</p>\n');
+      assert.strictEqual(m.parse('    <?>\nfoo'), '<pre><code>&lt;?&gt;\n</code></pre>\n<p>foo</p>\n');
+      assert.strictEqual(m.parse('foo\n<?>\nbar'), '<p>foo</p>\n<?>\n<p>bar</p>\n');
+      assert.strictEqual(m.parse('> <?>\n> foo'), '<blockquote>\n<?>\n<p>foo</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('- <?>\n  foo'), '<ul>\n<li><?>\nfoo</li>\n</ul>\n');
+      // CommonMark §6.6 inline PI still requires two '?' characters
+      assert.strictEqual(m.parse('a <?> b'), '<p>a &lt;?&gt; b</p>\n');
+      assert.strictEqual(m.parse('a <??> b'), '<p>a <??> b</p>\n');
+    }
+
+    // Pedantic mode does not treat <?> as HTML block Type 3
+    assert.strictEqual(ped.parse('<?>\nfoo'), '<p>&lt;?&gt;\nfoo</p>\n');
+  });
+
+  it('stays strictly linear O(n) on repeated <?> blocks and unclosed <? blocks', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['repeated <?> blocks followed by paragraphs', n => '<?>\nfoo\n'.repeat(n), 4000, 150],
+      ['long unclosed <? block without ?>', n => '<?\n' + 'x?'.repeat(n), 30000, 100],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(100));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
