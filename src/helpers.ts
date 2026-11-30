@@ -8,24 +8,15 @@ const [origInGfm] = origInlineSets;
 /**
  * Helpers
  */
-const ENTITY_BODY_RE = /(?:#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);/y;
+const ESC_ENCODE_RE = /[&<>"']/g;
+const ESC_NOENCODE_RE = /[<>"']|&(?!(?:#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g;
 const HTML_LABEL_SPECIAL_RE = /[\[\]`]/g;
-const ESC_MAP: Record<number, string> = { 38: '&amp;', 60: '&lt;', 62: '&gt;', 34: '&quot;', 39: '&#39;' };
+const ESC_MAP: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escRep = (ch: string) => ESC_MAP[ch];
 
 export function escapeHtmlEntities(html: string, encode?: boolean): string {
-  // Fast V8 native regex pre-check skips clean strings without a JS per-char loop.
   if (!other.escapeTest.test(html)) return html;
-
-  let out = '', last = 0;
-
-  for (let i = 0; i < html.length; i++) {
-    const c = html.charCodeAt(i), rep = ESC_MAP[c];
-    if (!rep || (c === 38 && !encode && ((ENTITY_BODY_RE.lastIndex = i + 1), ENTITY_BODY_RE.test(html)))) continue;
-    out += html.slice(last, i) + rep;
-    last = i + 1;
-  }
-
-  return last ? out + html.slice(last) : html;
+  return html.replace(encode ? ESC_ENCODE_RE : ESC_NOENCODE_RE, escRep);
 }
 
 let unescRe: RegExp | undefined;
@@ -188,7 +179,7 @@ export type EmStrongDelCloserHintFrame = [
 ];
 
 const DELIMS = '*_~';
-const emStrongScanRegs = new WeakMap<RegExp, [RegExp, RegExp]>();
+const emStrongScanRegs = new WeakMap<RegExp, [RegExp, RegExp, 0 | 1]>();
 
 /**
  * Active closer-hint frame for the synchronous inline pass currently running.
@@ -197,15 +188,12 @@ const emStrongScanRegs = new WeakMap<RegExp, [RegExp, RegExp]>();
  */
 let activeCloserFrame: EmStrongDelCloserHintFrame | null = null;
 
-function getBuiltInEmStrongRegs(endReg: RegExp, slot: 0 | 1): [RegExp, RegExp] | undefined {
-  if (!origInlineSets.some(s => s[slot ? 'emStrongRDelimUnd' : 'emStrongRDelimAst'] === endReg)) return;
+function getBuiltInEmStrongRegs(endReg: RegExp, slot: 0 | 1): [RegExp, RegExp, 0 | 1] | undefined {
   let pair = emStrongScanRegs.get(endReg);
-  if (!pair) {
-    const src = endReg.source;
-    const bar = src.indexOf('|');
-    pair = [new RegExp(src.slice(bar + 1), 'gu'), new RegExp(src.slice(1, bar), 'y')];
-    emStrongScanRegs.set(endReg, pair);
-  }
+  if (pair) return pair[2] === slot ? pair : undefined;
+  if (!origInlineSets.some(s => s[slot ? 'emStrongRDelimUnd' : 'emStrongRDelimAst'] === endReg)) return;
+  const src = endReg.source, bar = src.indexOf('|');
+  emStrongScanRegs.set(endReg, pair = [new RegExp(src.slice(bar + 1), 'gu'), new RegExp(src.slice(1, bar), 'y'), slot]);
   return pair;
 }
 

@@ -430,10 +430,10 @@ function makeListMatchers(rules: Rules, indent: number, pedantic: boolean): List
 }
 
 function endsListItem(line: string, m: ListMatchers, includeBlockquoteAndBullet: boolean): boolean {
-  return m[0].test(line)
+  return (includeBlockquoteAndBullet && (m[4].test(line) || m[3].test(line)))
+    || m[0].test(line)
     || m[1].test(line)
     || m[2].test(line)
-    || (includeBlockquoteAndBullet && (m[3].test(line) || m[4].test(line)))
     || (m[7] ? isHrLine(line, m[6]) : m[5].test(line));
 }
 
@@ -1072,7 +1072,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           endEarly = true;
         }
 
-        if (!endEarly) {
+        if (!endEarly && src) {
           const matchers = makeListMatchers(r, indent, pedantic);
           let lineIsLazy = false, singleLine = true, fence = stepFence(undefined, itemContents, ro, pedantic);
 

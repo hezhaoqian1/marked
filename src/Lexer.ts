@@ -31,16 +31,17 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 
 const BLK_KEYS = 'code,fences,heading,hr,blockquote,list,html,def'.split(',');
 const INL_KEYS = 'escape,link,reflink,tag,codespan,br,inlineText,emStrong,del,autolink,url'.split(',');
-const IR_KEYS = 'tag,code,autolink,br,text,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
+const IR_KEYS = 'text,br,tag,code,autolink,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
 const [origInGfm, origInNorm, origInBreaks] = origInlineSets;
 function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]): boolean {
-  return keys.every(k => a[k] === b[k]);
+  for (let i = 0; i < keys.length; i++) if (a[keys[i]] !== b[keys[i]]) return false;
+  return true;
 }
 function isStockInline(t: { rules: _Tokenizer['rules'] }, ext?: { inline?: unknown; startInline?: unknown } | null): boolean {
   const ri = t.rules.inline as unknown as Record<string, unknown>;
-  return !ext?.inline && !ext?.startInline
-    && sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)
-    && IR_KEYS.every(k => origInlineSets.some(s => s[k as keyof typeof origInGfm] === ri[k]));
+  if (ext?.inline || ext?.startInline || !sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)) return false;
+  for (let i = 0; i < origInlineSets.length; i++) if (sameProps(ri, origInlineSets[i] as unknown as Record<string, unknown>, IR_KEYS)) return true;
+  return false;
 }
 
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
@@ -232,14 +233,18 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Static Lex Method
    */
   static lex<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>): TokensList {
-    return withSaved(options?.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).lex(src));
+    return options?.tokenizer
+      ? withSaved(options.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).lex(src))
+      : new _Lexer<ParserOutput, RendererOutput>(options).lex(src);
   }
 
   /**
    * Static Lex Inline Method
    */
   static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>): Token[] {
-    return withSaved(options?.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src)));
+    return options?.tokenizer
+      ? withSaved(options.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src)))
+      : new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src));
   }
 
   /**
@@ -539,12 +544,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // `'[a](b'.repeat(n)`. Extension tokenizers can pass generated text to
     // nested runs, so each run must check its own source.
     const hasDelimiter = /[*_~]/.test(src);
-    const maskedSrc = hasDelimiter || maskHook || !stockInline ? this.#maskSrc(src) : src;
+    const hasBrk = src.includes('[');
+    const hm = hasBrk ? scanLinkSpans(src, ri, 0, !ped) : src;
+    const maskedSrc = hasDelimiter || maskHook || !stockInline ? this.#maskSrc(src, hm !== src) : src;
     const prevLP = st.linkParenPossible, prevPL = st._p, prevHM = st._h, prevUW = st._u;
     st.linkParenPossible = src.includes(')');
     st._p = ped && st.linkParenPossible ? [src, 0, 0, 0] : undefined;
-    let hm: string;
-    st._h = src.includes('[') ? [src, (hm = scanLinkSpans(src, ri, 0, !ped)) === src ? '' : hm, src] : undefined;
+    st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
     const prevCloser = hasDelimiter ? swapCloserFrame(null, t, maskedSrc) : null;
     try {
       const fullSrc = src;
@@ -731,13 +737,22 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Mask links, code, html and escapes so emStrong and del do not see their
    * delimiters inside them.
    */
-  #maskSrc(src: string): string {
+  #maskSrc(src: string, needLinkMask?: boolean): string {
     // String with links masked to avoid interference with em and strong
     const ri = this.tokenizer.rules.inline;
-    let maskedSrc = scanLinkSpans(src, ri, 1, !this.options.pedantic);
+    let maskedSrc = needLinkMask ? scanLinkSpans(src, ri, 1, !this.options.pedantic) : src;
 
     // Mask out reflinks
+    let hasLinks = false;
     if (this.tokens.links && src.includes('[')) {
+      for (const k in this.tokens.links) {
+        if (Object.hasOwn(this.tokens.links, k)) {
+          hasLinks = true;
+          break;
+        }
+      }
+    }
+    if (hasLinks) {
       const reflinkSearch = ri.reflinkSearch, hasMask = maskedSrc !== src;
       const maskRefs = (s: string, base: number): string => {
         let out = '', last = 0, m: RegExpExecArray | null;
