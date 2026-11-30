@@ -60,25 +60,31 @@ export function cleanUrl(href: string) {
   }
 }
 
+function trimCell(str: string, start: number, end: number, unesc: boolean): string {
+  const s = str.slice(start, end).trim();
+  return unesc ? s.replace(other.slashPipe, '|') : s;
+}
+
 export function splitCells(tableRow: string, count?: number): string[] {
   const len = tableRow.length, cells: string[] = [];
-  let start = 0, bs = 0, esc = false;
-  for (let i = 0; i <= len; i++) {
-    const c = i < len ? tableRow.charCodeAt(i) : 124;
+  let cellStart = 0, bs = 0, escPipe = false;
+  for (let i = 0; i < len; i++) {
+    const c = tableRow.charCodeAt(i);
     if (c === 92 /* \ */) { bs++; continue; }
     if (c === 124 /* | */) {
-      if (i < len && (bs & 1)) esc = true;
+      if (bs & 1) escPipe = true;
       else {
-        let cell = tableRow.slice(start, i).trim();
-        if (esc) cell = cell.replace(other.slashPipe, '|');
-        esc = false;
+        const cell = trimCell(tableRow, cellStart, i, escPipe);
+        escPipe = false;
         // First cell in a row cannot be empty if preceded by a leading pipe
-        if (i < len ? (cells.length || start || cell) : cell) cells.push(cell);
-        start = i + 1;
+        if (cells.length || cellStart || cell) cells.push(cell);
+        cellStart = i + 1;
       }
     }
     bs = 0;
   }
+  const last = trimCell(tableRow, cellStart, len, escPipe);
+  if (last) cells.push(last);
 
   if (count) {
     if (cells.length > count) cells.length = count;
@@ -194,9 +200,12 @@ function findLastPossibleCloserBackward(src: string, slot: 0 | 1 | 2): number {
   return -1;
 }
 
-function readDelim(m: RegExpExecArray): [number, number] | undefined {
-  const s = m[3] || m[4], b = !s && (m[5] || m[6]), r = s || b || m[1] || m[2];
-  return r ? [r.length, s ? 0 : b ? 2 : 1] : undefined;
+function readDelimMatch(match: RegExpExecArray): string | undefined {
+  return match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
+}
+
+function readDelimKind(match: RegExpExecArray): number {
+  return match[3] || match[4] ? 0 : (match[5] || match[6] ? 2 : 1);
 }
 
 function getMaxCloseable(index: DelimIndex, classId: number, isDel?: boolean): Int32Array {
@@ -288,8 +297,8 @@ export function scanDelimClose(
         scanReg!.lastIndex = 0;
         let m: RegExpExecArray | null;
         while ((m = scanReg!.exec(maskedSrc))) {
-          const d = readDelim(m);
-          if (d) ev.push(m.index, m.index + m[0].length - d[0], d[0], d[1]);
+          const r = readDelimMatch(m);
+          if (r) ev.push(m.index, m.index + m[0].length - r.length, r.length, readDelimKind(m));
         }
         idxs[slot] = index = [ev, []];
         regs[slot] = scanReg;
@@ -327,13 +336,14 @@ export function scanDelimClose(
         }
         return;
       }
-      const d = readDelim(match);
-      if (!d) continue;
+      const rDelim = readDelimMatch(match);
+      if (!rDelim) continue;
       if (scanReg && frame && ++hops > 16) {
         checkIndex = true;
         continue;
       }
-      [rLength, evKind] = d;
+      rLength = rDelim.length;
+      evKind = readDelimKind(match);
       rStart = baseOffset + match.index + match[0].length - rLength;
     }
     if (isDel && rLength !== lLength) continue;
@@ -537,8 +547,7 @@ export function scanLinkSpans(
   if (mode === 2 ? !src.includes('\\') : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
   const stockCode = ri.code === origInGfm.code, doHtml = skipHtml && (mode < 2 || src.includes('<'));
   const skipLinkTail = mode < 2 && ri.link === (skipHtml ? origInGfm.link : origInPed.link);
-  const bt: BacktickState = [null, 0], hints: HtmlCloserHints = [-2, -2, -2, -2];
-  let out = '', last = 0, depth = 0, lastParen = -2;
+  let bt: BacktickState | null = null, hints: HtmlCloserHints | null = null, out = '', last = 0, depth = 0, lastParen = -2;
   for (let i = 0; i < src.length; i++) {
     const c = src.charCodeAt(i);
     if (c === 92) {
@@ -564,8 +573,8 @@ export function scanLinkSpans(
     } else if (c === 96 || (doHtml && c === 60)) {
       let start = i;
       const end = c === 96
-        ? (stockCode ? findClosingBackticks(src, i, bt) : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i)
-        : matchHtmlOrAutolinkLen(src, i, ri, hints) + i;
+        ? (stockCode ? findClosingBackticks(src, i, bt ??= [null, 0]) : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i)
+        : matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]) + i;
       if (end <= i) {
         if (c === 96) while (src.charCodeAt(i + 1) === 96) i++;
         continue;
