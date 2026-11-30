@@ -1033,5 +1033,33 @@ describe('ReDoS time-complexity regression suite', () => {
         { sizes: [10000, 20000], maxMs: 80, maxRatio: 2.9 },
       );
     });
+
+    it('Audit #3 F1 & F2: keeps blockquote-list colon/table-delim/plain alternating lazy lines strictly O(n)', () => {
+      assertLinearScaling(
+        'audit3-f1-bq-list-colon',
+        (n) => '> - a\n' + 'x\n>   key: val\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit3-f1-bq-list-unmatched-table-delim',
+        (n) => '> - a\n' + 'x\n>   --- | ---\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit3-f1-bq-list-pipe',
+        (n) => '> - a\n' + 'x\n>   |\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit3-f2-bq-list-alternating-plain',
+        (n) => '> - a\n' + 'x\n>   y\n'.repeat(n),
+        { sizes: [8000, 16000], maxMs: 120, maxRatio: 2.6 },
+      );
+      assertLinearScaling(
+        'audit3-f2-nested-bq-list-alternating',
+        (n) => '> > - a\n' + '> x\n> >   y\n'.repeat(n),
+        { sizes: [4000, 8000], maxMs: 80, maxRatio: 2.6 },
+      );
+    });
   });
 });

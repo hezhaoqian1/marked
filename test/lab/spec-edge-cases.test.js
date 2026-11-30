@@ -1512,7 +1512,11 @@ describe('CommonMark §4.6 case-insensitive, multi-line, and EOF HTML block inte
       const lxSlow = new Lexer(COMMONMARK);
       const origBq = lxSlow.options.tokenizer.rules.block.blockquote;
       lxSlow.options.tokenizer.rules.block.blockquote = new RegExp(origBq.source, origBq.flags);
-      assert.strictEqual(cm.parser(lxSlow.lex(md)), cm.parse(md), `stockBq vs regex mismatch for ${JSON.stringify(md)}`);
+      try {
+        assert.strictEqual(cm.parser(lxSlow.lex(md)), cm.parse(md), `stockBq vs regex mismatch for ${JSON.stringify(md)}`);
+      } finally {
+        lxSlow.options.tokenizer.rules.block.blockquote = origBq;
+      }
     }
 
     // Pedantic fast-path matches `origPedanticParagraph` regex identically on uppercase HTML before setext
@@ -2768,7 +2772,7 @@ describe('CommonMark §4.3 / §4.4 / §5.2 list 4-space bullet, 4+ space paragra
       assert.strictEqual(m.parse('- foo\n=\n==='), `<ul>\n<li>foo${nl}=${nl}===</li>\n</ul>\n`);
       assert.strictEqual(m.parse('1. foo\nab\n==='), `<ol>\n<li>foo${nl}ab${nl}===</li>\n</ol>\n`);
       assert.strictEqual(m.parse('- - foo\nbar\n==='), `<ul>\n<li><ul>\n<li>foo${nl}bar${nl}===</li>\n</ul>\n</li>\n</ul>\n`);
-      assert.strictEqual(m.parse('- > foo\nbar\n==='), `<ul>\n<li>${m.parse('> foo\nbar\n===')}</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- > foo\nbar\n==='), `<ul>\n<li><blockquote>\n<p>foo${nl}bar${nl}===</p>\n</blockquote>\n</li>\n</ul>\n`);
       assert.strictEqual(m.parse('- foo\nxx# bar\nbaz'), `<ul>\n<li>foo${nl}xx# bar${nl}baz</li>\n</ul>\n`);
       assert.strictEqual(m.parse('- foo\nxx---\nbaz'), `<ul>\n<li>foo${nl}xx---${nl}baz</li>\n</ul>\n`);
       assert.strictEqual(m.parse('- foo\nxx<div>\nbaz'), `<ul>\n<li>foo${nl}xx<div>${nl}baz</li>\n</ul>\n`);
@@ -2878,7 +2882,7 @@ describe('CommonMark §4.6 / §5.2 multi-line HTML blocks (Types 1-7) inside lis
       assert.strictEqual(m.parse('- <span>\nNormal'), '<ul>\n<li><span></li>\n</ul>\n<p>Normal</p>\n');
       assert.strictEqual(m.parse('- <span>\n  hi\nNormal'), '<ul>\n<li><span>\nhi</li>\n</ul>\n<p>Normal</p>\n');
       assert.strictEqual(m.parse('- </span>\n  hi\nNormal'), '<ul>\n<li></span>\nhi</li>\n</ul>\n<p>Normal</p>\n');
-      assert.strictEqual(m.parse('- foo\n  <span>\nbar'), '<ul>\n<li>foo<span>\nbar</li>\n</ul>\n');
+      assert.strictEqual(m.parse('- foo\n  <span>\nbar'), `<ul>\n<li>foo${nl}<span>${nl}bar</li>\n</ul>\n`);
       assert.strictEqual(m.parse('- foo\n\n  <span>\n  hi\nNormal'), '<ul>\n<li><p>foo</p>\n<span>\nhi</li>\n</ul>\n<p>Normal</p>\n');
       assert.strictEqual(m.parse('- <!--\n  a -->\n  <span>\n  b\nNormal'), '<ul>\n<li><!--\na -->\n<span>\nb</li>\n</ul>\n<p>Normal</p>\n');
       assert.strictEqual(m.parse('- foo\n  ===\n  <span>\n  hi\nNormal'), '<ul>\n<li><h1>foo</h1>\n<span>\nhi</li>\n</ul>\n<p>Normal</p>\n');
@@ -2893,7 +2897,7 @@ describe('CommonMark §4.6 / §5.2 multi-line HTML blocks (Types 1-7) inside lis
       assert.strictEqual(m.parse('1. <div>\n   hi\nNormal'), '<ol>\n<li><div>\nhi</li>\n</ol>\n<p>Normal</p>\n');
       assert.strictEqual(m.parse('> - <!--\n>   hi\n> Normal'), '<blockquote>\n<ul>\n<li><!--\nhi</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n');
       assert.strictEqual(m.parse('> - a\nb\n>   <!--\n>   hi\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}b<!--\nhi</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
-      assert.strictEqual(m.parse('> - a\nb\n>   <span>\n> c'), `<blockquote>\n<ul>\n<li>a${nl}b<span>\nc</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\nb\n>   <span>\n> c'), `<blockquote>\n<ul>\n<li>a${nl}b${nl}<span>${nl}c</li>\n</ul>\n</blockquote>\n`);
       // Audit #1: lazy HTML-shaped paragraph line in #continueList must not create fake leaf state hiding subsequent fences/HTML blocks
       assert.strictEqual(m.parse('> - a\n<span>\n>   ```\n>   x\n>\n>   y\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}<span><pre><code>x\n\ny\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
       assert.strictEqual(m.parse('> - a\n  <span>\n>   ```\n>   x\n>\n>   y\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}<span><pre><code>x\n\ny\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
@@ -3005,6 +3009,143 @@ describe('GFM §4.10 / CommonMark §5.2 tables inside list items', () => {
       ['repeated non-table pipe/colon lines in list item', n => '- ' + 'a | b\n  x : y\n'.repeat(n) + 'Normal', 3000, 200],
       ['wide single-line table row in list item', n => '- | a | b |\n  | - | - |\n  | ' + 'x'.repeat(n) + ' | y |\nNormal', 50000, 150],
       ['repeated table-interrupted-by-heading in list item', n => '-' + '\n  | a | b |\n  | - | - |\n  | 1 | 2 |\n  # h'.repeat(n) + '\nNormal', 1000, 250],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(50));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
+
+describe('Audit #3 spec regressions (tight-list HTML Type 7, list GFM tables 4A-4C)', () => {
+  it('does not let HTML Block Type 7 interrupt paragraphs inside tight list items (CommonMark §4.6)', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      assert.strictEqual(m.parse('- p\n  <foo>\n  a < b & c'), `<ul>\n<li>p${nl}<foo>${nl}a &lt; b &amp; c</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- p\n  <foo>\n  *em*'), `<ul>\n<li>p${nl}<foo>${nl}<em>em</em></li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- p\n  </foo>\n  *em*'), `<ul>\n<li>p${nl}</foo>${nl}<em>em</em></li>\n</ul>\n`);
+      assert.strictEqual(m.parse('> - a\nlazy\n>   <foo>\nlazy2'), `<blockquote>\n<ul>\n<li>a${nl}lazy${nl}<foo>${nl}lazy2</li>\n</ul>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\nlazy\n>   <foo>\n>   *em*'), `<blockquote>\n<ul>\n<li>a${nl}lazy${nl}<foo>${nl}<em>em</em></li>\n</ul>\n</blockquote>\n`);
+      // Control: after a blank line (loose list item), HTML Block Type 7 still starts normally
+      assert.strictEqual(m.parse('- p\n\n  <foo>\n  *em*'), '<ul>\n<li><p>p</p>\n<foo>\n*em*</li>\n</ul>\n');
+    }
+  });
+
+  it('aligns list GFM table leaf tracking with blockTokens for 2. headers, multi-line defs, and lazy delimiters', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+
+    for (const m of [gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      // 4A: non-1 ordered list markers following an open paragraph form a GFM table, not a nested list
+      assert.strictEqual(m.parse('- foo\n  2. a | b\n  --- | ---\nlazy'), '<ul>\n<li>foo<table>\n<thead>\n<tr>\n<th>2. a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>lazy</p>\n');
+      assert.strictEqual(m.parse('- foo\n  2) a | b\n  --- | ---\nlazy'), '<ul>\n<li>foo<table>\n<thead>\n<tr>\n<th>2) a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>lazy</p>\n');
+      assert.strictEqual(m.parse('- foo\n  0. a | b\n  --- | ---\nlazy'), '<ul>\n<li>foo<table>\n<thead>\n<tr>\n<th>0. a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>lazy</p>\n');
+
+      // 4B: multi-line link reference defs do not trigger a fake table header on line 2/3
+      assert.strictEqual(m.parse('- [a]: /u\n  "b | c"\n  --- | ---\nlazy'), `<ul>\n<li>--- | ---${nl}lazy</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- [a]:\n  /u|v\n  --- | ---\nlazy'), `<ul>\n<li>--- | ---${nl}lazy</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- [a]:\n  /u\n  "b | c"\n  --- | ---\nlazy'), `<ul>\n<li>--- | ---${nl}lazy</li>\n</ul>\n`);
+      // Control: single-line def followed by a genuine table still stops lazy continuation
+      assert.strictEqual(m.parse('- [a]: /u\n  a | b\n  --- | ---\nlazy'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>lazy</p>\n');
+
+      // 4C: under-indented (lazy) table delimiter rows stay lazy paragraph continuation instead of swallowing text into tbody
+      assert.strictEqual(m.parse('-    a | b\n  --- | ---\nlazy'), `<ul>\n<li>a | b${nl}${m === brk ? '' : '  '}--- | ---${nl}lazy</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('* a | b\n| - | - |\nlazy'), `<ul>\n<li>a | b${nl}| - | - |${nl}lazy</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('* a | b\n--- | ---\nlazy'), `<ul>\n<li>a | b${nl}--- | ---${nl}lazy</li>\n</ul>\n`);
+    }
+  });
+});
+
+describe('Round 32: nested containers inside list items lazy-continuation boundaries (CommonMark §5.1/§5.2 + GFM §4.10)', () => {
+  it('closes list items when nested blockquotes or sublists end in non-paragraph blocks while preserving valid lazy continuations', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      // List -> Blockquote ending in non-paragraph blocks
+      assert.strictEqual(m.parse('- > ```\n  > code\npara'), '<ul>\n<li><blockquote>\n<pre><code>code\n</code></pre>\n</blockquote>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- > ~~~\n  > code\npara'), '<ul>\n<li><blockquote>\n<pre><code>code\n</code></pre>\n</blockquote>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- > <div>\n  > hi\n  > </div>\npara'), '<ul>\n<li><blockquote>\n<div>\nhi\n</div></blockquote>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- > foo\n  > ===\npara'), '<ul>\n<li><blockquote>\n<h1>foo</h1>\n</blockquote>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- > a\n  b\n  > ===\npara'), `<ul>\n<li><blockquote>\n<h1>a${nl}b</h1>\n</blockquote>\n</li>\n</ul>\n<p>para</p>\n`);
+      assert.strictEqual(m.parse('- >     a\n  >     b\npara'), '<ul>\n<li><blockquote>\n<pre><code>a\nb\n</code></pre>\n</blockquote>\n</li>\n</ul>\n<p>para</p>\n');
+
+      // List -> Sublist ending in non-paragraph blocks
+      assert.strictEqual(m.parse('- a\n  -     code\npara'), '<ul>\n<li>a<ul>\n<li><pre><code>code\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- a\n  -     c1\n        c2\npara'), '<ul>\n<li>a<ul>\n<li><pre><code>c1\nc2\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- a\n  - foo\n    ===\npara'), '<ul>\n<li>a<ul>\n<li><h1>foo</h1>\n</li>\n</ul>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- a\n  - ```\n    code\npara'), '<ul>\n<li>a<ul>\n<li><pre><code>code\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- a\n  - <!--\n    hi\n    -->\npara'), '<ul>\n<li>a<ul>\n<li><!--\nhi\n--></li>\n</ul>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('1. a\n   1. ```\n      code\npara'), '<ol>\n<li>a<ol>\n<li><pre><code>code\n</code></pre>\n</li>\n</ol>\n</li>\n</ol>\n<p>para</p>\n');
+
+      // Multi-level mixed nesting & outer blockquote -> list -> nested container
+      assert.strictEqual(m.parse('- > > ```\n  > > code\npara'), '<ul>\n<li><blockquote>\n<blockquote>\n<pre><code>code\n</code></pre>\n</blockquote>\n</blockquote>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- > - ```\n  >   code\npara'), '<ul>\n<li><blockquote>\n<ul>\n<li><pre><code>code\n</code></pre>\n</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- a\n  - > ```\n    > code\npara'), '<ul>\n<li>a<ul>\n<li><blockquote>\n<pre><code>code\n</code></pre>\n</blockquote>\n</li>\n</ul>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('> - a\nb\n>   - ```\n>     code\n> para'), `<blockquote>\n<ul>\n<li>a${nl}b<ul>\n<li><pre><code>code\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n<p>para</p>\n</blockquote>\n`);
+
+      // Valid lazy continuations (including closed inner fence followed by paragraph & defs)
+      assert.strictEqual(m.parse('- a\n  - ```\n    code\n    ```\n    p1\npara'), `<ul>\n<li>a<ul>\n<li><pre><code>code\n</code></pre>\np1${nl}para</li>\n</ul>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- > [a]: /u\npara'), '<ul>\n<li><blockquote>\n<p>para</p>\n</blockquote>\n</li>\n</ul>\n');
+      assert.strictEqual(m.parse('- a\n  - [x]: /u\npara'), '<ul>\n<li>a<ul>\n<li>para</li>\n</ul>\n</li>\n</ul>\n');
+    }
+
+    // GFM tables inside nested containers inside lists
+    for (const m of [gfm, brk]) {
+      assert.strictEqual(m.parse('- > | a | b |\n  > | - | - |\n  > | 1 | 2 |\npara'), '<ul>\n<li><blockquote>\n<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</blockquote>\n</li>\n</ul>\n<p>para</p>\n');
+      assert.strictEqual(m.parse('- a\n  - | x | y |\n    | - | - |\n    | 1 | 2 |\npara'), '<ul>\n<li>a<ul>\n<li><table>\n<thead>\n<tr>\n<th>x</th>\n<th>y</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n</li>\n</ul>\n<p>para</p>\n');
+    }
+
+    // Early-flushed multi-item lists keep inlineQueue & link-def precedence monotonic (Fuzz Doc #132)
+    assert.strictEqual(
+      cm.parse('> > - a\n> >\n> > - b\n> >\n>  >- \\\\   \n> >  [link](https://example.com)\n> pre\noscar\n> after'),
+      '<blockquote>\n<blockquote>\n<ul>\n<li><p>a</p>\n</li>\n<li><p>b</p>\n</li>\n<li><p>\\<br><a href="https://example.com">link</a>\npre\noscar\nafter</p>\n</li>\n</ul>\n</blockquote>\n</blockquote>\n',
+    );
+    assert.strictEqual(
+      cm.parse('- [ref]: /first\n- [ref]: /second\nlazy\n\n[ref]'),
+      '<ul>\n<li></li>\n<li>lazy</li>\n</ul>\n<p><a href="/first">ref</a></p>\n',
+    );
+
+    // Blank lines consumed by a nested list preserve outer loose status vs same-marker list merging
+    assert.strictEqual(
+      cm.parse('- a\n  - b\nlazy1\n\n  more\nlazy3'),
+      '<ul>\n<li><p>a</p>\n<ul>\n<li>b\nlazy1</li>\n</ul>\n<p>more\nlazy3</p>\n</li>\n</ul>\n',
+    );
+    assert.strictEqual(
+      cm.parse('- a\n  - b\nlazy1\n\n  - c'),
+      '<ul>\n<li>a<ul>\n<li><p>b\nlazy1</p>\n</li>\n<li><p>c</p>\n</li>\n</ul>\n</li>\n</ul>\n',
+    );
+
+    // Trailing spaces at EOF inside an early-flushed nested blockquote are trimmed
+    assert.strictEqual(cm.parse('- > a\nb   '), '<ul>\n<li><blockquote>\n<p>a\nb</p>\n</blockquote>\n</li>\n</ul>\n');
+
+    // Custom blockquote/list tokenizer returning false falls back cleanly on nested lazy continuations
+    const extBq = new Marked(COMMONMARK);
+    extBq.use({ tokenizer: { blockquote() { return false; } } });
+    assert.strictEqual(extBq.parse('- > quote\nlazy'), '<ul>\n<li><blockquote>\n<p>quote\nlazy</p>\n</blockquote>\n</li>\n</ul>\n');
+    assert.strictEqual(extBq.parse('- > quote\n> more'), '<ul>\n<li><blockquote>\n<p>quote</p>\n</blockquote>\n</li>\n</ul>\n<blockquote>\n<p>more</p>\n</blockquote>\n');
+    const extList = new Marked(COMMONMARK);
+    extList.use({ tokenizer: { list() { return false; } } });
+    assert.strictEqual(extList.parse('- a\n  - b\nlazy'), '<ul>\n<li>a<ul>\n<li>b\nlazy</li>\n</ul>\n</li>\n</ul>\n');
+  });
+
+  it('stays strictly linear O(n) on nested-container lazy-continuation workloads', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['many lazy lines into list > blockquote', n => '- > a\n' + 'b\n'.repeat(n), 8000, 150],
+      ['alternating indented & lazy lines in list item', n => '- a\n' + 'lazy\n  ind\n'.repeat(n), 4000, 200],
+      ['long fenced block inside list > blockquote + para', n => '- > ```\n' + '  > x\n'.repeat(n) + 'para', 4000, 150],
+      ['long fenced block inside list > sublist + para', n => '- a\n  - ```\n' + '    x\n'.repeat(n) + 'para', 4000, 150],
     ];
     for (const [name, gen, n, maxMs] of payloads) {
       gfm.parse(gen(50));
