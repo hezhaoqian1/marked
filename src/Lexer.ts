@@ -39,9 +39,9 @@ function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys:
 }
 function isStockInline(t: { rules: _Tokenizer['rules'] }, ext?: { inline?: unknown; startInline?: unknown } | null): boolean {
   const ri = t.rules.inline as unknown as Record<string, unknown>;
-  if (ext?.inline || ext?.startInline || !sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)) return false;
-  for (let i = 0; i < origInlineSets.length; i++) if (sameProps(ri, origInlineSets[i] as unknown as Record<string, unknown>, IR_KEYS)) return true;
-  return false;
+  return !ext?.inline && !ext?.startInline
+    && sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)
+    && origInlineSets.some(s => sameProps(ri, s as unknown as Record<string, unknown>, IR_KEYS));
 }
 
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
@@ -717,7 +717,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let match: RegExpExecArray | null;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
-      const start = match.index + (match.groups?.p?.length ?? 0);
+      const start = match.index;
       let end = match.index + match[0].length;
       if (src[start] === '<') {
         const htmlLen = matchHtmlOrAutolinkLen(src, start, ri, htmlHints ??= [-2, -2, -2, -2]);
@@ -743,10 +743,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let maskedSrc = needLinkMask ? scanLinkSpans(src, ri, 1, !this.options.pedantic) : src;
 
     // Mask out reflinks
+    const links = this.tokens.links;
     let hasLinks = false;
-    if (this.tokens.links && src.includes('[')) {
-      for (const k in this.tokens.links) {
-        if (Object.hasOwn(this.tokens.links, k)) {
+    if (links && src.includes('[')) {
+      for (const k in links) {
+        if (Object.hasOwn(links, k)) {
           hasLinks = true;
           break;
         }

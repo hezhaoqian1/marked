@@ -17,19 +17,13 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     let next: Token = token;
-    if (token.type === 'codespan' || token.type === 'escape' || (literal && token.type === 'text')) {
-      const text = escapeHtmlEntities(token.text, true);
-      if (text !== token.text) next = { ...token, text };
-    } else if (token.type === 'link' && token.autolink) {
-      const text = escapeHtmlEntities(token.text, true), ch = token.tokens;
-      const nCh = ch ? imageTextTokens(ch, true) : ch;
-      if (text !== token.text || nCh !== ch) next = nCh !== ch ? { ...token, text, tokens: nCh } : { ...token, text };
-    } else {
-      const ch = (token as Tokens.Generic).tokens;
-      if (ch) {
-        const nCh = imageTextTokens(ch, literal);
-        if (nCh !== ch) next = { ...token, tokens: nCh };
-      }
+    const isAuto = token.type === 'link' && token.autolink;
+    const esc = token.type === 'codespan' || token.type === 'escape' || isAuto || (literal && token.type === 'text');
+    const text = esc ? escapeHtmlEntities(token.text, true) : undefined;
+    const ch = (token as Tokens.Generic).tokens;
+    const nCh = ch && (!esc || isAuto) ? imageTextTokens(ch, literal || isAuto) : ch;
+    if ((esc && text !== token.text) || nCh !== ch) {
+      next = nCh !== ch ? (esc ? { ...token, text, tokens: nCh } : { ...token, tokens: nCh }) : { ...token, text };
     }
     if (next !== token) copy ??= tokens.slice(0, i);
     copy?.push(next);

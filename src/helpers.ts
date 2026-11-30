@@ -142,17 +142,16 @@ export function normalizeLabel(label: string) {
   return label.trim().replace(other.multipleSpaceGlobal, ' ').toLowerCase().toUpperCase().toLowerCase();
 }
 
-export function findClosingBracket(str: string, b: string) {
-  // an opening bracket on its own is still unbalanced, so both have to be absent
-  if (!str.includes(b[0]) && !str.includes(b[1])) return -1;
+export function findClosingBracket(str: string) {
+  // an opening paren on its own is still unbalanced, so both have to be absent
+  if (!str.includes('(') && !str.includes(')')) return -1;
 
-  const b0 = b.charCodeAt(0), b1 = b.charCodeAt(1);
   let level = 0;
   for (let i = 0; i < str.length; i++) {
     const c = str.charCodeAt(i);
     if (c === 92 /* \ */) i++;
-    else if (c === b0) level++;
-    else if (c === b1 && --level < 0) return i;
+    else if (c === 40) level++;
+    else if (c === 41 && --level < 0) return i;
   }
 
   return level > 0 ? -2 : -1;
@@ -448,8 +447,7 @@ export function expandTabs(line: string, indent = 0) {
   return out;
 }
 
-export function stepFence(fence: string | undefined, line: string, ro = other, skip?: boolean): string | undefined {
-  if (skip) return fence;
+export function stepFence(fence: string | undefined, line: string, ro = other): string | undefined {
   if (fence) {
     const cl = ro.blockquoteFenceClose.exec(line)?.[1];
     return cl && cl[0] === fence[0] && cl.length >= fence.length ? undefined : fence;

@@ -20,17 +20,6 @@ function edit(regex: string | RegExp, ...reps: (string | RegExp)[]) {
   return new RegExp(s, opt);
 }
 
-// use a default variable to ensure the regex is evaluated on client an not removed by minifiers
-const supportsLookbehind = ((a = '') => {
-try {
-  return !!new RegExp('(?<=1)(?<!1)' + a);
-} catch {
-  // See browser support here:
-  // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Regular_expressions/Lookbehind_assertion
-  return false;
-}
-})();
-
 const _tableAlign = '(?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?';
 const gfmTableHeader = '^ *([^\\n ].*)\\n {0,3}(' + _tableAlign + ')';
 
@@ -330,7 +319,7 @@ const _notPunctuationOrSpaceGfmStrongEm = /(?:[^\s\p{P}\p{S}]|~)/u;
 const blockSkip = edit(
   /J|KM|Q/,
   'J', /\[[^\[\]]*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/,
-  'K', supportsLookbehind ? '(?<!`)' : '(?<p>^^|[^`])',
+  'K', '(?<!`)',
   'M', /(?<a>`+)[^`]+\k<a>(?!`)/,
   'Q', /<(?! )/,
   'g',
@@ -365,8 +354,8 @@ const buildRDelim = (
   'gu',
 );
 
-const rDelimCore = (ch: string, q: string, run: string, prefix = '', pedantic = false, hasRule6 = true) =>
-  prefix
+const rDelimCore = (ch: string, q: string, run: string, alt = '', pedantic = false, hasRule6 = true) =>
+  (alt ? `^[^_*]*?${alt}[^_*]*?${q}[^_*]*?(?=${alt})|` : '')
   + `[^${ch}]+(?=[^${ch}])` // Consume to delim
   + `|(?!${q})M(${run})(?=[\\s]|$)` // (1) #*** can only be a Right Delimiter
   + `|J(${run})(?!${q})(?=K|$)` // (2) a***#, a*** can only be a Right Delimiter
@@ -375,7 +364,7 @@ const rDelimCore = (ch: string, q: string, run: string, prefix = '', pedantic = 
   + `|(?!${q})M(${run})(?!${q})(?=M)` // (5) Left or Right Delimiter
   + (hasRule6 ? (pedantic ? `|(?:(?!${q})M|J)(${run})(?!${q})(?=J)` : `|J(${run})(?=J)`) : ''); // (6)
 
-const emStrongRDelimAstCore = rDelimCore('*', '\\*', '\\*+', '^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|');
+const emStrongRDelimAstCore = rDelimCore('*', '\\*', '\\*+', '__');
 const emStrongRDelimAst = buildRDelim(emStrongRDelimAstCore);
 const emStrongRDelimAstGfm = buildRDelim(
   emStrongRDelimAstCore,
@@ -385,13 +374,13 @@ const emStrongRDelimAstGfm = buildRDelim(
 );
 
 // Pedantic: rule 3 requires whitespace before left delim; rule 6 allows punct before close (e.g. `:**bar`).
-const emStrongRDelimAstPedantic = buildRDelim(rDelimCore('*', '\\*', '\\*+', '^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|', true));
+const emStrongRDelimAstPedantic = buildRDelim(rDelimCore('*', '\\*', '\\*+', '__', true));
 
 // Normal: no rule 6 for _ (a___a cannot close as emphasis).
-const emStrongRDelimUnd = buildRDelim(rDelimCore('_', '_', '_+', '^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|', false, false));
+const emStrongRDelimUnd = buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', false, false));
 
 // Pedantic: same rule 3/6 adjustments as emStrongRDelimAstPedantic (e.g. `_foo:_bar`).
-const emStrongRDelimUndPedantic = buildRDelim(rDelimCore('_', '_', '_+', '^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|', true));
+const emStrongRDelimUndPedantic = buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', true));
 
 // Tilde left delimiter for strikethrough (similar to emStrongLDelim for asterisk)
 const delLDelim = edit(/^~~?(?:((?!~)M)|[^\s~])/, /M/g, _punctuation, 'u');
@@ -549,9 +538,7 @@ const inlineTextGfm = edit(
   /J/g, 'A-Za-z0-9._+-',
   // GFM §6.9: extended protocol/email-protocol autolinks cannot start mid-word (e.g. sftp://, foohttp://),
   // and `www.` may only start at line start, after whitespace, or after `*`, `_`, `~`, or `(`.
-  'K', supportsLookbehind
-    ? '(?<![a-zA-Z0-9])(?:(?:M):\\/\\/|Q)|(?<![^\\s*_~(])www\\.'
-    : '(?:M):\\/\\/|Q|www\\.',
+  'K', '(?<![a-zA-Z0-9])(?:(?:M):\\/\\/|Q)|(?<![^\\s*_~(])www\\.',
   'M', _caseInsensitiveProtocol,
   'Q', /(?:mailto|xmpp):/,
 );

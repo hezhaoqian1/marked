@@ -2846,3 +2846,89 @@ describe('CommonMark §4.6 HTML block Type 3 single-line <?> closing', () => {
     }
   });
 });
+
+describe('CommonMark §4.6 / §5.2 multi-line HTML blocks (Types 1-7) inside list items', () => {
+  it('prevents unindented paragraphs from being swallowed across Types 1-7 while preserving closed-HTML continuation, Type 7 non-interruption, fence/HTML isolation, pedantic, and custom rules.block.html', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      // Types 1-5 unclosed and blank-line spanning must not swallow unindented paragraphs
+      assert.strictEqual(m.parse('- <pre>\n  line\nNormal'), '<ul>\n<li><pre>\nline</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <pre>\n  x\n\n  y\nNormal'), '<ul>\n<li><pre>\nx\n\ny</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <!--\n  hi\nNormal'), '<ul>\n<li><!--\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <!--\n  hi -->\nNormal'), '<ul>\n<li><!--\nhi --></li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <!--\n  a\n\n  b\nNormal'), '<ul>\n<li><!--\na\n\nb</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <?\n  x\nNormal'), '<ul>\n<li><?\nx</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <!DOCTYPE\n  html\nNormal'), '<ul>\n<li><!DOCTYPE\nhtml</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <![CDATA[\n  x\nNormal'), '<ul>\n<li><![CDATA[\nx</li>\n</ul>\n<p>Normal</p>\n');
+      // Unindented closing raw tag ends the list item instead of being swallowed
+      assert.strictEqual(m.parse('- <script>\n  x\n</script>\nNormal'), '<ul>\n<li><script>\nx</li>\n</ul>\n</script>\nNormal');
+      // Closed Types 1-5 allow a following indented paragraph to lazily continue
+      assert.strictEqual(m.parse('- <!--\n  hi -->\n  p1\np2'), `<ul>\n<li><!--\nhi -->\np1${nl}p2</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- <PRE>\n  x\n  </PRE>\n  p1\np2'), `<ul>\n<li><PRE>\nx\n</PRE>\np1${nl}p2</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- <!-- a -->\n      code\nNormal'), '<ul>\n<li><!-- a -->\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n');
+      // Types 6-7 unclosed, blank-line close, paragraph interruption vs non-interruption
+      assert.strictEqual(m.parse('- <div>\n  hi\nNormal'), '<ul>\n<li><div>\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <div>\n  hi\n\n  p1\np2'), `<ul>\n<li><div>\nhi<p>p1${nl}p2</p>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n  <div>\n  hi\nNormal'), '<ul>\n<li>foo<div>\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <span>\nNormal'), '<ul>\n<li><span></li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <span>\n  hi\nNormal'), '<ul>\n<li><span>\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- </span>\n  hi\nNormal'), '<ul>\n<li></span>\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- foo\n  <span>\nbar'), '<ul>\n<li>foo<span>\nbar</li>\n</ul>\n');
+      assert.strictEqual(m.parse('- foo\n\n  <span>\n  hi\nNormal'), '<ul>\n<li><p>foo</p>\n<span>\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- <!--\n  a -->\n  <span>\n  b\nNormal'), '<ul>\n<li><!--\na -->\n<span>\nb</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- foo\n  ===\n  <span>\n  hi\nNormal'), '<ul>\n<li><h1>foo</h1>\n<span>\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      // Mutual isolation between HTML blocks and fenced code blocks
+      assert.strictEqual(m.parse('- <!--\n  ```\n  -->\n  p1\np2'), `<ul>\n<li><!--\n\`\`\`\n-->\np1${nl}p2</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- ```\n  <!--\n  ```\n  p1\np2'), `<ul>\n<li><pre><code>&lt;!--\n</code></pre>\np1${nl}p2</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- <!--\n  -->\n  ```\n  code\nNormal'), '<ul>\n<li><!--\n-->\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n');
+      // Empty first line, 4-space bullet, 5-space code, ordered list, blockquote + #continueList
+      assert.strictEqual(m.parse('-\n  <div>\n  hi\nNormal'), '<ul>\n<li><div>\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('-    <div>\n     hi\nNormal'), '<ul>\n<li><div>\nhi</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('-     <div>\n      hi\nNormal'), '<ul>\n<li><pre><code>&lt;div&gt;\nhi\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('1. <div>\n   hi\nNormal'), '<ol>\n<li><div>\nhi</li>\n</ol>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('> - <!--\n>   hi\n> Normal'), '<blockquote>\n<ul>\n<li><!--\nhi</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> - a\nb\n>   <!--\n>   hi\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}b<!--\nhi</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\nb\n>   <span>\n> c'), `<blockquote>\n<ul>\n<li>a${nl}b<span>\nc</li>\n</ul>\n</blockquote>\n`);
+      // Audit #1: lazy HTML-shaped paragraph line in #continueList must not create fake leaf state hiding subsequent fences/HTML blocks
+      assert.strictEqual(m.parse('> - a\n<span>\n>   ```\n>   x\n>\n>   y\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}<span><pre><code>x\n\ny\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\n  <span>\n>   ```\n>   x\n>\n>   y\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}<span><pre><code>x\n\ny\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\n    <div>\n>   ```\n>   x\n>\n>   y\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}<div><pre><code>x\n\ny\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\n<span>\n>   <!--\n>   x\n>\n>   y\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}<span><!--\nx\n\ny</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\n<span>\n>   <pre>\n>   x\n>\n>   y\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}<span><pre>\nx\n\ny</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - a\n    <!--\n>   ```\n>   x\n>\n>   y\n> Normal'), `<blockquote>\n<ul>\n<li>a${nl}&lt;!--<pre><code>x\n\ny\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
+    }
+
+    // Pedantic mode stays untouched
+    assert.strictEqual(ped.parse('- <!--\n  hi\nNormal'), '<ul>\n<li><!--\nhi\nNormal</li>\n</ul>\n');
+
+    // Custom rules.block.html bypasses stock list HTML tracker cleanly
+    const lx = new Lexer(COMMONMARK);
+    lx.tokenizer.rules = { ...lx.tokenizer.rules, block: { ...lx.tokenizer.rules.block, html: /^CUSTOM_HTML/ } };
+    const toks = lx.lex('- <span>\nNormal');
+    assert.strictEqual(toks.length, 1);
+    assert.strictEqual(toks[0].type, 'list');
+  });
+
+  it('stays strictly linear O(n) on adversarial list HTML block inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['unclosed <!-- with many > lines in list', n => '- <!--\n' + '  a > b\n'.repeat(n) + 'Normal', 4000, 150],
+      ['unclosed <pre> with many > lines in list', n => '- <pre>\n' + '  x > y\n'.repeat(n) + 'Normal', 4000, 150],
+      ['unclosed <div> with many lines in list', n => '- <div>\n' + '  hello\n'.repeat(n) + 'Normal', 4000, 150],
+      ['repeated closed <!-- --> blocks in list', n => '-' + '\n  <!--\n  -->'.repeat(n) + '\nNormal', 2000, 200],
+      ['long unclosed Type 7 attrs line in list', n => '- <span' + ' a="1"'.repeat(n) + '\n  x\nNormal', 4000, 150],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(50));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
