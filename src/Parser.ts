@@ -73,18 +73,14 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    * Static Parse Method
    */
   static parse<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    return options?.renderer
-      ? withSaved(options.renderer, ['options', 'parser'], () => new _Parser<ParserOutput, RendererOutput>(options).parse(tokens))
-      : new _Parser<ParserOutput, RendererOutput>(options).parse(tokens);
+    return withSaved(options?.renderer, ['options', 'parser'], () => new _Parser<ParserOutput, RendererOutput>(options).parse(tokens));
   }
 
   /**
    * Static Parse Inline Method
    */
   static parseInline<ParserOutput = string, RendererOutput = string>(tokens: Token[], options?: MarkedOptions<ParserOutput, RendererOutput>) {
-    return options?.renderer
-      ? withSaved(options.renderer, ['options', 'parser'], () => new _Parser<ParserOutput, RendererOutput>(options).parseInline(tokens))
-      : new _Parser<ParserOutput, RendererOutput>(options).parseInline(tokens);
+    return withSaved(options?.renderer, ['options', 'parser'], () => new _Parser<ParserOutput, RendererOutput>(options).parseInline(tokens));
   }
 
   /**

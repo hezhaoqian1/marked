@@ -3156,3 +3156,67 @@ describe('Round 32: nested containers inside list items lazy-continuation bounda
     }
   });
 });
+
+describe('CommonMark §4.7 multi-line lazy link definitions & pedantic link parity', () => {
+  it('resolves multi-line link reference definitions split by lazy lines inside list items and preserves first-def-wins', () => {
+    for (const opts of [COMMONMARK, DEFAULT_GFM, GFM_BREAKS]) {
+      const m = new Marked(opts);
+      assert.strictEqual(m.parse('- [a]: /u\n"title"\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      assert.strictEqual(m.parse("- [a]: /u\n'title'\n\n[a]"), '<ul>\n<li></li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]: /u\n(title)\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]:\n  /u\n"title"\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]: /u\n"hi\nthere"\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u" title="hi\nthere">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]:\n/u\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a\nb]: /u\n\n[a b]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u">a b</a></p>\n');
+      assert.strictEqual(m.parse('- x\n\n  [a]:\n/u\n\n[a]'), '<ul>\n<li><p>x</p>\n</li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- a\n  - [x]: /u\n"title"\n\n[x]'), '<ul>\n<li>a<ul>\n<li></li>\n</ul>\n</li>\n</ul>\n<p><a href="/u" title="title">x</a></p>\n');
+      assert.strictEqual(m.parse('> - [a]:\n/u\n> - b\n\n[a]'), '<blockquote>\n<ul>\n<li></li>\n<li>b</li>\n</ul>\n</blockquote>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]: /u\n"title"\n\n  bar\n\n[a]'), '<ul>\n<li><p>bar</p>\n</li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]:\n/u\n\n  bar\n\n[a]'), '<ul>\n<li><p>bar</p>\n</li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]:\n/u\n  - b\n\n[a]'), '<ul>\n<li><ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]: /u\n"title"\n  - b\n\n[a]'), '<ul>\n<li><ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]: /u\n"title"\n  # h\n\n[a]'), '<ul>\n<li><h1>h</h1>\n</li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]: /u\n  ---\n\n[a]'), '<ul>\n<li><hr>\n</li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]:\n/u\n  ---\n\n[a]'), '<ul>\n<li><hr>\n</li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      // Blockquote #finishDef preserves paragraph wrapper on trailing text after lazy def
+      assert.strictEqual(m.parse('> [a]: /u\n"title"\nbar\n\n[a]'), '<blockquote>\n<p>bar</p>\n</blockquote>\n<p><a href="/u" title="title">a</a></p>\n');
+      assert.strictEqual(m.parse('> [a]:\n/u\nbar\n\n[a]'), '<blockquote>\n<p>bar</p>\n</blockquote>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- > [a]: /u\n"title"\nbar\n\n[a]'), '<ul>\n<li><blockquote>\n<p>bar</p>\n</blockquote>\n</li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      // Trailing text after lazy def still re-lexes with indented setext underline
+      assert.strictEqual(m.parse('- [a]:\n/u\nfoo\n  ===\n\n[a]'), '<ul>\n<li><h1>foo</h1>\n</li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]: /u\n"title"\nfoo\n  ===\n\n[a]'), '<ul>\n<li><h1>foo</h1>\n</li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n');
+      // First-def-wins must hold even when a later list def shares the exact same href
+      assert.strictEqual(m.parse('[a]: /first\n\n- [a]: /u\n"second"\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/first">a</a></p>\n');
+      assert.strictEqual(m.parse('[a]: /u\n\n- [a]: /u\n"second"\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('[a]: /u\n\n- [a]: /u\n"hi\nthere"\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+      assert.strictEqual(m.parse('- [a]:\n/u\n  [a]: /v\n\n[a]'), '<ul>\n<li></li>\n</ul>\n<p><a href="/u">a</a></p>\n');
+    }
+    // GFM table after lazy def inside list item
+    const gfm = new Marked(DEFAULT_GFM);
+    assert.strictEqual(
+      gfm.parse('- [a]:\n/u\nfoo | bar\n  - | -\n\n[a]'),
+      '<ul>\n<li><table>\n<thead>\n<tr>\n<th>foo</th>\n<th>bar</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p><a href="/u">a</a></p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('- [a]: /u\n"title"\nfoo | bar\n  - | -\n\n[a]'),
+      '<ul>\n<li><table>\n<thead>\n<tr>\n<th>foo</th>\n<th>bar</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p><a href="/u" title="title">a</a></p>\n',
+    );
+    // Astral NCR code points with low 16 bits in 0xd800..0xdfff must decode, not become U+FFFD
+    assert.strictEqual(gfm.parse('&#x1d800; &#x2d800; &#x10d800; &#xd800; &#xdfff;'), '<p>\u{1d800} \u{2d800} \u{10d800} \uFFFD \uFFFD</p>\n');
+  });
+
+  it('preserves pedantic link fast-path parity across escapes, parens, and multiline labels', () => {
+    const ped = new Marked(PEDANTIC);
+    // Pedantic link fast-path edge cases (escaped/balanced parens, trailing backslashes, multiline labels)
+    assert.strictEqual(ped.parse('[a](foo\\))'), '<p>[a](foo))</p>\n');
+    assert.strictEqual(ped.parse('[a](foo\\)bar)'), '<p>[a](foo)bar)</p>\n');
+    assert.strictEqual(ped.parse('[a](foo\\\\)'), '<p><a href="foo%5C">a</a></p>\n');
+    assert.strictEqual(ped.parse('[a](foo\\\\\\))'), '<p>[a](foo\\))</p>\n');
+    assert.strictEqual(ped.parse('[a](foo\\(bar)'), '<p><a href="foo(bar">a</a></p>\n');
+    assert.strictEqual(ped.parse('[a](foo\\\\(bar)'), '<p>[a](foo\\(bar)</p>\n');
+    assert.strictEqual(ped.parse('[a](foo(bar))'), '<p>[a](foo(bar))</p>\n');
+    assert.strictEqual(ped.parse('[a](foo)bar)'), '<p><a href="foo">a</a>bar)</p>\n');
+    assert.strictEqual(ped.parse('[a `]` ](b)'), '<p><a href="b">a <code>]</code> </a></p>\n');
+    assert.strictEqual(ped.parse('[a\nb](c)'), '<p><a href="c">a\nb</a></p>\n');
+  });
+});

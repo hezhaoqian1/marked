@@ -23,7 +23,7 @@ function imageTextTokens(tokens: Token[], literal = false): Token[] {
     const ch = (token as Tokens.Generic).tokens;
     const nCh = ch && (!esc || isAuto) ? imageTextTokens(ch, literal || isAuto) : ch;
     if ((esc && text !== token.text) || nCh !== ch) {
-      next = nCh !== ch ? (esc ? { ...token, text, tokens: nCh } : { ...token, tokens: nCh }) : { ...token, text };
+      next = { ...token, ...(esc ? { text } : {}), ...(nCh !== ch ? { tokens: nCh } : {}) };
     }
     if (next !== token) copy ??= tokens.slice(0, i);
     copy?.push(next);

@@ -1060,6 +1060,61 @@ describe('ReDoS time-complexity regression suite', () => {
         (n) => '> > - a\n' + '> x\n> >   y\n'.repeat(n),
         { sizes: [4000, 8000], maxMs: 80, maxRatio: 2.6 },
       );
+      assertLinearScaling(
+        'blocking1-list-1line-def-table',
+        (n) => '- a\n' + '[k]: /u\n  :---\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'blocking1-bq-list-pipe-def-table',
+        (n) => '> - a\n' + '[k]: /u|b\n>   --- | ---\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'blocking1-list-2line-def-table',
+        (n) => '- a\n' + '[k]:\n/u\n  :---\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'blocking1-bq-list-2line-def-table',
+        (n) => '> - a\n' + '[k]:\n/u\n>   :---\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'blocking2-unclosed-def-label-lazy',
+        (n) => '- [a\n' + 'x\n'.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'blocking2-unclosed-def-label-colon',
+        (n) => '- [a\n' + 'x]:\n'.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'blocking2-bq-unclosed-def-label',
+        (n) => '> - [a\n' + 'x\n>   y\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'blocking2-list-unclosed-def-alternating',
+        (n) => '- [k\n' + 'x\n  a\n'.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit3-f5-pedantic-unclosed-link-newline',
+        (n) => '[a]('.repeat(n) + '\n)',
+        { sizes: [2000, 4000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit3-f5-pedantic-unclosed-link-paren',
+        (n) => '[a]('.repeat(n) + ')',
+        { sizes: [2000, 4000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit3-f5-pedantic-masked-unclosed-link',
+        (n) => '[`]`](' + '[a]('.repeat(n) + ')',
+        { sizes: [2000, 4000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
+      );
     });
   });
 });

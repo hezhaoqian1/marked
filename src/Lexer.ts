@@ -1,4 +1,4 @@
-import { _Tokenizer, execMaskedLink } from './Tokenizer.ts';
+import { _Tokenizer, defLinks, execMaskedLink } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import {
   other,
@@ -173,8 +173,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
      * Anchored once per run by inlineTokens.
      */
     linkParenPossible: boolean;
-    /** Pedantic per-line `)` bounds `[fullSrc, nextParen, lineStart, lineEnd]` for O(n) link scanning. */
-    _p?: [string, number, number, number];
     /** Pre-masked `[fullSrc, maskedSrc, activeSrc]` neutralizing link brackets inside HTML/autolinks/code spans. */
     _h?: [string, string, string];
     /** Unmatched `*`/`_` prefix length safe to emit as literal text on the stock inline path (P0-5). */
@@ -233,18 +231,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Static Lex Method
    */
   static lex<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>): TokensList {
-    return options?.tokenizer
-      ? withSaved(options.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).lex(src))
-      : new _Lexer<ParserOutput, RendererOutput>(options).lex(src);
+    return withSaved(options?.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).lex(src));
   }
 
   /**
    * Static Lex Inline Method
    */
   static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>): Token[] {
-    return options?.tokenizer
-      ? withSaved(options.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src)))
-      : new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src));
+    return withSaved(options?.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src)));
   }
 
   /**
@@ -317,6 +311,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && sameProps(rb as unknown as Record<string, unknown>, b0 as unknown as Record<string, unknown>, BLK_KEYS);
     const stockLheading = t.lheading === p.lheading
       && (rb.lheading === origLheading || rb.lheading === origLheadingGfm);
+    const hasLh = (p: number, re: RegExp) => (nextSetext = nextMatch(SETEXT_RE, fullSrc, p, nextSetext)) < Infinity
+      && (nextBlank = nextMatch(getLhSep(re), fullSrc, p, nextBlank)) >= nextSetext;
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -373,13 +369,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
 
         // def
-        if ((!stockBlock || c0 === 32 || c0 === 91) && (token = t.def(src))) {
+        if (lastToken?.type !== 'text' && (!stockBlock || c0 === 32 || c0 === 91) && (token = t.def(src))) {
           src = src.slice(token.raw.length);
-          if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
-            append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, token.raw);
+          if (lastToken?.type === 'paragraph') {
+            append(lastToken as Tokens.Paragraph, token.raw, token.raw);
           } else {
             // The first definition of a label wins, but a later one still consumes its text
-            this.tokens.links[token.tag] ||= { href: token.href, title: token.title };
+            if (!this.tokens.links[token.tag]) {
+              this.tokens.links[token.tag] = { href: token.href, title: token.title };
+              defLinks.add(token);
+            }
             tokens.push(token);
           }
           continue;
@@ -389,8 +388,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // table (gfm), lheading
       const pos = fullSrc.length - src.length;
       if (token = t.table(src)
-        || ((!stockLheading || ((nextSetext = nextMatch(SETEXT_RE, fullSrc, pos, nextSetext)) < Infinity
-          && (nextBlank = nextMatch(getLhSep(rb.lheading), fullSrc, pos, nextBlank)) >= nextSetext))
+        || ((!stockLheading || hasLh(pos, rb.lheading))
           ? t.lheading(src)
           : undefined)) {
         src = src.slice(token.raw.length);
@@ -415,18 +413,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
           if (pedEnd > pos) {
             let end = pedEnd, q = fullSrc.indexOf('\n', pos) + 1;
-            if (q > 0 && q < end) {
+            while (q > 0 && q < end) {
+              const hit = hasLh(q, origLheading);
+              if (nextSetext === Infinity) break;
               const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
-              while (q > 0 && q < end) {
-                const hit = (nextSetext = nextMatch(SETEXT_RE, fullSrc, q, nextSetext)) < Infinity
-                  && (nextBlank = nextMatch(getLhSep(origLheading), fullSrc, q, nextBlank)) >= nextSetext;
-                if (nextSetext === Infinity) break;
-                if (hit && ((leadRe.lastIndex = q), !leadRe.test(fullSrc))) {
-                  end = q - 1;
-                  break;
-                }
-                q = fullSrc.indexOf('\n', hit ? q : nextBlank) + 1;
+              if (hit && ((leadRe.lastIndex = q), !leadRe.test(fullSrc))) {
+                end = q - 1;
+                break;
               }
+              q = fullSrc.indexOf('\n', hit ? q : nextBlank) + 1;
             }
             const raw = fullSrc.slice(pos, end);
             token = { type: 'paragraph', raw, text: raw, tokens: this.inline(raw) };
@@ -547,9 +542,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const hasBrk = src.includes('[');
     const hm = hasBrk ? scanLinkSpans(src, ri, 0, !ped) : src;
     const maskedSrc = hasDelimiter || maskHook || !stockInline ? this.#maskSrc(src, hm !== src) : src;
-    const prevLP = st.linkParenPossible, prevPL = st._p, prevHM = st._h, prevUW = st._u;
+    const prevLP = st.linkParenPossible, prevHM = st._h, prevUW = st._u;
     st.linkParenPossible = src.includes(')');
-    st._p = ped && st.linkParenPossible ? [src, 0, 0, 0] : undefined;
     st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
     const prevCloser = hasDelimiter ? swapCloserFrame(null, t, maskedSrc) : null;
     try {
@@ -691,7 +685,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // Restore the outer run's flag for the rest of its loop.
       st._u = prevUW;
       st.linkParenPossible = prevLP;
-      st._p = prevPL;
       st._h = prevHM;
     }
   }
