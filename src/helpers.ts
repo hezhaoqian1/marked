@@ -61,7 +61,9 @@ export function cleanUrl(href: string) {
 }
 
 function trimCell(str: string, start: number, end: number, unesc: boolean): string {
-  const s = str.slice(start, end).trim();
+  while (start < end && ' \t'.includes(str[start])) start++;
+  while (end > start && ' \t'.includes(str[end - 1])) end--;
+  const s = str.slice(start, end);
   return unesc ? s.replace(other.slashPipe, '|') : s;
 }
 

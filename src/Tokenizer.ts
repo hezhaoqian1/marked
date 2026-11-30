@@ -1179,7 +1179,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (!cap || !(parsed ??= parseTableHeader(cap[1], cap[2], ro))) return;
 
     const [headers, aligns] = parsed;
-    const rows = cap[3]?.trim() ? cap[3].replace(ro.tableRowBlankLine, '').split('\n') : [];
+    const rows = cap[3] && rtrim(cap[3]) ? cap[3].replace(ro.tableRowBlankLine, '').split('\n') : [];
 
     const align = aligns.map(a =>
       ro.tableAlignRight.test(a)
