@@ -93,14 +93,14 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   table(token: Tokens.Table): RendererOutput {
-    const row = (cells: Tokens.TableCell[]) => {
+    let header = '', body = '';
+    for (const c of token.header) header += this.tablecell(c);
+    header = this.tablerow({ text: header as ParserOutput }) as string;
+    for (const r of token.rows) {
       let s = '';
-      for (const c of cells) s += this.tablecell(c);
-      return this.tablerow({ text: s as ParserOutput });
-    };
-    const header = row(token.header);
-    let body = '';
-    for (const r of token.rows) body += row(r);
+      for (const c of r) s += this.tablecell(c);
+      body += this.tablerow({ text: s as ParserOutput });
+    }
     return `<table>\n<thead>\n${header}</thead>\n${body ? `<tbody>${body}</tbody>` : ''}</table>\n` as RendererOutput;
   }
 

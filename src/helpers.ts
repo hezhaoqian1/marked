@@ -529,21 +529,16 @@ export type BacktickState = [Map<number, number> | null, number];
  * runs stay O(n).
  */
 export function findClosingBackticks(src: string, openPos: number, state: BacktickState): number {
-  const len = src.length;
   let openEnd = openPos + 1;
-  while (openEnd < len && src.charCodeAt(openEnd) === 96) openEnd++;
-  const openLen = openEnd - openPos;
-  const cached = state[0];
+  while (src.charCodeAt(openEnd) === 96) openEnd++;
+  const openLen = openEnd - openPos, cached = state[0];
   if (!cached || openPos < state[1] || (cached.get(openLen) ?? 0) > openPos) {
-    let map: Map<number, number> | null = null, scan = openEnd;
-    while (scan < len) {
-      const tick = src.indexOf('`', scan);
-      if (tick === -1) break;
+    let map: Map<number, number> | null = null, scan = openEnd, tick: number;
+    while ((tick = src.indexOf('`', scan)) !== -1) {
       let end = tick + 1;
-      while (end < len && src.charCodeAt(end) === 96) end++;
-      const runLen = end - tick;
-      if (runLen === openLen) return end;
-      if (!cached) (map ??= new Map()).set(runLen, tick);
+      while (src.charCodeAt(end) === 96) end++;
+      if (end - tick === openLen) return end;
+      if (!cached) (map ??= new Map()).set(end - tick, tick);
       scan = end;
     }
     if (!cached) {
@@ -637,8 +632,7 @@ export function scanLinkSpans(
   return last ? out + src.slice(last) : src;
 }
 
-export function withSaved<T extends object, R>(obj: T | undefined | null, keys: readonly (keyof T)[], fn: () => R): R {
-  if (!obj) return fn();
+export function withSaved<T extends object, R>(obj: T, keys: readonly (keyof T)[], fn: () => R): R {
   const prev: Partial<T> = {};
   for (const k of keys) prev[k] = obj[k];
   try {

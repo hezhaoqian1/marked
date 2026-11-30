@@ -2932,3 +2932,86 @@ describe('CommonMark §4.6 / §5.2 multi-line HTML blocks (Types 1-7) inside lis
     }
   });
 });
+
+describe('GFM §4.10 / CommonMark §5.2 tables inside list items', () => {
+  it('prevents unindented paragraphs from being swallowed into list tables while preserving interruptions, non-table rejections, #continueList, CM/pedantic, and custom rules.block.table', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [gfm, brk]) {
+      const nl = m === brk ? '<br>' : '\n';
+      // Basic GFM tables inside bullet, ordered, tabbed, empty-first, and task-shaped list items
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- a | b\n  - | -\n  1 | 2\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n| 1 | 2 |\nNormal'), `<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>| 1 | 2 |${nl}Normal</p>\n`);
+      assert.strictEqual(m.parse('- a\n  :---\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th align="left">a</th>\n</tr>\n</thead>\n</table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('1. | a | b |\n   | - | - |\n   | 1 | 2 |\nNormal'), '<ol>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ol>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('-\t| a | b |\n\t| - | - |\n\t| 1 | 2 |\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('-\n  | a | b |\n  | - | - |\n  | 1 | 2 |\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- [ ] a | b\n  | - | - |\n  | 1 | 2 |\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>[ ] a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- foo\n  | a | b |\n  | - | - |\n  | 1 | 2 |\nNormal'), '<ul>\n<li>foo<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- foo\n| a | b |\n  | - | - |\n  | 1 | 2 |\nNormal'), '<ul>\n<li>foo<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+
+      // Table interruptions inside list items preserve subsequent block state
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n  > quote\nlazy'), `<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<blockquote>\n<p>quote${nl}lazy</p>\n</blockquote>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n  1. sub\nlazy'), `<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<ol>\n<li>sub${nl}lazy</li>\n</ol>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n  - | -\nlazy'), `<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<ul>\n<li>| -${nl}lazy</li>\n</ul>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n  2. row\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n<tr>\n<td>2. row</td>\n<td></td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n  <span>hi</span>\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n<tr>\n<td><span>hi</span></td>\n<td></td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n  <div>hi</div>\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<div>hi</div></li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n  <!--\n\n  note\n  -->\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<!--\n\nnote\n--></li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n  ```\n\n  code\n  ```\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<pre><code>\ncode\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n      code\nNormal'), '<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\n\n  p1\np2'), `<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<p>p1${nl}p2</p>\n</li>\n</ul>\n`);
+
+      // Non-table headers (4-space code, heading, def, Setext underline, 2. list, intervening lazy/4sp lines) must NOT trigger fake tables
+      assert.strictEqual(m.parse('-     | a | b |\n  | - | - |\npara'), `<ul>\n<li><pre><code>| a | b |\n</code></pre>\n| - | - |${nl}para</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- # a | b\n  - | -\npara'), `<ul>\n<li><h1>a | b</h1>\n<ul>\n<li>| -${nl}para</li>\n</ul>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- [x]: /u|b\n  | - | - |\npara'), `<ul>\n<li>| - | - |${nl}para</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n  ===\n  :---\npara'), `<ul>\n<li><h1>foo</h1>\n:---${nl}para</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- 2. a | b\n  - | -\npara'), `<ul>\n<li><ol start="2">\n<li>a | b</li>\n</ol>\n<ul>\n<li>| -${nl}para</li>\n</ul>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo | bar\nnot-header\n  | - | - |\npara'), `<ul>\n<li>foo | bar${nl}not-header${nl}| - | - |${nl}para</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo | bar\n      x\n  - | -\npara'), `<ul>\n<li>foo | bar${nl}x<ul>\n<li>| -${nl}para</li>\n</ul>\n</li>\n</ul>\n`);
+      assert.strictEqual(m.parse('- foo\n      | a | b |\n  | - | - |\npara'), `<ul>\n<li>foo${nl}| a | b |${nl}| - | - |${nl}para</li>\n</ul>\n`);
+
+      // Blockquote + #continueList interactions (including Fuzz Doc #296 under-indented row regression)
+      assert.strictEqual(m.parse('> - | a | b |\n>   | - | - |\n>   | 1 | 2 |\n> Normal'), '<blockquote>\n<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> - | a | b |\n>   | - | - |\n>   | 1 | 2 |\nNormal'), '<blockquote>\n<ul>\n<li><table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n</blockquote>\n<p>Normal</p>\n');
+      assert.strictEqual(m.parse('> - foo\n| a | b |\n>   | - | - |\n>   | 1 | 2 |\n> Normal'), '<blockquote>\n<ul>\n<li>foo<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> - foo\nbar\n>   | a | b |\n>   | - | - |\n>   | 1 | 2 |\n> Normal'), `<blockquote>\n<ul>\n<li>foo${nl}bar<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p>Normal</p>\n</blockquote>\n`);
+      assert.strictEqual(m.parse('> - [x] title\n>   | a | b |\n>   | - | - |\n>   | 1 | 2 |\n >  | under | indented |'), '<blockquote>\n<ul>\n<li><input checked="" disabled="" type="checkbox"> title<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n<p> | under | indented |</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> - foo\n>   ===\n>   :---\n> para'), `<blockquote>\n<ul>\n<li><h1>foo</h1>\n:---${nl}para</li>\n</ul>\n</blockquote>\n`);
+    }
+
+    // CommonMark (gfm: false) and Pedantic modes do NOT parse GFM tables, so lazy continuation stays intact
+    assert.strictEqual(cm.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\nNormal'), '<ul>\n<li>| a | b |\n| - | - |\n| 1 | 2 |\nNormal</li>\n</ul>\n');
+    assert.strictEqual(ped.parse('- | a | b |\n  | - | - |\n  | 1 | 2 |\nNormal'), '<ul>\n<li>| a | b |\n| - | - |\n| 1 | 2 |\nNormal</li>\n</ul>\n');
+
+    // Custom rules.block.table bypasses stock list table tracker cleanly
+    const lx = new Lexer(DEFAULT_GFM);
+    lx.tokenizer.rules = { ...lx.tokenizer.rules, block: { ...lx.tokenizer.rules.block, table: /^CUSTOM_TABLE/ } };
+    const toks = lx.lex('- | a | b |\n  | - | - |\nNormal');
+    assert.strictEqual(toks.length, 1);
+    assert.strictEqual(toks[0].type, 'list');
+  });
+
+  it('stays strictly linear O(n) on adversarial list table inputs', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const payloads = [
+      ['many GFM table rows in list item', n => '- | a | b |\n  | - | - |\n' + '  | 1 | 2 |\n'.repeat(n) + 'Normal', 4000, 200],
+      ['repeated non-table pipe/colon lines in list item', n => '- ' + 'a | b\n  x : y\n'.repeat(n) + 'Normal', 3000, 200],
+      ['wide single-line table row in list item', n => '- | a | b |\n  | - | - |\n  | ' + 'x'.repeat(n) + ' | y |\nNormal', 50000, 150],
+      ['repeated table-interrupted-by-heading in list item', n => '-' + '\n  | a | b |\n  | - | - |\n  | 1 | 2 |\n  # h'.repeat(n) + '\nNormal', 1000, 250],
+    ];
+    for (const [name, gen, n, maxMs] of payloads) {
+      gfm.parse(gen(50));
+      const t0 = performance.now();
+      gfm.parse(gen(n));
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${name} took ${dt.toFixed(1)}ms at N=${n} (expected linear < ${maxMs}ms)`);
+    }
+  });
+});

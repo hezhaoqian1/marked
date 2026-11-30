@@ -663,7 +663,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         let raw: string;
         const emE = stockInline ? st._e : 0;
         if (emE) {
-          raw = src.slice(0, emE < 0 ? -emE : emE);
+          raw = src.slice(0, Math.abs(emE));
           st._e = 0;
           pushRawText(tokens, raw, st.inRawBlock);
         } else if (stockInline && pos >= trailingWsStart) {
@@ -711,20 +711,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     if (!findLink && blockSkip === origBlockSkip && !/[`<\[]/.test(src)) {
       return src;
     }
-    let htmlHints: HtmlCloserHints | null = null;
-    let masked = '';
-    let last = 0;
-    let match: RegExpExecArray | null;
+    let htmlHints: HtmlCloserHints | null = null, masked = '', last = 0, match: RegExpExecArray | null;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
-      const start = match.index;
-      let end = match.index + match[0].length;
+      const start = match.index, m0 = match[0];
+      let end = start + m0.length;
       if (src[start] === '<') {
         const htmlLen = matchHtmlOrAutolinkLen(src, start, ri, htmlHints ??= [-2, -2, -2, -2]);
         blockSkip.lastIndex = end = start + (htmlLen || 1);
         if (!htmlLen || findLink) continue;
       } else if (findLink) {
-        if (ri.link.test(match[0]) && src[match.index - 1] !== '!') return true;
+        if (ri.link.test(m0) && src[start - 1] !== '!') return true;
         continue;
       }
       masked += src.slice(last, start) + '[' + 'a'.repeat(end - start - 2) + ']';

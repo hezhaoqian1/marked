@@ -425,7 +425,7 @@ function endsListItem(line: string, m: ListMatchers, includeBlockquoteAndBullet:
     || (m[7] ? isHrLine(line, m[6]) : m[5].test(line));
 }
 
-type ListState = [string, boolean, boolean, boolean, string | undefined];
+type ListState = [string, boolean, boolean, boolean, string | undefined, string];
 
 function stepListLeaf(
   leaf: string | undefined,
@@ -433,17 +433,28 @@ function stepListLeaf(
   rules: Rules,
   skip?: boolean,
   blockT7?: boolean,
+  hdr?: string,
 ): string | undefined {
   if (skip) return leaf === '!' ? undefined : leaf;
+  const ro = rules.other, tb = rules.block.table;
   if (leaf && leaf !== '!') {
-    return leaf[0] === '<'
-      ? (line.includes('>') && rules.block.html.exec(leaf + line + '\nx')![0].length < leaf.length + line.length + 2 ? '!' : leaf)
-      : leaf === ' ' ? (isBlankLine(line, rules) ? undefined : leaf) : stepFence(leaf, line, rules.other);
+    if (leaf !== '|') {
+      return leaf[0] === '<'
+        ? (line.includes('>') && rules.block.html.exec(leaf + line + '\nx')![0].length < leaf.length + line.length + 2 ? '!' : leaf)
+        : leaf === ' ' ? (isBlankLine(line, rules) ? undefined : leaf) : stepFence(leaf, line, ro);
+    }
+    if (tb.exec('a|\n-|\n' + line + '\n')![3]) return '|';
   }
-  const f = stepFence(undefined, line, rules.other);
-  if (f || rules.block.html !== origBlockNormal.html || !/^ {0,3}</.test(line)) return f;
-  const s = line + '\nx\n\ny', m = rules.block.html.exec(s);
-  return !m ? undefined : m[0].length < s.length ? (m[0].length <= line.length + 1 ? '!' : (!blockT7 || m[3] ? ' ' : undefined)) : line.trimStart().slice(0, 9) + '\n';
+  const f = stepFence(undefined, line, ro);
+  if (f) return f;
+  if (rules.block.html === origBlockNormal.html && /^ {0,3}</.test(line)) {
+    const s = line + '\nx\n\ny', m = rules.block.html.exec(s);
+    if (m) return m[0].length < s.length ? (m[0].length <= line.length + 1 ? '!' : (!blockT7 || m[3] ? ' ' : undefined)) : line.trimStart().slice(0, 9) + '\n';
+  }
+  if (hdr && tb === origTable && ro.tableDelimiter.test(line)) {
+    const h = tb.exec(hdr + '\n' + line);
+    if (h && parseTableHeader(h[1], h[2], ro) && tb.exec('a|\n-|\n' + hdr + '\n')![3] && !rules.block.def.test(hdr) && !ro.blockquoteListItemStart.test(hdr)) return '|';
+  }
 }
 
 function canLazyContinueList(st: ListState, pedantic: boolean, m: ListMatchers, rules: Rules): boolean {
@@ -494,19 +505,18 @@ function stepListLine(
     lazy = true;
   }
   const blockT7 = !isBlank && !lazy && out.includes('<') && canLazyContinueList(st, pedantic, matchers, rules);
+  st[4] = stepListLeaf(st[4], out, rules, pedantic || lazy, blockT7, !st[4] && !st[1] ? st[5] : '');
   st[0] = !pedantic && lazy ? prevLine : noTabs.slice(indent);
   st[1] = isBlank;
   st[2] = false;
   st[3] = lazy;
-  st[4] = stepListLeaf(st[4], out, rules, pedantic || lazy, blockT7);
+  st[5] = out;
   return out;
 }
 
 function isBqLineInterrupted(line: string, stripDepth: number, rules: Rules, useFastBlockHr: boolean, lazyOnly?: boolean): boolean {
-  if (lazyOnly) return rules.other.blockquoteStart.test(line) || interruptsBlockquoteParagraph(line, rules, useFastBlockHr);
-  return stripDepth > 0
-    && !rules.other.blockquoteStart.test(line)
-    && interruptsBlockquoteParagraph(line, rules, useFastBlockHr);
+  const bq = rules.other.blockquoteStart.test(line);
+  return lazyOnly ? bq || interruptsBlockquoteParagraph(line, rules, useFastBlockHr) : stripDepth > 0 && !bq && interruptsBlockquoteParagraph(line, rules, useFastBlockHr);
 }
 
 /**
@@ -705,9 +715,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   #canContinue(isList?: boolean): boolean {
-    return isList
-      ? this.list === _Tokenizer.prototype.list && this.rules.block.list === origList
-      : this.blockquote === _Tokenizer.prototype.blockquote && this.rules.block.blockquote === origBlockquote;
+    const k = isList ? 'list' : 'blockquote';
+    return this[k] === _Tokenizer.prototype[k] && this.rules.block[k] === (isList ? origList : origBlockquote);
   }
 
   #appendBlockquoteChunk(
@@ -902,11 +911,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
 
       const lastChild = lastItem.tokens.at(-1);
-      const st: ListState = [line, blankLine, singleLine, lineIsLazy, undefined];
+      const st: ListState = [line, blankLine, singleLine, lineIsLazy, undefined, isTextToken(lastChild) ? line : ''];
       if (!lazyOnly && firstIsIndentedOrBlank) {
         const consumedRawLines: string[] = [];
         const dedentedLines: string[] = [];
-        st[4] = stepListLeaf(undefined, line, r, pedantic || lineIsLazy || isTextToken(lastChild));
+        st[4] = !pedantic && !blankLine && lastChild?.type === 'table' && r.block.table === origTable
+          ? '|'
+          : stepListLeaf(undefined, line, r, pedantic || lineIsLazy || isTextToken(lastChild));
         while (hasLine(lines, idx, pull)) {
           const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
           if (isBqLineInterrupted(rawLine, stripDepth, r, useFastBlockHr)) break;
@@ -1074,7 +1085,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
         if (!endEarly && src) {
           const matchers = makeListMatchers(r, indent, pedantic);
-          const st: ListState = [line, blankLine, true, false, stepListLeaf(undefined, itemContents, r, pedantic)];
+          const st: ListState = [line, blankLine, true, false, stepListLeaf(undefined, itemContents, r, pedantic), itemContents];
           while (src) {
             const rawLine = firstLineOf(src), out = stepListLine(rawLine, st, indent, pedantic, matchers, r);
             if (out === null) break;
@@ -1163,13 +1174,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const r = this.rules;
     const cap = r.block.def.exec(src);
     if (cap) {
-      if (!r.other.startAngleBracket.test(cap[2]) && findClosingBracket(cap[2]) !== -1) return;
-      const ap = r.inline.anyPunctuation;
+      const ro = r.other, ap = r.inline.anyPunctuation;
+      if (!ro.startAngleBracket.test(cap[2]) && findClosingBracket(cap[2]) !== -1) return;
       return {
         type: 'def',
         tag: normalizeLabel(cap[1]),
         raw: rtrim(cap[0], '\n'),
-        href: cap[2] ? decodeNumericCharacterReferences(cap[2].replace(r.other.hrefBrackets, '$1'), ap) : '',
+        href: cap[2] ? decodeNumericCharacterReferences(cap[2].replace(ro.hrefBrackets, '$1'), ap) : '',
         title: cap[3] ? decodeNumericCharacterReferences(cap[3].slice(1, -1), ap) : cap[3],
       };
     }
@@ -1247,13 +1258,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   text(src: string): Tokens.Text | undefined {
     const cap = this.rules.block.text.exec(src);
     if (cap) {
+      const ro = this.rules.other;
       let raw = cap[0], text = raw;
       // Indented code cannot interrupt the text, so indented lines continue it
       // up to the next blank line
-      const continuation = this.rules.other.textIndentedContinuation.exec(src.slice(raw.length));
+      const continuation = ro.textIndentedContinuation.exec(src.slice(raw.length));
       if (continuation) {
         raw += continuation[0];
-        text += continuation[0].replace(this.rules.other.codeRemoveIndent, '');
+        text += continuation[0].replace(ro.codeRemoveIndent, '');
       }
       return {
         type: 'text',
@@ -1500,15 +1512,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return makeAutolink(s, s, 'mailto:' + s);
     }
     const bp = ri._backpedal;
-    if (bp === origBackpedal || '' + bp === '' + origBackpedal) {
-      cap[0] = backpedalUrl(cap[0]);
-    } else {
-      let prev;
-      do {
-        prev = cap[0];
-        cap[0] = bp.exec(cap[0])?.[0] ?? '';
-      } while (prev !== cap[0]);
-    }
+    if (bp === origBackpedal || '' + bp === '' + origBackpedal) cap[0] = backpedalUrl(cap[0]);
+    else for (let prev; prev !== cap[0]; cap[0] = bp.exec(prev = cap[0])?.[0] ?? '');
     if (cap[0]) return makeAutolink(cap[0], cap[0], cap[1] === 'www.' ? 'http://' + cap[0] : cap[0]);
   }
 

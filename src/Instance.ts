@@ -87,19 +87,15 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     const walk = (ts: Token[] | TokensList) => pushValues(values, this.walkTokens(ts, callback));
     for (const token of tokens) {
       pushValues(values, callback.call(this, token));
-      if (token.type === 'table') {
-        const t = token as Tokens.Table;
-        for (const c of t.header) walk(c.tokens);
-        for (const r of t.rows) for (const c of r) walk(c.tokens);
-      } else if (token.type === 'list') {
-        walk((token as Tokens.List).items);
-      } else {
-        const g = token as Tokens.Generic, cts = this.defaults.extensions?.childTokens?.[g.type];
-        if (cts) {
-          for (const k of cts) if (g[k]) walk(g[k].flat(Infinity) as Token[]);
-        } else if (g.tokens) {
-          walk(g.tokens);
-        }
+      const t = token as Tokens.Generic, cts = this.defaults.extensions?.childTokens?.[t.type];
+      if (t.type === 'table') {
+        for (const r of [t.header, ...t.rows]) for (const c of r) walk(c.tokens);
+      } else if (t.type === 'list') {
+        walk(t.items);
+      } else if (cts) {
+        for (const k of cts) if (t[k]) walk(t[k].flat(Infinity));
+      } else if (t.tokens) {
+        walk(t.tokens);
       }
     }
     return values;
@@ -131,12 +127,13 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
             extensions.renderers[ext.name] = prev ? wrapFallback(null, ext.renderer as UnknownFunction, prev as UnknownFunction) as typeof prev : ext.renderer;
           }
           if ('tokenizer' in ext) { // Tokenizer Extensions
-            if (ext.level !== 'block' && ext.level !== 'inline') {
+            const lv = ext.level;
+            if (lv !== 'block' && lv !== 'inline') {
               throw new Error("extension level must be 'block' or 'inline'");
             }
-            (extensions[ext.level] ??= []).unshift(ext.tokenizer);
+            (extensions[lv] ??= []).unshift(ext.tokenizer);
             if (ext.start) { // Function to check for start of token
-              (extensions[ext.level === 'block' ? 'startBlock' : 'startInline'] ??= []).push(ext.start);
+              (extensions[lv === 'block' ? 'startBlock' : 'startInline'] ??= []).push(ext.start);
             }
           }
           if ('childTokens' in ext && ext.childTokens) { // Child tokens to be visited by walkTokens
