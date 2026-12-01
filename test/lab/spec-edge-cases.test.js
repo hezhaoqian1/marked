@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { Lexer, Marked, Parser, Renderer, Tokenizer } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Parser, Renderer, TextRenderer, Tokenizer } from '../../lib/marked.esm.js';
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
 const COMMONMARK = { gfm: false, breaks: false, pedantic: false };
@@ -3998,5 +3998,68 @@ describe('Audit remediation #1: prototype snapshots, silent container rewind, an
     assert.strictEqual(sideToksDuring, 2);
     assert.strictEqual(sideBq.tokens.length, 2);
     assert.strictEqual(reentHtml, '<ul>\n<li></li>\n</ul>\n<p><a href="/hijack">x</a></p>\n');
+  });
+});
+
+describe('Audit remediation #2: iterative imageTextTokens and TextRenderer inline parsing', () => {
+  it('renders deeply nested emphasis, strikethrough, codespans, escapes, and autolinks in image alt without stack overflow or token mutation', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+
+    // 10,000 nested * and 5,000 nested ~~ inside image alt
+    assert.strictEqual(
+      gfm.parse('![' + '*'.repeat(10000) + 'a' + '*'.repeat(10000) + '](x)'),
+      '<p><img src="x" alt="a"></p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('![' + '~~a '.repeat(5000) + 'x' + ' a~~'.repeat(5000) + '](x)'),
+      '<p><img src="x" alt="' + 'a '.repeat(5000) + 'x' + ' a'.repeat(5000) + '"></p>\n',
+    );
+
+    // Deeply nested image alt with codespan & autolink preserves escaping and does not mutate input tokens
+    const md = '![' + '*'.repeat(4000) + '`a&b` \\* <https://x.test/?a=1&b=2>' + '*'.repeat(4000) + '](x)';
+    const tokens = gfm.lexer(md);
+    const snap = JSON.stringify(tokens);
+    assert.strictEqual(
+      gfm.parser(tokens),
+      '<p><img src="x" alt="a&amp;b * https://x.test/?a=1&amp;b=2"></p>\n',
+    );
+    assert.strictEqual(JSON.stringify(tokens), snap);
+
+    // Direct TextRenderer on deeply nested inline emphasis
+    const trParser = new Parser(DEFAULT_GFM);
+    const deepInline = gfm.lexer('*'.repeat(10000) + 'z' + '*'.repeat(10000))[0].tokens;
+    assert.strictEqual(trParser.parseInline(deepInline, trParser.textRenderer), 'z');
+
+    // TextRenderer used as main renderer
+    const asMain = new Parser({ ...DEFAULT_GFM, renderer: new TextRenderer() });
+    assert.strictEqual(asMain.parseInline(deepInline), 'z');
+  });
+
+  it('honors TextRenderer.prototype monkey-patching and silent: true container rewind', () => {
+    const origEm = TextRenderer.prototype.em;
+    TextRenderer.prototype.em = function({ tokens }) {
+      return `[${this.parser.parseInline(tokens, this)}]`;
+    };
+    try {
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('![*hi*](x)'), '<p><img src="x" alt="[hi]"></p>\n');
+    } finally {
+      TextRenderer.prototype.em = origEm;
+    }
+
+    const origErr = console.error;
+    const errs = [];
+    console.error = msg => errs.push(msg);
+    try {
+      const p = new Parser({ silent: true });
+      const t = text => ({ type: 'text', raw: text, text });
+      const bad = { type: 'mystery', raw: 'x' };
+      assert.strictEqual(
+        p.parseInline([t('before '), { type: 'em', raw: '', text: '', tokens: [t('in'), bad] }, t(' after')], p.textRenderer),
+        'before  after',
+      );
+      assert.strictEqual(errs.length, 1);
+    } finally {
+      console.error = origErr;
+    }
   });
 });

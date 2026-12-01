@@ -16,26 +16,48 @@ const SOFT_BREAK_RE = /(?<! ) +\n[ \t]*|\n[ \t]+/g;
 // alt-attribute escaping. Copy tokens so rendering the image cannot change
 // the token tree.
 function imageTextTokens(tokens: Token[], mode = 0): Token[] {
-  let copy: Token[] | undefined;
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i], { type } = token;
-    const isAuto = type === 'link' && token.autolink;
-    const esc = type === 'codespan' || type === 'escape' || isAuto || (!!(mode & 1) && type === 'text');
-    let text = esc ? escapeHtmlEntities(token.text, true) : (token as Tokens.Text).text;
-    if (!esc && !mode && type === 'text' && token.raw?.includes('\n')) {
-      const raw = token.raw, dec = raw.includes('&#') && !token.escaped && text !== raw
-        && escapeHtmlEntities(text) === escapeHtmlEntities(decodeNumericCharacterReferences(raw));
-      text = (dec ? raw : text).replace(SOFT_BREAK_RE, '\n');
-      if (dec) text = decodeNumericCharacterReferences(text);
+  let cur = tokens, i = 0, copy: Token[] | undefined;
+  let stack: [Token[], number, number, Token[] | undefined, string | undefined][] | undefined;
+  for (;;) {
+    while (i < cur.length) {
+      const token = cur[i], { type } = token;
+      const isAuto = type === 'link' && token.autolink;
+      const esc = type === 'codespan' || type === 'escape' || isAuto || (!!(mode & 1) && type === 'text');
+      let text = esc ? escapeHtmlEntities(token.text, true) : (token as Tokens.Text).text;
+      if (!esc && !mode && type === 'text' && token.raw?.includes('\n')) {
+        const raw = token.raw, dec = raw.includes('&#') && !token.escaped && text !== raw
+          && escapeHtmlEntities(text) === escapeHtmlEntities(decodeNumericCharacterReferences(raw));
+        text = (dec ? raw : text).replace(SOFT_BREAK_RE, '\n');
+        if (dec) text = decodeNumericCharacterReferences(text);
+      }
+      const ch = (token as Tokens.Generic).tokens;
+      if (ch && (!esc || isAuto)) {
+        (stack ??= []).push([cur, i, mode, copy, text]);
+        cur = ch;
+        i = 0;
+        mode |= +!!isAuto;
+        copy = undefined;
+        continue;
+      }
+      if (text !== (token as Tokens.Text).text) {
+        copy ??= cur.slice(0, i);
+        copy.push({ ...token, text });
+      } else copy?.push(token);
+      i++;
     }
-    const ch = (token as Tokens.Generic).tokens;
-    const nCh = ch && (!esc || isAuto) ? imageTextTokens(ch, mode | +!!isAuto) : ch;
-    if (text !== (token as Tokens.Text).text || nCh !== ch) {
-      copy ??= tokens.slice(0, i);
-      copy.push({ ...token, ...(text !== (token as Tokens.Text).text ? { text } : {}), ...(nCh !== ch ? { tokens: nCh } : {}) });
-    } else copy?.push(token);
+    const res = copy || cur;
+    if (!stack?.length) return res;
+    const [pCur, pi, pMode, pCopy, pText] = stack.pop()!;
+    const pTok = pCur[pi], pCh = (pTok as Tokens.Generic).tokens;
+    cur = pCur;
+    i = pi + 1;
+    mode = pMode;
+    copy = pCopy;
+    if (pText !== (pTok as Tokens.Text).text || res !== pCh) {
+      copy ??= cur.slice(0, pi);
+      copy.push({ ...pTok, ...(pText !== (pTok as Tokens.Text).text ? { text: pText } : {}), ...(res !== pCh ? { tokens: res } : {}) });
+    } else copy?.push(pTok);
   }
-  return copy || tokens;
 }
 
 /**

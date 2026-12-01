@@ -8,7 +8,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 const BUILTIN_BLOCK_TYPES = new Set('space,hr,heading,code,table,blockquote,list,checkbox,html,def,paragraph,text'.split(','));
 
 const BUILTIN_INLINE_TYPES = new Set('escape,html,link,image,checkbox,strong,em,codespan,br,del,text'.split(','));
-const RP = _Renderer.prototype;
+const RP = _Renderer.prototype, TP = _TextRenderer.prototype;
 const ORIG_R: Record<string, unknown> = {
   list: RP.list,
   listitem: RP.listitem,
@@ -16,6 +16,13 @@ const ORIG_R: Record<string, unknown> = {
   em: RP.em,
   strong: RP.strong,
   del: RP.del,
+};
+const ORIG_T: Record<string, unknown> = {
+  em: TP.em,
+  strong: TP.strong,
+  del: TP.del,
+  link: TP.link,
+  image: TP.image,
 };
 
 function parseTokens<P, R>(
@@ -30,8 +37,9 @@ function parseTokens<P, R>(
   if (!rendererExt && tokens.length === 1 && tokens[0].type === 'text') {
     return ('' + renderer.text(tokens[0] as Tokens.Text)) as P;
   }
-  const stockR = renderer === pr
-    && (builtins === BUILTIN_BLOCK_TYPES ? parser.parse === origParse : parser.parseInline === origParseInline);
+  const stockP = builtins === BUILTIN_BLOCK_TYPES ? parser.parse === origParse : parser.parseInline === origParseInline;
+  const stockR = stockP && renderer === pr;
+  const stockT = stockP && builtins === BUILTIN_INLINE_TYPES && (renderer as _TextRenderer<R>).parser === parser;
   let out = '';
   let cur = tokens, idx = 0, frameStart = -1;
   let stack: ([Token[], number, number] | string)[] | undefined;
@@ -70,6 +78,15 @@ function parseTokens<P, R>(
             if (idx < cur.length) st.push([cur, idx, frameStart]);
             st.push(`</${type}>${nl}`);
             cur = (token as Tokens.Blockquote | Tokens.Em | Tokens.Strong | Tokens.Del).tokens;
+            idx = 0;
+            frameStart = out.length;
+            continue;
+          }
+        } else if (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type]) {
+          const ch = (token as Tokens.Generic).tokens;
+          if (ch) {
+            if (idx < cur.length) (stack ??= []).push([cur, idx, frameStart]);
+            cur = ch;
             idx = 0;
             frameStart = out.length;
             continue;
