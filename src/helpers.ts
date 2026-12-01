@@ -1,9 +1,16 @@
 import {
   other,
   origInlineSets,
+  origPunct,
 } from './rules.ts';
 
 const [origInGfm, , , origInPed] = origInlineSets;
+
+export function snapProto(p: object): Record<string, unknown> {
+  const o: Record<string, unknown> = Object.create(null);
+  for (const k of Object.getOwnPropertyNames(p)) o[k] = (p as Record<string, unknown>)[k];
+  return o;
+}
 
 /**
  * Helpers
@@ -286,22 +293,30 @@ let linkTailRe: RegExp | undefined;
 export function scanLinkSpans(
   src: string,
   ri: { code: RegExp; tag: RegExp; autolink: RegExp; link?: RegExp },
-  mode: 0 | 1 | 2,
+  mode: 0 | 1 | 2 | 3,
   skipHtml = true,
 ): string {
-  if (mode === 2 ? !src.includes('\\') : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
-  const stockCode = ri.code === origInGfm.code, doHtml = skipHtml && (mode < 2 || src.includes('<'));
+  if (mode === 3 ? (!src.includes('\\') && !src.includes('``')) : mode === 2 ? !src.includes('\\') : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
+  const stockCode = mode === 3 || ri.code === origInGfm.code, doHtml = mode < 3 && skipHtml && (mode < 2 || src.includes('<'));
   const skipLinkTail = mode < 2 && ri.link === (skipHtml ? origInGfm.link : origInPed.link);
   let bt: BacktickState | null = null, hints: HtmlCloserHints | null = null, out = '', last = 0, depth = 0, lastParen = -2;
   for (let i = 0; i < src.length; i++) {
     const c = src.charCodeAt(i);
     if (c === 92) {
-      const n = src[i + 1];
-      if (mode === 2 && (n === '[' || n === ']')) {
-        out += src.slice(last, i) + n;
-        last = ++i + 1;
+      if (mode === 3) {
+        const cp = src.codePointAt(i + 1);
+        if (cp !== undefined && origPunct.test(String.fromCodePoint(cp))) {
+          const len = cp > 0xffff ? 3 : 2;
+          out += src.slice(last, i) + '+'.repeat(len);
+          last = i + len;
+          i += len - 1;
+        } else i++;
       } else {
-        i++;
+        const n = src[i + 1];
+        if (mode === 2 && (n === '[' || n === ']')) {
+          out += src.slice(last, i) + n;
+          last = ++i + 1;
+        } else i++;
       }
     } else if (skipLinkTail && c === 91) {
       depth++;
@@ -326,11 +341,13 @@ export function scanLinkSpans(
       }
       if (c === 96) while (start < end && src.charCodeAt(start) === 96) start++;
       const maskEnd = end - (start - i);
-      if (mode < 2 && maskEnd > start) {
+      if (mode !== 2 && maskEnd > start) {
         const seg = src.slice(start, maskEnd);
-        const rep = c === 60 && mode
-          ? (seg.search(HTML_LABEL_SPECIAL_RE) >= 0 ? '<' + 'a'.repeat(maskEnd - start - 2) + '>' : seg)
-          : seg.replace(HTML_LABEL_SPECIAL_RE, c === 96 ? 'b' : 'a');
+        const rep = mode === 3
+          ? seg.replace(/`/g, '+')
+          : c === 60 && mode
+            ? (seg.search(HTML_LABEL_SPECIAL_RE) >= 0 ? '<' + 'a'.repeat(maskEnd - start - 2) + '>' : seg)
+            : seg.replace(HTML_LABEL_SPECIAL_RE, c === 96 ? 'b' : 'a');
         if (rep !== seg) {
           out += src.slice(last, start) + rep;
           last = maskEnd;

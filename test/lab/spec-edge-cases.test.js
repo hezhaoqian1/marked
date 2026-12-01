@@ -4336,5 +4336,44 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
     const custom = new Marked(DEFAULT_GFM);
     custom.use({ tokenizer: { emStrong() { return false; } } });
     assert.strictEqual(custom.parse('**hi** *there*'), '<p><strong>hi</strong> <em>there</em></p>\n');
+
+    // Append-only tokens.push() and single tokens.pop() inside ext.inline stay O(n) (no O(N^3)/O(N^2) resync)
+    const pushExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{
+        name: 'pushTok',
+        level: 'inline',
+        start: s => s.indexOf('!'),
+        tokenizer(src, tokens) {
+          if (src[0] === '!') {
+            tokens.push({ type: 'text', raw: '', text: '' });
+            return { type: 'pushTok', raw: '!', text: '!' };
+          }
+        },
+        renderer: () => '!',
+      }],
+    });
+    const tPush = performance.now();
+    assert.strictEqual(pushExt.parse('*a !'.repeat(1200)), '<p>' + '*a !'.repeat(1200) + '</p>\n');
+    assert.ok(performance.now() - tPush < 500, 'expected linear time on 1200 append-only tokens.push() ext calls');
+
+    const popOnceExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{
+        name: 'popOnce',
+        level: 'inline',
+        start: s => s.indexOf('!'),
+        tokenizer(src, tokens) {
+          if (src[0] === '!') {
+            tokens.pop();
+            return { type: 'popOnce', raw: '!', text: '!' };
+          }
+        },
+        renderer: () => '!',
+      }],
+    });
+    const tPop = performance.now();
+    assert.strictEqual(popOnceExt.parse('*a '.repeat(4000) + '!'), '<p>' + '*a '.repeat(3999) + '*!</p>\n');
+    assert.ok(performance.now() - tPop < 500, 'expected linear time on single tokens.pop() after 4000 delims');
   });
 });

@@ -10,6 +10,7 @@ import {
   trimTrailingBlankLines,
   lastCodePoint,
   scanLinkSpans,
+  snapProto,
   withSaved,
   PED_LINK_TAIL_RE,
 } from './helpers.ts';
@@ -539,6 +540,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const ro = this.rules.other;
     while (dedentedLines.length && isBlankLine(dedentedLines.at(-1)!, this.rules)) dedentedLines.pop();
     if (!dedentedLines.length) return false;
+    const lastDedented = dedentedLines.at(-1)!;
     const iq = this.lexer.inlineQueue;
     const toks = lastItem.tokens;
     let lastChild = toks.at(-1);
@@ -561,9 +563,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       } else if (lastChild?.type === 'html' || lastChild?.type === 'code' || lastChild?.type === 'table') {
         const oldChild = toks.pop()!;
         if (oldChild.type === 'table') {
-          const t = oldChild as Tokens.Table, cells = new Set<Token[]>();
-          for (const r of [t.header, ...t.rows]) for (const c of r) cells.add(c.tokens);
-          while (iq.length && cells.has(iq.at(-1)!.tokens)) iq.pop();
+          const t = oldChild as Tokens.Table;
+          let n = t.header.length;
+          for (const r of t.rows) n += r.length;
+          if (n && iq.length >= n && iq[iq.length - n].tokens === t.header[0].tokens
+            && iq.at(-1)!.tokens === (t.rows.at(-1) ?? t.header).at(-1)!.tokens) {
+            iq.length -= n;
+          }
         }
         remainingStr = prependRaw(oldChild.raw);
       } else if (isTextToken(lastChild)) {
@@ -606,7 +612,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const clipped = !!prevChild && !(pc ? pc[1] : prevChild.raw.endsWith('\n'));
       const finish = () => {
         if (prevChildWasParagraph) (prevChild as unknown as Tokens.Paragraph).type = 'paragraph';
-        if (prevChild && toks.at(-1) === prevChild) tailCache.set(prevChild, [dedentedLines.at(-1)!, 0]);
+        if (prevChild && toks.at(-1) === prevChild) tailCache.set(prevChild, [lastDedented, 0]);
 
         if (prevInline && prevChild!.text.length > prevChildTextLen) {
           prevInline.src = prevInlineSrc + prevChild!.text.slice(prevChildTextLen);
@@ -1728,7 +1734,4 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 }
 
-export const origTok: Record<string, unknown> = Object.create(null);
-for (const k of Object.getOwnPropertyNames(_Tokenizer.prototype)) {
-  origTok[k] = (_Tokenizer.prototype as unknown as Record<string, unknown>)[k];
-}
+export const origTok = snapProto(_Tokenizer.prototype);

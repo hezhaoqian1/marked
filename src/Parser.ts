@@ -1,29 +1,16 @@
 import { _Renderer } from './Renderer.ts';
 import { _TextRenderer } from './TextRenderer.ts';
 import { _defaults } from './defaults.ts';
-import { withSaved } from './helpers.ts';
+import { snapProto, withSaved } from './helpers.ts';
 import type { MarkedToken, Token, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
-const BUILTIN_BLOCK_TYPES = new Set('space,hr,heading,code,table,blockquote,list,checkbox,html,def,paragraph,text'.split(','));
-
-const BUILTIN_INLINE_TYPES = new Set('escape,html,link,image,checkbox,strong,em,codespan,br,del,text'.split(','));
-const RP = _Renderer.prototype, TP = _TextRenderer.prototype;
-const ORIG_R: Record<string, unknown> = {
-  list: RP.list,
-  listitem: RP.listitem,
-  blockquote: RP.blockquote,
-  em: RP.em,
-  strong: RP.strong,
-  del: RP.del,
-};
-const ORIG_T: Record<string, unknown> = {
-  em: TP.em,
-  strong: TP.strong,
-  del: TP.del,
-  link: TP.link,
-  image: TP.image,
-};
+const ORIG_R = snapProto(_Renderer.prototype);
+const ORIG_T = snapProto(_TextRenderer.prototype);
+const BUILTIN_INLINE_TYPES = new Set([...Object.keys(ORIG_T), 'escape']);
+BUILTIN_INLINE_TYPES.delete('constructor');
+const BUILTIN_BLOCK_TYPES = new Set(Object.keys(ORIG_R).filter(k =>
+  k !== 'constructor' && k !== 'listitem' && k !== 'tablerow' && k !== 'tablecell' && (k === 'html' || k === 'checkbox' || k === 'text' || !BUILTIN_INLINE_TYPES.has(k))));
 
 function parseTokens<P, R>(
   parser: _Parser<P, R>,
@@ -43,6 +30,14 @@ function parseTokens<P, R>(
   let out = '';
   let cur = tokens, idx = 0, frameStart = -1;
   let stack: ([Token[], number, number] | string)[] | undefined;
+  const pushFrame = (nextCur: Token[], close?: string) => {
+    const st = stack ??= [];
+    if (idx < cur.length) st.push([cur, idx, frameStart]);
+    if (close) st.push(close);
+    cur = nextCur;
+    idx = 0;
+    frameStart = out.length;
+  };
 
   for (;;) {
     while (idx < cur.length) {
@@ -60,6 +55,7 @@ function parseTokens<P, R>(
       if (type === 'text') {
         out += renderer.text(token as Tokens.Text);
       } else if (builtins.has(type)) {
+        const isWrap = type === 'em' || type === 'strong' || type === 'del';
         if (stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type]) {
           if (type === 'list' && pr.listitem === ORIG_R.listitem) {
             const list = token as Tokens.List, tag = list.ordered ? 'ol' : 'ul';
@@ -71,26 +67,16 @@ function parseTokens<P, R>(
             idx = cur.length;
             continue;
           }
-          if (type === 'blockquote' || type === 'em' || type === 'strong' || type === 'del') {
+          if (type === 'blockquote' || isWrap) {
             const nl = type === 'blockquote' ? '\n' : '';
             out += `<${type}>${nl}`;
-            const st = stack ??= [];
-            if (idx < cur.length) st.push([cur, idx, frameStart]);
-            st.push(`</${type}>${nl}`);
-            cur = (token as Tokens.Blockquote | Tokens.Em | Tokens.Strong | Tokens.Del).tokens;
-            idx = 0;
-            frameStart = out.length;
+            pushFrame((token as Tokens.Blockquote).tokens, `</${type}>${nl}`);
             continue;
           }
-        } else if (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type]) {
-          const ch = (token as Tokens.Generic).tokens;
-          if (ch) {
-            if (idx < cur.length) (stack ??= []).push([cur, idx, frameStart]);
-            cur = ch;
-            idx = 0;
-            frameStart = out.length;
-            continue;
-          }
+        } else if (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type]
+          && (isWrap || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens) {
+          pushFrame((token as Tokens.Generic).tokens!);
+          continue;
         }
         const method = type === 'escape' ? 'text' : type;
         out += (renderer[method as keyof _TextRenderer] as (t: MarkedToken) => R)(token);

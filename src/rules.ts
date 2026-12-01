@@ -483,6 +483,7 @@ export const origInlineSets = [
   { ...inlinePedantic },
 ];
 export {
+  _punctuation as origPunct,
   blockquote as origBlockquote,
   hr as origHr,
   list as origList,

@@ -12,6 +12,7 @@ import {
   origLheading,
   origLheadingGfm,
   origPedanticParagraph,
+  origPunct,
 } from './rules.ts';
 import {
   canMatchTagAt,
@@ -28,20 +29,19 @@ import type { BacktickState, HtmlCloserHints } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
-const BLK_KEYS = 'code,fences,heading,hr,blockquote,list,html,def'.split(',');
-const INL_KEYS = 'escape,link,reflink,tag,codespan,br,inlineText,emStrong,del,autolink,url'.split(',');
-const IR_KEYS = 'text,br,tag,code,autolink,blockSkip,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
+const TOK_KEYS = Object.keys(origTok);
+const BLK_KEYS = TOK_KEYS.slice(2, 10);
+const INL_KEYS = TOK_KEYS.slice(14);
 const [origInGfm] = origInlineSets;
-const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]) => keys.every(k => a[k] === b[k]);
+const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys = Object.keys(b)) => keys.every(k => a[k] === b[k]);
 function isStockInlineCore(t: { rules: _Tokenizer['rules'] }): boolean {
   const ri = t.rules.inline as unknown as Record<string, unknown>;
   return sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS)
-    && origInlineSets.some(s => sameProps(ri, s as unknown as Record<string, unknown>, IR_KEYS));
+    && origInlineSets.some(s => sameProps(ri, s as unknown as Record<string, unknown>));
 }
 
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
 const NOT_EMAIL_LOCAL_RE = /[^A-Za-z0-9._+-]/;
-const ESC_OR_TICKS_RE = /\\[\p{P}\p{S}]|`+/gu;
 const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
 const FAST_TEXT_RE = /^(`+|~+|[^`~])[^\\<!\[`*~_]*/;
 const mkMap = (s: string) => {
@@ -57,7 +57,6 @@ const lhSep: (RegExp | undefined)[] = [];
 let pedNoLh: RegExp | undefined;
 let lhLead: RegExp | undefined;
 
-const UNICODE_PUNCT_RE = /[\p{P}\p{S}]/u;
 const PED_OPEN_PUNCT_RE = /[\p{Pi}\p{Ps}"']/u;
 
 /** Tuple `[ch, len, orig, flags(1=open|2=close|4=pedDual), pos, node, prev, next, tok]`. */
@@ -74,7 +73,7 @@ function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: bo
   }
 }
 
-const delimCharClass = (s: string) => (!s || /\s/.test(s) ? 1 : UNICODE_PUNCT_RE.test(s) ? 2 : 0);
+const delimCharClass = (s: string) => (!s || /\s/.test(s) ? 1 : origPunct.test(s) ? 2 : 0);
 const canCloseUrl = (f: number, ch: number, n: number, top?: DelimNode) =>
   f === 2 || (f === 3 && (ch === 126 || !(n % 3) || top?.[0] !== ch || (top[2] + n) % 3));
 
@@ -86,8 +85,7 @@ function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number,
   if (ped) {
     const open = a !== 1 && (ch === 95 ? !!b : (a < 2 || PED_OPEN_PUNCT_RE.test(after) || !!b));
     const close = b !== 1;
-    const dual = close && a !== 1 && !(b === 0 && a === 2);
-    return +open | (+close << 1) | (+dual << 2);
+    return +open | (+close << 1) | (+(close && a !== 1 && !(b === 0 && a === 2)) << 2);
   }
   const gfmStar = gfm && ch === 42;
   const left = a !== 1 && (a < 2 || (gfmStar && after === '~') || !!b);
@@ -98,8 +96,9 @@ function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number,
 }
 
 function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fullSrc: string, ped: boolean): void {
-  const nodes = tokens.slice(tokBase), prev = nodes.map((_, i) => i - 1), next = nodes.map((_, i) => i + 1);
-  next[nodes.length - 1] = -1;
+  const nodes = tokens.slice(tokBase), nLen = nodes.length, prev: number[] = [], next: number[] = [];
+  for (let i = 0; i < nLen; i++) { prev[i] = i - 1; next[i] = i + 1; }
+  next[nLen - 1] = -1;
   let head = 0, ci = 0;
 
   const pushNode = (out: Token[], tok: Token) => {
@@ -113,6 +112,7 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     return n;
   };
   const bottom = new Int32Array(14).fill(-1);
+  const oDualBit = ped ? 4 : 2;
 
   while (ci >= 0) {
     const c = delims[ci];
@@ -124,7 +124,7 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     while (oi >= 0 && delims[oi][4] > stop) {
       const o = delims[oi];
       if ((o[3] & 1) && o[0] === ch
-        && (ch === 126 ? o[2] === cOrig : !(((ped ? (o[3] & 4) : (o[3] & 2)) || cDual) && (cOrig % 3) && !((o[2] + cOrig) % 3)))) {
+        && (ch === 126 ? o[2] === cOrig : !(((o[3] & oDualBit) || cDual) && (cOrig % 3) && !((o[2] + cOrig) % 3)))) {
         break;
       }
       oi = o[6];
@@ -147,11 +147,8 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
       tokens: inner,
     } as Token);
 
-    const trim = (d: DelimNode) => {
-      if (d[1] -= use) (nodes[d[5]] as Tokens.Text).raw = (nodes[d[5]] as Tokens.Text).text = nodes[d[5]].raw.slice(0, d[1]);
-    };
-    trim(o);
-    trim(c);
+    if (o[1] -= use) (nodes[o[5]] as Tokens.Text).raw = (nodes[o[5]] as Tokens.Text).text = nodes[o[5]].raw.slice(0, o[1]);
+    if (c[1] -= use) (nodes[c[5]] as Tokens.Text).raw = (nodes[c[5]] as Tokens.Text).text = nodes[c[5]].raw.slice(0, c[1]);
     c[4] += use;
 
     const L = o[1] ? o[5] : prev[o[5]], R = c[1] ? c[5] : next[c[5]];
@@ -180,44 +177,6 @@ function runExtensions<P, R>(
     const token = fn.call({ lexer }, src, tokens);
     if (token) return token;
   }
-}
-
-/**
- * Linear-time replacement for `anyPunctuationOutsideCode` in `#maskSrc`:
- * matches escaped punctuation and backtick runs left-to-right so escaped
- * backticks never open fake code spans, skips over real code spans (leaving
- * backslashes inside them intact while masking inner backticks with `+`),
- * and masks escaped punctuation outside code spans with `+` of identical length.
- */
-function maskEscapesAndCodeSpans(src: string): string {
-  if (!src.includes('\\') && !src.includes('``')) {
-    return src;
-  }
-  const bt: BacktickState = [null, 0];
-  let out = '';
-  let last = 0;
-  let m: RegExpExecArray | null;
-  ESC_OR_TICKS_RE.lastIndex = 0;
-  while ((m = ESC_OR_TICKS_RE.exec(src))) {
-    const i = m.index;
-    const n = m[0].length;
-    if (m[0].charCodeAt(0) === 92) { // \
-      out += src.slice(last, i) + '+'.repeat(n);
-      last = i + n;
-    } else { // `
-      const closeEnd = findClosingBackticks(src, i, bt);
-      if (closeEnd !== -1) {
-        const openEnd = i + n;
-        const close = closeEnd - n;
-        if (src.indexOf('`', openEnd) < close) {
-          out += src.slice(last, openEnd) + src.slice(openEnd, close).replace(/`/g, '+');
-          last = close;
-        }
-        ESC_OR_TICKS_RE.lastIndex = closeEnd;
-      }
-    }
-  }
-  return last ? out + src.slice(last) : src;
 }
 
 /**
@@ -600,46 +559,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     return tokens;
   }
 
-  #resolveRef(orig: string, scan: string, hasMask: boolean, off: number, match0: string, maxEnd: number): [number, number] | null {
-    let end = match0.length;
-    const isCol = match0.endsWith('[]');
-    let refStart = isCol ? (match0[0] === '!' ? 1 : 0) : match0.lastIndexOf('[');
-    let label = orig.slice(off + refStart + 1, off + end - (isCol ? 3 : 1));
-    if (hasMask && (match0 !== orig.slice(off, off + end) || (refStart <= 1 && orig.charCodeAt(off + end) === 91))) {
-      const cap = execMaskedLink(orig.slice(off), {}, this.tokenizer.rules, !!this.options.pedantic, true, scan.slice(off));
-      if (!cap || cap[0].length > maxEnd) return null;
-      end = cap[0].length;
-      refStart = cap[2] ? end - cap[2].length - 2 : 0;
-      label = cap[2] || cap[1];
-    }
-    return Object.hasOwn(this.tokens.links, normalizeLabel(label)) ? [end, refStart] : null;
-  }
-
-  /**
-   * Does this link text hold a link already? An image does not count: an image
-   * may hold a link, a link may not.
-   */
-  #linkInText(text: string): boolean {
-    if (!text.includes('[')) {
-      return false;
-    }
-
-    const ri = this.tokenizer.rules.inline;
-    const scan = scanLinkSpans(text, ri, 1, !this.options.pedantic);
-    const hasMask = scan !== text;
-    if (this.#maskBlocks(scan, true)) return true;
-
-    ri.reflinkSearch.lastIndex = 0;
-
-    for (const match of scan.matchAll(ri.reflinkSearch)) {
-      const match0 = match[0], res = match0[0] !== '!' ? this.#resolveRef(text, scan, hasMask, match.index, match0, text.length - match.index) : null;
-      // a candidate holding a link is not a link either, so it does not count
-      if (res && !(res[1] > 1 && this.#linkInText(text.slice(match.index + 1, match.index + res[1] - 1)))) return true;
-    }
-
-    return false;
-  }
-
   /**
    * Lexing/Compiling
    */
@@ -690,13 +609,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const trailingWsStart = stockInline && !st._b && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
       let htmlHints: HtmlCloserHints | null = null;
       let btState: BacktickState | null = null;
-      let lastDouble: [number, number, number] | null = null;
+      let lastDouble: Record<number, number> | undefined;
       let delimRunEnd = 0, delimRunFlags = 0;
       let noEmailBefore = 0;
       let lastAt = -2;
       let keepPrevChar = false;
       let prevChar = '';
       let srcLength = Infinity;
+      const addText = (raw: string, esc = false, dec = false, tok?: Tokens.Generic) =>
+        pushRawText(tokens, raw, esc, dec, tok, delims?.at(-1)?.[8]);
       while (src) {
         if (src.length < srcLength) {
           srcLength = src.length;
@@ -718,26 +639,27 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (ext?.inline) {
           const prevLen = tokens.length;
           token = runExtensions(this, ext.inline, src, tokens);
-          if (delims?.length) {
-            const ld = delims.at(-1)!;
-            if (tokens.length !== prevLen || tokens[tokBase + ld[5]] !== ld[8] || ld[8].raw.length !== ld[1]) {
-              let w = 0;
-              for (let i = 0; i < delims.length; i++) {
-                const d = delims[i], slot = tokens.indexOf(d[8], tokBase);
-                if (slot < 0 || d[8].raw.length !== d[1]) continue;
-                d[5] = slot - tokBase;
-                d[6] = w - 1;
-                d[7] = -1;
-                if (w) delims[w - 1][7] = w;
-                delims[w++] = d;
-              }
-              delims.length = w;
-              if (!w) delims = null;
-              if (needOpen) {
-                open.fill(0);
-                openMask = 0;
-                if (delims) for (let i = 0; i < delims.length; i++) trackOpen(delims[i], delims[i - 1]);
-              }
+          const ld = delims?.at(-1);
+          if (ld && ((tokens.length < prevLen) || tokens[tokBase + ld[5]] !== ld[8] || ld[8].raw.length !== ld[1])) {
+            let w = 0, ti = tokBase;
+            for (const d of delims!) {
+              if (d[8].raw.length !== d[1]) continue;
+              let slot = ti;
+              while (slot < tokens.length && tokens[slot] !== d[8]) slot++;
+              if (slot >= tokens.length) continue;
+              ti = slot + 1;
+              d[5] = slot - tokBase;
+              d[6] = w - 1;
+              d[7] = -1;
+              if (w) delims![w - 1][7] = w;
+              delims![w++] = d;
+            }
+            delims!.length = w;
+            if (!w) delims = null;
+            if (needOpen) {
+              open.fill(0);
+              openMask = 0;
+              if (delims) for (let i = 0; i < delims.length; i++) trackOpen(delims[i], delims[i - 1]);
             }
           }
           if (token) {
@@ -747,7 +669,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
         }
 
-        const noMerge = delims?.at(-1)?.[8];
         const firstCode = src.charCodeAt(0);
         if (!stockInline || IS_TOK[firstCode] || (hasHardBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
           if (st._h) st._h[2] = src;
@@ -763,7 +684,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // reflink, nolink
           if (token = t.reflink(src, this.tokens.links)) {
             src = src.slice(token.raw.length);
-            if (token.type === 'text') pushRawText(tokens, token.raw, false, false, token, noMerge);
+            if (token.type === 'text') addText(token.raw, false, false, token);
             else tokens.push(token);
             continue;
           }
@@ -782,19 +703,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               delimRunEnd = pos + n;
               delimRunFlags = flags;
             }
-            if ((flags & 1) && !stockInline && ext?.startInline && n > 1) {
-              const os = firstCode === 42 ? 0 : firstCode === 95 ? 1 : 1 + n;
-              if (!((flags & 2) && open[os])) {
-                const cl = this.#clipExt(src, ext.startInline).length;
-                if (cl < n) {
-                  const di = firstCode === 42 ? 0 : firstCode === 95 ? 1 : 2;
-                  const ld = lastDouble ??= [-2, -2, -2];
-                  if (ld[di] === -2) ld[di] = fullSrc.lastIndexOf(firstCode === 42 ? '**' : firstCode === 95 ? '__' : '~~');
-                  if (ld[di] < pos + n) {
-                    if (firstCode === 126) flags = 0;
-                    n = cl;
-                  }
-                }
+            if ((flags & 1) && !stockInline && ext?.startInline && n > 1
+              && !((flags & 2) && open[firstCode === 42 ? 0 : firstCode === 95 ? 1 : 1 + n])) {
+              const cl = this.#clipExt(src, ext.startInline).length;
+              if (cl < n && ((lastDouble ??= {})[firstCode] ??= fullSrc.lastIndexOf(src[0] + src[0])) < pos + n) {
+                if (firstCode === 126) flags = 0;
+                n = cl;
               }
             }
             if (flags) {
@@ -885,16 +799,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (emE) {
           raw = src.slice(0, emE);
           st._e = 0;
-          pushRawText(tokens, raw, st.inRawBlock, false, undefined, noMerge);
+          addText(raw, st.inRawBlock);
         } else if (stockInline && pos >= trailingWsStart) {
-          pushRawText(tokens, src, st.inRawBlock, false, undefined, noMerge);
+          addText(src, st.inRawBlock);
           break;
         } else if (useFastText) {
           raw = FAST_TEXT_RE.exec(src)![0];
-          pushRawText(tokens, raw, st.inRawBlock, hasEntity, undefined, noMerge);
+          addText(raw, st.inRawBlock, hasEntity);
         } else if (token = t.inlineText(clipSrc)) {
           raw = token.raw;
-          if (token.type === 'text') pushRawText(tokens, token.raw, false, false, token, noMerge);
+          if (token.type === 'text') addText(token.raw, false, false, token);
           else tokens.push(token);
         } else {
           this.#infiniteLoopError(firstCode);
@@ -965,20 +879,34 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       for (const k in links) {
         if (!Object.hasOwn(links, k)) continue;
         const reflinkSearch = ri.reflinkSearch, hasMask = maskedSrc !== src;
-        const maskRefs = (s: string, base: number): string => {
+        const maskRefs = (s: string, base: number, find?: boolean): string => {
+          if (find) {
+            if (!s.includes('[')) return '';
+            if (this.#maskBlocks(s, true)) return '1';
+          }
           let out = '', last = 0, m: RegExpExecArray | null;
           reflinkSearch.lastIndex = 0;
           while ((m = reflinkSearch.exec(s))) {
             const idx = m.index, match0 = m[0], off = base + idx;
-            const res = this.#resolveRef(src, maskedSrc, hasMask, off, match0, s.length - idx);
-            if (!res) continue;
-            const [end, refStart] = res;
-            // CommonMark: "Links may not contain other links, at any level of
-            // nesting." A candidate whose text already holds one never becomes a
-            // link, so flattening the whole span would hide the emphasis that
-            // does still apply inside it. Mask the links it holds instead.
-            // Images are exempt: their text is flattened into an alt attribute.
-            const rep = refStart > 1 && match0[0] !== '!' && this.#linkInText(src.slice(off + 1, off + refStart - 1))
+            if (find && match0[0] === '!') continue;
+            let end = match0.length;
+            const isCol = match0.endsWith('[]');
+            let refStart = isCol ? (match0[0] === '!' ? 1 : 0) : match0.lastIndexOf('[');
+            let label = src.slice(off + refStart + 1, off + end - (isCol ? 3 : 1));
+            if (hasMask && (match0 !== src.slice(off, off + end) || (refStart <= 1 && src.charCodeAt(off + end) === 91))) {
+              const cap = execMaskedLink(src.slice(off), {}, this.tokenizer.rules, !!this.options.pedantic, true, maskedSrc.slice(off));
+              if (!cap || cap[0].length > s.length - idx) continue;
+              end = cap[0].length;
+              refStart = cap[2] ? end - cap[2].length - 2 : 0;
+              label = cap[2] || cap[1];
+            }
+            if (!Object.hasOwn(links, normalizeLabel(label))) continue;
+            if (find) {
+              if (!(refStart > 1 && maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1, true))) return '1';
+              reflinkSearch.lastIndex = idx + match0.length;
+              continue;
+            }
+            const rep = refStart > 1 && match0[0] !== '!' && maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1, true)
               ? '[' + maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1) + '][' + 'a'.repeat(end - refStart - 2) + ']'
               : '[' + 'a'.repeat(end - 2) + ']';
             out += s.slice(last, idx) + rep;
@@ -992,21 +920,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             }
             reflinkSearch.lastIndex = last;
           }
-          return last ? out + s.slice(last) : s;
+          return find ? '' : (last ? out + s.slice(last) : s);
         };
         maskedSrc = maskRefs(maskedSrc, 0);
         break;
       }
     }
 
-    // Mask out escaped characters.
-    // Every mask must keep the length it replaces: emStrong and del line
-    // maskedSrc up with src by slicing from the end. `anyPunctuation` matches
-    // unicode punctuation, so an escaped astral character is 3 code units.
-    // A backslash inside a code span is literal, not an escape. Mask the
-    // backticks inside the span instead, so blockSkip still skips all of it.
     maskedSrc = ri.anyPunctuationOutsideCode === origAnyPunctOutsideCode
-      ? maskEscapesAndCodeSpans(maskedSrc)
+      ? scanLinkSpans(maskedSrc, ri, 3)
       : maskedSrc.replace(ri.anyPunctuationOutsideCode, (match0, code, punct) =>
         punct ? '+'.repeat(match0.length) : code ? code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code : match0);
 
