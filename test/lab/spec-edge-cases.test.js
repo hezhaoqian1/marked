@@ -3440,10 +3440,10 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
     assert.strictEqual(seed[2].type, 'em');
     assert.strictEqual(seed[4].type, 'strong');
 
-    // Pedantic isolation preserves legacy fallback emphasis semantics
+    // Pedantic iterative delimiter stack respects non-opening punct after word char without leaking prior '*' as punct
     assert.strictEqual(
       ped.parse('日本語***``*lit* papa ```val```***'),
-      '<p>日本語**<em>``</em>lit* papa <code>val</code>***</p>\n',
+      '<p>日本語***``<em>lit</em> papa <code>val</code>***</p>\n',
     );
   });
 
@@ -4201,5 +4201,140 @@ describe('Audit remediation #5: iterative nested lazy list lexing', () => {
       gfm.parse('> - a\n> lazy\n>   - b\n>   lazy2'),
       '<blockquote>\n<ul>\n<li>a\nlazy<ul>\n<li>b\nlazy2</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n',
     );
+  });
+});
+
+describe('Audit remediation #6: iterative pedantic and inline-extension emphasis/del via processDelims', () => {
+  it('parses deeply nested pedantic and inline-extension emphasis/strikethrough without stack overflow', () => {
+    const ped = new Marked(PEDANTIC);
+    const ext = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{
+        name: 'noopInline',
+        level: 'inline',
+        start() { return -1; },
+        tokenizer() { return undefined; },
+      }],
+    });
+
+    // 5,000-deep * and _ in pedantic mode (previously crashed with RangeError at N=2000)
+    assert.strictEqual(
+      ped.parse('*'.repeat(5000) + 'a' + '*'.repeat(5000)),
+      '<p>' + '<strong>'.repeat(2500) + 'a' + '</strong>'.repeat(2500) + '</p>\n',
+    );
+    assert.strictEqual(
+      ped.parse('_'.repeat(5000) + 'a' + '_'.repeat(5000)),
+      '<p>' + '<strong>'.repeat(2500) + 'a' + '</strong>'.repeat(2500) + '</p>\n',
+    );
+
+    // 5,000-deep * and 3,000-deep ~~ with active inline extension (previously crashed at N=2000)
+    assert.strictEqual(
+      ext.parse('*'.repeat(5000) + 'a' + '*'.repeat(5000)),
+      '<p>' + '<strong>'.repeat(2500) + 'a' + '</strong>'.repeat(2500) + '</p>\n',
+    );
+    assert.strictEqual(
+      ext.parse('~~a '.repeat(3000) + 'x' + ' a~~'.repeat(3000)),
+      '<p>' + '<del>a '.repeat(3000) + 'x' + ' a</del>'.repeat(3000) + '</p>\n',
+    );
+
+    // GFM URL boundary clipping inside emphasis works even with active inline extensions
+    assert.strictEqual(ext.parse('*https://example.com*'), '<p><em><a href="https://example.com">https://example.com</a></em></p>\n');
+
+    // Pedantic intraword underscore, dual-opener Rule 9/10 & strong_punctuation parity
+    assert.strictEqual(ped.parse('foo_bar_baz'), '<p>foo_bar_baz</p>\n');
+    assert.strictEqual(ped.parse('__foo_bar_baz__'), '<p><strong>foo_bar_baz</strong></p>\n');
+    assert.strictEqual(ped.parse('**a*b**'), '<p><strong>a*b</strong></p>\n');
+    assert.strictEqual(ped.parse('*a**b*'), '<p><em>a**b</em></p>\n');
+    assert.strictEqual(ped.parse('aa**"A"**bb'), '<p>aa<strong>&quot;A&quot;</strong>bb</p>\n');
+    assert.strictEqual(ped.parse('aa**”A”**bb'), '<p>aa**”A”**bb</p>\n');
+
+    // Inline extensions see genuine 'text' tokens (never internal 'delim') and can safely pop tokens
+    const seenTypes = [];
+    const inspectExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{
+        name: 'at',
+        level: 'inline',
+        start: s => s.indexOf('@'),
+        tokenizer(src, tokens) {
+          if (src[0] === '@') {
+            seenTypes.push(...tokens.map(t => t.type));
+            return { type: 'at', raw: '@', text: 'AT' };
+          }
+        },
+        renderer: () => '<at/>',
+      }],
+    });
+    assert.strictEqual(inspectExt.parse('*@*'), '<p><em><at/></em></p>\n');
+    assert.deepStrictEqual(seenTypes, ['text']);
+
+    const popExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{
+        name: 'popPrev',
+        level: 'inline',
+        start: s => s.indexOf('!'),
+        tokenizer(src, tokens) {
+          if (src[0] === '!') {
+            tokens.pop();
+            return { type: 'popPrev', raw: '!', text: 'POP' };
+          }
+        },
+        renderer: () => '<pop/>',
+      }],
+    });
+    assert.strictEqual(popExt.parse('*!*'), '<p><pop/>*</p>\n');
+    assert.strictEqual(popExt.parse('*a!*'), '<p><em><pop/></em></p>\n');
+    assert.strictEqual(popExt.parse('*a!!*'), '<p><em><pop/></em></p>\n');
+
+    // Inline extension startInline hits inside multi-char delimiter runs stay matched without breaking ~~foo~~ / **foo**
+    const subExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{
+        name: 'sub',
+        level: 'inline',
+        start: s => s.indexOf('~'),
+        tokenizer(src) {
+          const m = /^~([^~\s]+)~/.exec(src);
+          if (m) return { type: 'sub', raw: m[0], text: m[1] };
+        },
+        renderer: t => `<sub>${t.text}</sub>`,
+      }],
+    });
+    assert.strictEqual(subExt.parse('~~sub~'), '<p>~<sub>sub</sub></p>\n');
+    assert.strictEqual(subExt.parse('~~foo~~'), '<p><del>foo</del></p>\n');
+    assert.strictEqual(subExt.parse('a~~foo~~b'), '<p>a<del>foo</del>b</p>\n');
+    assert.strictEqual(subExt.parse('a~~sub~'), '<p>a~<sub>sub</sub></p>\n');
+
+    const starExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{
+        name: 'spec',
+        level: 'inline',
+        start: s => s.indexOf('*'),
+        tokenizer(src) {
+          if (src.startsWith('*special*')) return { type: 'spec', raw: '*special*', text: 'SPEC' };
+        },
+        renderer: () => '<spec>SPEC</spec>',
+      }],
+    });
+    assert.strictEqual(starExt.parse('**special*'), '<p>*<spec>SPEC</spec></p>\n');
+    assert.strictEqual(starExt.parse('**special**'), '<p><strong>special</strong></p>\n');
+    assert.strictEqual(starExt.parse('a**foo**b'), '<p>a<strong>foo</strong>b</p>\n');
+    assert.strictEqual(starExt.parse('a**special*'), '<p>a*<spec>SPEC</spec></p>\n');
+
+    // Adversarial start: () => 0 over long unmatched delimiter runs stays linear O(n)
+    const zeroExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{ name: 'zero', level: 'inline', start: () => 0, tokenizer: () => undefined, renderer: () => '' }],
+    });
+    const t0 = performance.now();
+    assert.strictEqual(zeroExt.parse('*'.repeat(10000) + 'a'), '<p>' + '*'.repeat(10000) + 'a</p>\n');
+    assert.ok(performance.now() - t0 < 500, 'expected linear time on 10k unmatched delimiters with start() => 0');
+
+    // Custom rules.inline.emStrongLDelim still falls back to #delimSpan cleanly
+    const custom = new Marked(DEFAULT_GFM);
+    custom.use({ tokenizer: { emStrong() { return false; } } });
+    assert.strictEqual(custom.parse('**hi** *there*'), '<p><strong>hi</strong> <em>there</em></p>\n');
   });
 });
