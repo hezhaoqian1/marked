@@ -105,6 +105,10 @@ export function rtrim(str: string, c = ' \t\n') {
 export function trimTrailingBlankLines(str: string, keep = 1): string {
   let end = str.length, blanks = 0;
   for (;;) {
+    if (end > 0) {
+      const c = str.charCodeAt(end - 1);
+      if (c !== 10 && c !== 32 && c !== 9) break;
+    }
     const nl = end > 0 ? str.lastIndexOf('\n', end - 1) : -1;
     if (rtrim(str.slice(nl + 1, end), ' \t')) break;
     blanks++;
@@ -152,6 +156,7 @@ export function lastCodePoint(str: string, end: number): string {
 }
 
 export function expandTabs(line: string, indent = 0) {
+  if (!line.includes('\t')) return line;
   let col = indent, out = '';
   for (const ch of line) {
     const n = ch === '\t' ? 4 - (col % 4) : 1;

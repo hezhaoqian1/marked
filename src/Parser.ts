@@ -15,37 +15,75 @@ function parseTokens<P, R>(
   renderer: _Renderer<P, R> | _TextRenderer<R>,
   builtins: Set<string>,
 ): P {
-  parser.renderer.parser = parser;
+  const pr = parser.renderer, rp = _Renderer.prototype;
+  pr.parser = parser;
   const rendererExt = parser.options.extensions?.renderers;
   if (!rendererExt && tokens.length === 1 && tokens[0].type === 'text') {
     return ('' + renderer.text(tokens[0] as Tokens.Text)) as P;
   }
+  const stockR = renderer === pr
+    && (builtins === BUILTIN_BLOCK_TYPES ? parser.parse === _Parser.prototype.parse : parser.parseInline === _Parser.prototype.parseInline);
   let out = '';
+  let cur = tokens, idx = 0;
+  let stack: ([Token[], number] | string)[] | undefined;
 
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i] as MarkedToken, { type } = token;
+  for (;;) {
+    while (idx < cur.length) {
+      const token = cur[idx++] as MarkedToken, { type } = token;
 
-    // Run any renderer extensions
-    if (rendererExt && Object.hasOwn(rendererExt, type) && rendererExt[type]) {
-      const ret = rendererExt[type].call({ parser }, token as Tokens.Generic);
-      if (ret !== false || !builtins.has(type)) {
-        out += ret === false ? '' : ret ?? '';
-        continue;
+      // Run any renderer extensions
+      if (rendererExt && Object.hasOwn(rendererExt, type) && rendererExt[type]) {
+        const ret = rendererExt[type].call({ parser }, token as Tokens.Generic);
+        if (ret !== false || !builtins.has(type)) {
+          out += ret === false ? '' : ret ?? '';
+          continue;
+        }
+      }
+
+      if (type === 'text') {
+        out += renderer.text(token as Tokens.Text);
+      } else if (builtins.has(type)) {
+        if (stockR && (pr as unknown as Record<string, unknown>)[type] === (rp as unknown as Record<string, unknown>)[type]) {
+          if (type === 'list' && pr.listitem === rp.listitem) {
+            const list = token as Tokens.List, tag = list.ordered ? 'ol' : 'ul';
+            out += `<${tag}${list.ordered && list.start !== 1 ? ` start="${list.start}"` : ''}>\n`;
+            const st = stack ??= [];
+            if (idx < cur.length) st.push([cur, idx]);
+            st.push(`</${tag}>\n`);
+            for (let j = list.items.length - 1; j >= 0; j--) st.push('</li>\n', [list.items[j].tokens, 0], '<li>');
+            idx = cur.length;
+            continue;
+          }
+          if (type === 'blockquote' || type === 'em' || type === 'strong' || type === 'del') {
+            const nl = type === 'blockquote' ? '\n' : '';
+            out += `<${type}>${nl}`;
+            const st = stack ??= [];
+            if (idx < cur.length) st.push([cur, idx]);
+            st.push(`</${type}>${nl}`);
+            cur = (token as Tokens.Blockquote | Tokens.Em | Tokens.Strong | Tokens.Del).tokens;
+            idx = 0;
+            continue;
+          }
+        }
+        const method = type === 'escape' ? 'text' : type;
+        out += (renderer[method as keyof _TextRenderer] as (t: MarkedToken) => R)(token);
+      } else {
+        const errMsg = 'Token with "' + type + '" type was not found.';
+        if (parser.options.silent) {
+          console.error(errMsg);
+          return '' as P;
+        }
+        throw new Error(errMsg);
       }
     }
 
-    if (type === 'text') {
-      out += renderer.text(token as Tokens.Text);
-    } else if (builtins.has(type)) {
-      const method = type === 'escape' ? 'text' : type;
-      out += (renderer[method as keyof _TextRenderer] as (t: MarkedToken) => R)(token);
+    if (!stack?.length) break;
+    const next = stack.pop()!;
+    if (typeof next === 'string') {
+      out += next;
     } else {
-      const errMsg = 'Token with "' + type + '" type was not found.';
-      if (parser.options.silent) {
-        console.error(errMsg);
-        return '' as P;
-      }
-      throw new Error(errMsg);
+      cur = next[0];
+      idx = next[1];
     }
   }
 

@@ -3528,4 +3528,138 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
     assert.throws(() => withExt.parse('[@@BOOM]()'), /boom/);
     assert.strictEqual(withExt.parse('foo\\\n'), '<p>foo\\</p>\n');
   });
+
+  it('Issue #1471: parses and renders deeply nested lists and inline spans iteratively without breaking extensions', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const ped = new Marked(PEDANTIC);
+
+    // Deeply nested lists (2500 levels; previously RangeError: Maximum call stack size exceeded)
+    const D = 2500;
+    assert.strictEqual(
+      gfm.parse('- '.repeat(D) + 'a'),
+      '<ul>\n<li>'.repeat(D) + 'a' + '</li>\n</ul>\n'.repeat(D),
+    );
+    assert.strictEqual(
+      gfm.parse('- '.repeat(D) + 'a\nb'),
+      '<ul>\n<li>'.repeat(D) + 'a\nb' + '</li>\n</ul>\n'.repeat(D),
+    );
+    assert.strictEqual(
+      gfm.parse('1. '.repeat(D) + 'a'),
+      '<ol>\n<li>'.repeat(D) + 'a' + '</li>\n</ol>\n'.repeat(D),
+    );
+    assert.strictEqual(
+      gfm.parse('- '.repeat(D - 1) + '- [x] a'),
+      '<ul>\n<li>'.repeat(D) + '<input checked="" disabled="" type="checkbox"> a' + '</li>\n</ul>\n'.repeat(D),
+    );
+    assert.strictEqual(
+      ped.parse('- '.repeat(D) + 'a\nb'),
+      '<ul>\n<li>'.repeat(D) + 'a\nb' + '</li>\n</ul>\n'.repeat(D),
+    );
+
+    // Deeply nested emphasis/strong/del rendered iteratively by Parser without stack overflow
+    const E = 3000;
+    assert.strictEqual(
+      gfm.parse('*a '.repeat(E) + 'b' + ' c*'.repeat(E)),
+      '<p>' + '<em>a '.repeat(E) + 'b' + ' c</em>'.repeat(E) + '</p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('**a '.repeat(E) + 'b' + ' c**'.repeat(E)),
+      '<p>' + '<strong>a '.repeat(E) + 'b' + ' c</strong>'.repeat(E) + '</p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('~~a '.repeat(E) + 'b' + ' c~~'.repeat(E)),
+      '<p>' + '<del>a '.repeat(E) + 'b' + ' c</del>'.repeat(E) + '</p>\n',
+    );
+
+    // Audit #6 Finding #1: lazy text appended after nested list's link reference definition trims trailing spaces
+    assert.strictEqual(gfm.parse('- - [k]: /u\nb   '), '<ul>\n<li><ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n');
+    assert.strictEqual(
+      gfm.parse('- - [k]: /u\nb   \n\n[k]'),
+      '<ul>\n<li><ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n<p><a href="/u">k</a></p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('- - > [k]: /u\nb   '),
+      '<ul>\n<li><ul>\n<li><blockquote>\n<p>b</p>\n</blockquote>\n</li>\n</ul>\n</li>\n</ul>\n',
+    );
+
+    // Link definitions inside deferred list items resolve in document order for resumed sibling blocks
+    assert.strictEqual(
+      gfm.parse('- [a]: /1\n- [a]: /2\n\n[a]'),
+      '<ul>\n<li></li>\n<li></li>\n</ul>\n<p><a href="/1">a</a></p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('- - [b]: /nested\n\n[b]'),
+      '<ul>\n<li><ul>\n<li></li>\n</ul>\n</li>\n</ul>\n<p><a href="/nested">b</a></p>\n',
+    );
+
+    // Standalone tokenizer.list() returns fully populated item.tokens synchronously
+    const lx = new Lexer(DEFAULT_GFM);
+    const listTok = lx.tokenizer.list('- a\n  - [x] b');
+    assert.strictEqual(listTok?.type, 'list');
+    assert.strictEqual(listTok.items[0].tokens.length, 2);
+    assert.strictEqual(listTok.items[0].tokens[1].type, 'list');
+    assert.strictEqual(listTok.items[0].tokens[1].items[0].checked, true);
+
+    // Block extension calling stock tokenizer.list() during active blockTokens gets populated item.tokens synchronously
+    const extList = new Marked(DEFAULT_GFM);
+    let innerCount = -1;
+    extList.use({
+      extensions: [{
+        name: 'wrapList',
+        level: 'block',
+        start(s) { return s.indexOf('@@'); },
+        tokenizer(s) {
+          if (s.startsWith('@@\n')) {
+            const sub = this.lexer.tokenizer.list('- x\n  - y');
+            innerCount = sub?.items?.[0]?.tokens?.length ?? 0;
+            return { type: 'wrapList', raw: '@@\n', tokens: sub ? [sub] : [] };
+          }
+        },
+        renderer(t) { return this.parser.parse(t.tokens); },
+      }],
+    });
+    assert.strictEqual(extList.parse('@@\n'), '<ul>\n<li>x<ul>\n<li>y</li>\n</ul>\n</li>\n</ul>\n');
+    assert.strictEqual(innerCount, 2);
+
+    // Exception inside deferred list item restores lexer._bf and state cleanly
+    const boomList = new Marked(DEFAULT_GFM);
+    boomList.use({
+      extensions: [{
+        name: 'boomBlock',
+        level: 'block',
+        start(s) { return s.indexOf('BOOM'); },
+        tokenizer(s) { if (s.startsWith('BOOM')) throw new Error('list-boom'); },
+      }],
+    });
+    assert.throws(() => boomList.parse('- a\n  - BOOM'), /list-boom/);
+    assert.strictEqual(boomList.parse('- ok\n\npara'), '<ul>\n<li>ok</li>\n</ul>\n<p>para</p>\n');
+
+    // Custom Renderer overrides & Parser.parse / parseInline overrides are never bypassed by iterative Parser
+    const customRend = new Marked(DEFAULT_GFM);
+    customRend.use({
+      renderer: {
+        listitem(item) { return `<li class="c">${this.parser.parse(item.tokens)}</li>\n`; },
+        em(tok) { return `<i class="c">${this.parser.parseInline(tok.tokens)}</i>`; },
+        strong(tok) { return `<b class="c">${this.parser.parseInline(tok.tokens)}</b>`; },
+        del(tok) { return `<s class="c">${this.parser.parseInline(tok.tokens)}</s>`; },
+        blockquote(tok) { return `<bq>${this.parser.parse(tok.tokens)}</bq>`; },
+      },
+    });
+    assert.strictEqual(
+      customRend.parse('> - *a* **b** ~~c~~'),
+      '<bq><ul>\n<li class="c"><i class="c">a</i> <b class="c">b</b> <s class="c">c</s></li>\n</ul>\n</bq>',
+    );
+
+    // Custom parser.parse / parser.parseInline spies are invoked for nested containers
+    let parseCalls = 0, inlineCalls = 0;
+    const spiedParser = new Parser(DEFAULT_GFM);
+    const origParse = spiedParser.parse.bind(spiedParser);
+    const origParseInline = spiedParser.parseInline.bind(spiedParser);
+    spiedParser.parse = (toks) => { parseCalls++; return origParse(toks); };
+    spiedParser.parseInline = (toks, r) => { inlineCalls++; return origParseInline(toks, r); };
+    const spiedOut = spiedParser.parse(Lexer.lex('> - *a* **b**', DEFAULT_GFM));
+    assert.strictEqual(spiedOut, '<blockquote>\n<ul>\n<li><em>a</em> <strong>b</strong></li>\n</ul>\n</blockquote>\n');
+    assert.ok(parseCalls >= 3, `expected nested parser.parse calls, got ${parseCalls}`);
+    assert.ok(inlineCalls >= 3, `expected nested parser.parseInline calls, got ${inlineCalls}`);
+  });
 });

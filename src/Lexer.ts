@@ -62,6 +62,9 @@ const UNICODE_PUNCT_RE = /[\p{P}\p{S}]/u;
 /** Tuple `[ch, len, orig, flags(1=open|2=close), pos, node, prev, next]`. */
 type DelimNode = [number, number, number, number, number, number, number, number];
 
+/** Deferred block-lexing frame `[src, tokens, clipped, top, inBq, fullSrc?, nextSetext?, nextBlank?, pedEnd?]` or post-callback. */
+type BlockFrame = [string, Token[], boolean, boolean, boolean, string?, number?, number?, number?] | (() => void);
+
 function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic): void {
   const text = tok ? tok.text : (!escaped && decode ? decodeNumericCharacterReferences(raw) : raw);
   const lastToken = tokens.at(-1);
@@ -242,6 +245,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     _c?: [string, Map<RegExp, [number[], (number[] | undefined)[], RegExp | null]>];
     /** True while lexing a non-pedantic link/image label where trailing hard line breaks are valid. */
     _b?: boolean;
+    /** Internal LIFO staging buffer used by stock container tokenizers to defer child block lexing iteratively. */
+    _bf?: ([string, Token[], boolean, boolean, boolean, string?, number?, number?, number?] | (() => void))[] | null;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -332,34 +337,25 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   blockTokens(src: string, tokens?: Token[], lastParagraphClipped?: boolean): Token[];
   blockTokens(src: string, tokens?: TokensList, lastParagraphClipped?: boolean): TokensList;
   blockTokens(src: string, tokens: Token[] = [], lastParagraphClipped = false) {
+    const st = this.state, outerLastToken = st.lastToken, outerInBq = st.inBlockquote, prevBf = st._bf;
+    try {
+      return this.#blockTokens(src, tokens, lastParagraphClipped);
+    } finally {
+      st._bf = prevBf;
+      st.top = true;
+      st.inBlockquote = outerInBq;
+      st.lastToken = outerLastToken;
+    }
+  }
+
+  #blockTokens(src: string, tokens: Token[], lastParagraphClipped: boolean) {
     this.tokenizer.lexer = this;
-    // list items and block quotes lex their contents with a nested call, so
-    // restore the outer last token when it returns
-    const outerLastToken = this.state.lastToken;
+    const st = this.state;
     const ped = this.options.pedantic;
     if (ped) {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
-
-    const fullSrc = src;
-    let nextSetext = -1;
-    let nextBlank = -1;
-    let pedEnd = -1;
-    let srcLength = Infinity;
-    let lastParagraph: Token | undefined;
-    let lastEndsNl = !lastParagraphClipped && !!tokens.at(-1)?.raw.endsWith('\n');
     const iq = this.inlineQueue;
-    const push = (tok: Tokens.Generic) => {
-      tokens.push(tok);
-      lastEndsNl = tok.raw.endsWith('\n');
-    };
-    const append = (tok: Tokens.Paragraph | Tokens.Text, raw: string, text: string, pop?: boolean) => {
-      tok.raw += (lastEndsNl ? '' : '\n') + raw;
-      tok.text += '\n' + text;
-      if (pop) iq.pop();
-      iq.at(-1)!.src = tok.text;
-      lastEndsNl = raw.endsWith('\n');
-    };
     const ext = this.options.extensions;
     const t = this.tokenizer;
     const p = _Tokenizer.prototype;
@@ -372,178 +368,219 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && sameProps(rb as unknown as Record<string, unknown>, b0 as unknown as Record<string, unknown>, BLK_KEYS);
     const stockLheading = t.lheading === p.lheading
       && (rb.lheading === origLheading || rb.lheading === origLheadingGfm);
-    const hasLh = (p: number, re: RegExp) => {
-      if (nextSetext < p) { SETEXT_RE.lastIndex = p; nextSetext = SETEXT_RE.exec(fullSrc)?.index ?? Infinity; }
+    let frames: BlockFrame[] | undefined;
+    let pending: BlockFrame[] | undefined;
+    const canDeferList = t.list === p.list;
+    let fSrc = src, fToks = tokens, clipped = lastParagraphClipped;
+    let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, lastEndsNl = false;
+    const push = (tok: Tokens.Generic) => {
+      fToks.push(tok);
+      lastEndsNl = tok.raw.endsWith('\n');
+    };
+    const append = (tok: Tokens.Paragraph | Tokens.Text, raw: string, text: string, pop?: boolean) => {
+      tok.raw += (lastEndsNl ? '' : '\n') + raw;
+      tok.text += '\n' + text;
+      if (pop) iq.pop();
+      iq.at(-1)!.src = tok.text;
+      lastEndsNl = raw.endsWith('\n');
+    };
+    const hasLh = (pos0: number, re: RegExp) => {
+      if (nextSetext < pos0) { SETEXT_RE.lastIndex = pos0; nextSetext = SETEXT_RE.exec(fullSrc)?.index ?? Infinity; }
       if (nextSetext === Infinity) return false;
-      if (nextBlank < p) {
+      if (nextBlank < pos0) {
         const sep = lhSep[re === origLheadingGfm ? 1 : 0] ||= new RegExp(
           '[\\r\\u2028\\u2029]|\\n(?=' + re.source.slice(re.source.indexOf('\\n(?!') + 5, re.source.indexOf('))+?)')) + ')',
           'g',
         );
-        sep.lastIndex = p;
+        sep.lastIndex = pos0;
         nextBlank = sep.exec(fullSrc)?.index ?? Infinity;
       }
       return nextBlank >= nextSetext;
     };
-    while (src) {
-      if (src.length < srcLength) {
-        srcLength = src.length;
-      } else {
-        this.#infiniteLoopError(src.charCodeAt(0));
-        break;
-      }
-
-      const lastToken = this.state.lastToken = tokens.at(-1), lt = lastToken?.type;
-      const afterDef = !ped && lt === 'def';
-      let token: Tokens.Generic | undefined;
-
-      if (ext?.block && (token = runExtensions(this, ext.block, src, tokens))) {
-        src = src.slice(token.raw.length);
-        push(token);
-        lastParagraphClipped = false;
-        continue;
-      }
-
-      const c0 = src.charCodeAt(0);
-      if (!stockBlock || IS_BLK[c0]) {
-        if (!stockBlock || c0 <= 32) {
-          // newline
-          if (token = t.space(src)) {
-            src = src.slice(token.raw.length);
-            if (token.raw === '\n' && lastToken) {
-              // if there's a single \n as a spacer, it's terminating the last line,
-              // so move it there so that we don't get unnecessary paragraph tags
-              lastToken.raw += '\n';
-              lastEndsNl = true;
-            } else {
-              tokens.push(token);
-            }
-            continue;
-          }
-
-          // code
-          if (!afterDef && (token = t.code(src))) {
-            src = src.slice(token.raw.length);
-            // An indented code block cannot interrupt a paragraph.
-            if (lt === 'paragraph' || lt === 'text') {
-              append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, ped ? token.text : rtrim(token.text, '\n'));
-            } else {
-              tokens.push(token);
-            }
-            continue;
-          }
-        }
-
-        // fences, heading, hr, blockquote, list, html
-        if (token = t.fences(src) || t.heading(src) || t.hr(src) || t.blockquote(src) || t.list(src) || t.html(src)) {
-          src = src.slice(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-
-        // def
-        const ws = (afterDef && rb.def === b0.def && /^(?: {4}| {0,3}\t)[ \t]*(?=\[)/.exec(src)?.[0]) || '';
-        if (lt !== 'text' && (!stockBlock || c0 === 32 || c0 === 91 || ws) && (token = t.def(src.slice(ws.length)))) {
-          if (ws) token.raw = ws + token.raw;
-          src = src.slice(token.raw.length);
-          if (lt === 'paragraph') {
-            append(lastToken as Tokens.Paragraph, token.raw, token.raw);
-          } else {
-            // The first definition of a label wins, but a later one still consumes its text
-            if (!this.tokens.links[token.tag]) {
-              this.tokens.links[token.tag] = { href: token.href, title: token.title };
-              defLinks.add(token);
-            }
-            tokens.push(token);
-          }
-          continue;
-        }
-      }
-
-      // table (gfm), lheading
-      const pos = fullSrc.length - src.length;
-      if (token = t.table(src)
-        || ((!stockLheading || hasLh(pos, rb.lheading))
-          ? t.lheading(src) || (stockLheading && afterDef ? t.lheading('\0' + src) : undefined)
-          : undefined)) {
-        if (c0 && token.raw[0] === '\0') {
-          token.raw = token.raw.slice(1);
-          token.text = iq.at(-1)!.src = token.text.slice(1).trim();
-        }
-        src = src.slice(token.raw.length);
-        if (!ped && lastParagraphClipped && lt === 'paragraph' && token.type === 'heading'
-          && t.lheading === p.lheading && iq.at(-2)?.tokens === lastToken!.tokens) {
-          append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
-          Object.assign(lastToken!, { type: 'heading', depth: token.depth, text: iq.at(-1)!.src = lastToken!.text.trim() });
+    st._bf = null;
+    for (;;) {
+      let srcLength = Infinity;
+      let lastParagraph: Token | undefined;
+      lastEndsNl = !clipped && !!fToks.at(-1)?.raw.endsWith('\n');
+      while (fSrc) {
+        if (fSrc.length < srcLength) {
+          srcLength = fSrc.length;
         } else {
-          tokens.push(token);
+          this.#infiniteLoopError(fSrc.charCodeAt(0));
+          break;
         }
-        continue;
-      }
 
-      // top-level paragraph
-      // prevent paragraph consuming extensions by clipping 'src' to extension start
-      const cutSrc = this.#clipExt(src, ext?.startBlock);
-      if (this.state.top) {
-        if (ped && stockPara && rb.paragraph === origPedanticParagraph && cutSrc === src) {
-          if (pos >= pedEnd) {
-            const cap = (pedNoLh ??= new RegExp(origPedanticParagraph.source.replace('|' + origLheading.source.slice(1), ''))).exec(src);
-            pedEnd = cap ? pos + cap[0].length : pos;
-          }
-          if (pedEnd > pos) {
-            let end = pedEnd, q = fullSrc.indexOf('\n', pos) + 1;
-            while (q > 0 && q < end) {
-              const hit = hasLh(q, origLheading);
-              if (nextSetext === Infinity) break;
-              const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
-              if (hit && ((leadRe.lastIndex = q), !leadRe.test(fullSrc))) {
-                end = q - 1;
-                break;
+        const lastToken = st.lastToken = fToks.at(-1), lt = lastToken?.type;
+        const afterDef = !ped && lt === 'def';
+        let token: Tokens.Generic | undefined;
+
+        if (ext?.block && (token = runExtensions(this, ext.block, fSrc, fToks))) {
+          fSrc = fSrc.slice(token.raw.length);
+          push(token);
+          clipped = false;
+          continue;
+        }
+
+        const c0 = fSrc.charCodeAt(0);
+        if (!stockBlock || IS_BLK[c0]) {
+          if (!stockBlock || c0 <= 32) {
+            // newline
+            if (token = t.space(fSrc)) {
+              fSrc = fSrc.slice(token.raw.length);
+              if (token.raw === '\n' && lastToken) {
+                // if there's a single \n as a spacer, it's terminating the last line,
+                // so move it there so that we don't get unnecessary paragraph tags
+                lastToken.raw += '\n';
+                lastEndsNl = true;
+              } else {
+                fToks.push(token);
               }
-              q = fullSrc.indexOf('\n', hit ? q : nextBlank) + 1;
+              continue;
             }
-            const raw = fullSrc.slice(pos, end);
-            token = { type: 'paragraph', raw, text: raw, tokens: this.inline(raw) };
+
+            // code
+            if (!afterDef && (token = t.code(fSrc))) {
+              fSrc = fSrc.slice(token.raw.length);
+              // An indented code block cannot interrupt a paragraph.
+              if (lt === 'paragraph' || lt === 'text') {
+                append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, ped ? token.text : rtrim(token.text, '\n'));
+              } else {
+                fToks.push(token);
+              }
+              continue;
+            }
           }
-        } else {
-          token = t.paragraph(cutSrc);
-        }
-      }
-      if (token) {
-        // A table-shaped header rejected by the table tokenizer is still
-        // paragraph continuation, not a new block. Keep custom paragraph
-        // tokenizers' choice to emit separate paragraphs unchanged.
-        if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lt === 'paragraph') {
-          append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
-          lastParagraph = lastToken;
-        } else {
-          push(token);
-          lastParagraph = token;
-        }
-        lastParagraphClipped = cutSrc.length !== src.length;
-        src = src.slice(token.raw.length);
-        continue;
-      }
 
-      // text
-      if (token = t.text(src)) {
-        src = src.slice(token.raw.length);
-        if (lt === 'text') {
-          append(lastToken as Tokens.Text, token.raw, token.text, true);
-        } else {
-          push(token);
-        }
-        continue;
-      }
+          // fences, heading, hr, blockquote, list, html
+          if (token = t.fences(fSrc) || t.heading(fSrc) || t.hr(fSrc) || t.blockquote(fSrc)
+              || (canDeferList ? (st._bf = pending ??= [], token = t.list(fSrc), st._bf = null, token) : t.list(fSrc))
+              || t.html(fSrc)) {
+            fSrc = fSrc.slice(token.raw.length);
+            fToks.push(token);
+            if (pending?.length) {
+              const fs = frames ??= [];
+              if (fSrc) fs.push([fSrc, fToks, false, st.top, st.inBlockquote, fullSrc, nextSetext, nextBlank, pedEnd]);
+              for (let i = 0; i < pending.length; i++) fs.push(pending[i]);
+              pending.length = 0;
+              break;
+            }
+            continue;
+          }
 
-      if (src) {
-        this.#infiniteLoopError(src.charCodeAt(0));
-        break;
+          // def
+          const ws = (afterDef && rb.def === b0.def && /^(?: {4}| {0,3}\t)[ \t]*(?=\[)/.exec(fSrc)?.[0]) || '';
+          if (lt !== 'text' && (!stockBlock || c0 === 32 || c0 === 91 || ws) && (token = t.def(fSrc.slice(ws.length)))) {
+            if (ws) token.raw = ws + token.raw;
+            fSrc = fSrc.slice(token.raw.length);
+            if (lt === 'paragraph') {
+              append(lastToken as Tokens.Paragraph, token.raw, token.raw);
+            } else {
+              // The first definition of a label wins, but a later one still consumes its text
+              if (!this.tokens.links[token.tag]) {
+                this.tokens.links[token.tag] = { href: token.href, title: token.title };
+                defLinks.add(token);
+              }
+              fToks.push(token);
+            }
+            continue;
+          }
+        }
+
+        // table (gfm), lheading
+        const pos = fullSrc.length - fSrc.length;
+        if (token = t.table(fSrc)
+            || ((!stockLheading || hasLh(pos, rb.lheading))
+              ? t.lheading(fSrc) || (stockLheading && afterDef ? t.lheading('\0' + fSrc) : undefined)
+              : undefined)) {
+          if (c0 && token.raw[0] === '\0') {
+            token.raw = token.raw.slice(1);
+            token.text = iq.at(-1)!.src = token.text.slice(1).trim();
+          }
+          fSrc = fSrc.slice(token.raw.length);
+          if (!ped && clipped && lt === 'paragraph' && token.type === 'heading'
+              && t.lheading === p.lheading && iq.at(-2)?.tokens === lastToken!.tokens) {
+            append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
+            Object.assign(lastToken!, { type: 'heading', depth: token.depth, text: iq.at(-1)!.src = lastToken!.text.trim() });
+          } else {
+            fToks.push(token);
+          }
+          continue;
+        }
+
+        // top-level paragraph
+        // prevent paragraph consuming extensions by clipping 'src' to extension start
+        const cutSrc = this.#clipExt(fSrc, ext?.startBlock);
+        if (st.top) {
+          if (ped && stockPara && rb.paragraph === origPedanticParagraph && cutSrc === fSrc) {
+            if (pos >= pedEnd) {
+              const cap = (pedNoLh ??= new RegExp(origPedanticParagraph.source.replace('|' + origLheading.source.slice(1), ''))).exec(fSrc);
+              pedEnd = cap ? pos + cap[0].length : pos;
+            }
+            if (pedEnd > pos) {
+              let end = pedEnd, q = fullSrc.indexOf('\n', pos) + 1;
+              while (q > 0 && q < end) {
+                const hit = hasLh(q, origLheading);
+                if (nextSetext === Infinity) break;
+                const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
+                if (hit && ((leadRe.lastIndex = q), !leadRe.test(fullSrc))) {
+                  end = q - 1;
+                  break;
+                }
+                q = fullSrc.indexOf('\n', hit ? q : nextBlank) + 1;
+              }
+              const raw = fullSrc.slice(pos, end);
+              token = { type: 'paragraph', raw, text: raw, tokens: this.inline(raw) };
+            }
+          } else {
+            token = t.paragraph(cutSrc);
+          }
+        }
+        if (token) {
+          // A table-shaped header rejected by the table tokenizer is still
+          // paragraph continuation, not a new block. Keep custom paragraph
+          // tokenizers' choice to emit separate paragraphs unchanged.
+          if ((clipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lt === 'paragraph') {
+            append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
+            lastParagraph = lastToken;
+          } else {
+            push(token);
+            lastParagraph = token;
+          }
+          clipped = cutSrc.length !== fSrc.length;
+          fSrc = fSrc.slice(token.raw.length);
+          continue;
+        }
+
+        // text
+        if (token = t.text(fSrc)) {
+          fSrc = fSrc.slice(token.raw.length);
+          if (lt === 'text') {
+            append(lastToken as Tokens.Text, token.raw, token.text, true);
+          } else {
+            push(token);
+          }
+          continue;
+        }
+
+        if (fSrc) {
+          this.#infiniteLoopError(fSrc.charCodeAt(0));
+          break;
+        }
       }
+      while (frames?.length && typeof frames.at(-1) === 'function') (frames.pop() as () => void)();
+      if (!frames?.length) break;
+      const next = frames.pop() as Exclude<BlockFrame, () => void>;
+      fSrc = next[0];
+      fToks = next[1];
+      clipped = next[2];
+      st.top = next[3];
+      st.inBlockquote = next[4];
+      const resumed = next[5] !== undefined;
+      fullSrc = resumed ? next[5]! : fSrc;
+      nextSetext = resumed ? next[6]! : -1;
+      nextBlank = resumed ? next[7]! : -1;
+      pedEnd = resumed ? next[8]! : -1;
     }
-
-    this.state.top = true;
-    this.state.lastToken = outerLastToken;
     return tokens;
   }
 

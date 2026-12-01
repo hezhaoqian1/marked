@@ -1330,6 +1330,48 @@ describe('ReDoS time-complexity regression suite', () => {
         (n) => '[' + '  \n'.repeat(n) + ']()',
         { sizes: [2000, 4000], markedInstance: inlineRunner, maxMs: 80, maxRatio: 2.9 },
       );
+      // Issue #1471: deeply nested lists stay O(1) stack and bounded by the Theta(n^2)
+      // per-level AST raw/firstLine lower bound (~4x; previously RangeError stack overflow at n=1600)
+      assertLinearScaling(
+        'issue1471-deep-list-same-line',
+        (n) => '- '.repeat(n) + 'a',
+        { sizes: [1600, 3200], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1471-deep-list-lazy-end',
+        (n) => '- '.repeat(n) + 'a\nb',
+        { sizes: [1600, 3200], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1471-deep-list-ordered',
+        (n) => '1. '.repeat(n) + 'a',
+        { sizes: [1600, 3200], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1471-deep-list-task',
+        (n) => '- '.repeat(n - 1) + '- [x] a',
+        { sizes: [1600, 3200], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1471-deep-list-pedantic',
+        (n) => '- '.repeat(n) + 'a',
+        { sizes: [1600, 3200], options: PEDANTIC, maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1471-deep-list-pedantic-lazy',
+        (n) => '- '.repeat(n) + 'a\nb',
+        { sizes: [1600, 3200], options: PEDANTIC, maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1471-sibling-lists-resumed',
+        (n) => '- a\n\nb\n\n'.repeat(n),
+        { sizes: [1500, 3000], maxMs: 120, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue1471-deep-em-parser',
+        (n) => '*a '.repeat(n) + 'b' + ' c*'.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
     });
   });
 });
