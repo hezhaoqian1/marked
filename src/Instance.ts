@@ -84,10 +84,21 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    */
   walkTokens(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[]) {
     const values: MaybePromise[] = [];
-    const walk = (ts: Token[] | TokensList) => pushValues(values, this.walkTokens(ts, callback));
-    for (const token of tokens) {
+    const custom = this.walkTokens !== origWalkTokens;
+    const stack: [Token[] | TokensList, number][] = [[tokens, 0]];
+    const walk = (ts: Token[] | TokensList) => {
+      if (custom) pushValues(values, this.walkTokens(ts, callback));
+      else stack.push([ts, 0]);
+    };
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top[1] >= top[0].length) {
+        stack.pop();
+        continue;
+      }
+      const token = top[0][top[1]++];
       pushValues(values, callback.call(this, token));
-      const t = token as Tokens.Generic, cts = this.defaults.extensions?.childTokens?.[t.type];
+      const t = token as Tokens.Generic, cts = this.defaults.extensions?.childTokens?.[t.type], base = stack.length;
       if (t.type === 'table') {
         for (const r of [t.header, ...t.rows]) for (const c of r) walk(c.tokens);
       } else if (t.type === 'list') {
@@ -96,6 +107,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         for (const k of cts) if (t[k]) walk(t[k].flat(Infinity));
       } else if (t.tokens) {
         walk(t.tokens);
+      }
+      for (let i = base, j = stack.length - 1; i < j; i++, j--) {
+        const tmp = stack[i];
+        stack[i] = stack[j];
+        stack[j] = tmp;
       }
     }
     return values;
@@ -271,3 +287,5 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     throw e;
   }
 }
+
+const origWalkTokens = Marked.prototype.walkTokens;

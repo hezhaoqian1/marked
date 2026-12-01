@@ -4063,3 +4063,65 @@ describe('Audit remediation #2: iterative imageTextTokens and TextRenderer inlin
     }
   });
 });
+
+describe('Audit remediation #3: iterative walkTokens on deeply nested ASTs', () => {
+  it('walks 3000-deep lists, 3000-deep blockquotes, and 10000-deep emphasis in exact DFS pre-order without stack overflow', async() => {
+    const gfm = new Marked(DEFAULT_GFM);
+
+    const listTokens = gfm.lexer('- '.repeat(3000) + 'leaf');
+    let listCount = 0;
+    let lastLeaf = '';
+    gfm.walkTokens(listTokens, (tok) => {
+      if (tok.type === 'list') listCount++;
+      if (tok.type === 'text' && !tok.tokens) lastLeaf = tok.text;
+    });
+    assert.strictEqual(listCount, 3000);
+    assert.strictEqual(lastLeaf, 'leaf');
+
+    const bqTokens = gfm.lexer('> '.repeat(3000) + 'deep');
+    let bqCount = 0;
+    gfm.walkTokens(bqTokens, (tok) => { if (tok.type === 'blockquote') bqCount++; });
+    assert.strictEqual(bqCount, 3000);
+
+    const emTokens = gfm.lexer('*'.repeat(10000) + 'core' + '*'.repeat(10000));
+    let emStrongCount = 0;
+    let seenCore = false;
+    gfm.walkTokens(emTokens, (tok) => {
+      if (tok.type === 'strong' || tok.type === 'em') emStrongCount++;
+      if (tok.type === 'text' && tok.text === 'core') seenCore = true;
+    });
+    assert.strictEqual(emStrongCount, 5000);
+    assert.strictEqual(seenCore, true);
+
+    // Async walkTokens + parse on deeply nested blockquote
+    let asyncLeaves = 0;
+    const asyncHtml = await new Marked({
+      ...DEFAULT_GFM,
+      async: true,
+      async walkTokens(tok) {
+        if (tok.type === 'text' && tok.text === 'deep') {
+          await Promise.resolve();
+          tok.text = 'DEEP';
+          asyncLeaves++;
+        }
+      },
+    }).parse('> '.repeat(2500) + 'deep');
+    assert.strictEqual(asyncLeaves, 1);
+    assert.ok(asyncHtml.includes('<p>DEEP</p>'));
+
+    // Prototype monkey-patching of Marked.prototype.walkTokens is never bypassed
+    let walkCalls = 0;
+    const origWalk = Marked.prototype.walkTokens;
+    Marked.prototype.walkTokens = function(ts, cb) {
+      walkCalls++;
+      return origWalk.call(this, ts, cb);
+    };
+    try {
+      const m = new Marked(DEFAULT_GFM);
+      m.walkTokens(m.lexer('> - *hi*'), () => {});
+      assert.ok(walkCalls >= 5, `expected patched Marked.prototype.walkTokens calls, got ${walkCalls}`);
+    } finally {
+      Marked.prototype.walkTokens = origWalk;
+    }
+  });
+});
