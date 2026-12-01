@@ -23,19 +23,17 @@ function parseTokens<P, R>(
   let out = '';
 
   for (let i = 0; i < tokens.length; i++) {
-    const anyToken = tokens[i];
-    const type = anyToken.type;
+    const token = tokens[i] as MarkedToken, { type } = token;
 
     // Run any renderer extensions
     if (rendererExt && Object.hasOwn(rendererExt, type) && rendererExt[type]) {
-      const ret = rendererExt[type].call({ parser }, anyToken as Tokens.Generic);
+      const ret = rendererExt[type].call({ parser }, token as Tokens.Generic);
       if (ret !== false || !builtins.has(type)) {
         out += ret === false ? '' : ret ?? '';
         continue;
       }
     }
 
-    const token = anyToken as MarkedToken;
     if (type === 'text') {
       out += renderer.text(token as Tokens.Text);
     } else if (builtins.has(type)) {

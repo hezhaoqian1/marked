@@ -266,7 +266,7 @@ export function scanDelimClose(
   const windowStart = srcStart + lLength;
   if (lastCloser < windowStart) return;
 
-  const isDel = slot === 2;
+  const isDel = slot === 2, code = DELIMS.charCodeAt(slot);
   const builtIn = isDel || srcStart < 0 ? undefined : getBuiltInEmStrongRegs(endReg, slot);
   const scanReg = isDel
     ? (srcStart >= 0 && endReg === origInGfm.delRDelim && lLength <= 2 ? endReg : undefined)
@@ -310,7 +310,7 @@ export function scanDelimClose(
       const classId = isDel ? lLength - 1 : (rem ? (rem << 1) | (openerCanClose ? 1 : 0) : 0);
       const maxClose = getMaxCloseable(index, classId, isDel)[k];
       if (lLength > maxClose) {
-        if (!isDel) setEmSkip(state, maskedSrc, srcStart, lLength, DELIMS.charCodeAt(slot), lLength - (pedantic ? getMaxCloseable(index, 0)[k] : maxClose));
+        if (!isDel) setEmSkip(state, maskedSrc, srcStart, lLength, code, lLength - (pedantic ? getMaxCloseable(index, 0)[k] : maxClose));
         return;
       }
       delimTotal = minDelim = lLength;
@@ -354,7 +354,7 @@ export function scanDelimClose(
     }
     if (midOpen && delimTotal - rLength < lLength) {
       if (rLength % 3 !== rem) {
-        if (!pedantic) setEmSkip(state, maskedSrc, srcStart, lLength, DELIMS.charCodeAt(slot), minDelim);
+        if (!pedantic) setEmSkip(state, maskedSrc, srcStart, lLength, code, minDelim);
         return;
       }
       midOpen = 0;

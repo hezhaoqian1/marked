@@ -61,11 +61,6 @@ const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
 const lhSep: (RegExp | undefined)[] = [];
 let pedNoLh: RegExp | undefined;
 let lhLead: RegExp | undefined;
-function nextMatch(re: RegExp, s: string, p: number, c: number): number {
-  if (c >= p) return c;
-  re.lastIndex = p;
-  return re.exec(s)?.index ?? Infinity;
-}
 
 function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic): void {
   const text = tok ? tok.text : (!escaped && decode ? decodeNumericCharacterReferences(raw) : raw);
@@ -284,12 +279,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const stockLheading = t.lheading === p.lheading
       && (rb.lheading === origLheading || rb.lheading === origLheadingGfm);
     const hasLh = (p: number, re: RegExp) => {
-      nextSetext = nextMatch(SETEXT_RE, fullSrc, p, nextSetext);
+      if (nextSetext < p) { SETEXT_RE.lastIndex = p; nextSetext = SETEXT_RE.exec(fullSrc)?.index ?? Infinity; }
       if (nextSetext === Infinity) return false;
-      nextBlank = nextMatch(lhSep[re === origLheadingGfm ? 1 : 0] ||= new RegExp(
-        '[\\r\\u2028\\u2029]|\\n(?=' + re.source.slice(re.source.indexOf('\\n(?!') + 5, re.source.indexOf('))+?)')) + ')',
-        'g',
-      ), fullSrc, p, nextBlank);
+      if (nextBlank < p) {
+        const sep = lhSep[re === origLheadingGfm ? 1 : 0] ||= new RegExp(
+          '[\\r\\u2028\\u2029]|\\n(?=' + re.source.slice(re.source.indexOf('\\n(?!') + 5, re.source.indexOf('))+?)')) + ')',
+          'g',
+        );
+        sep.lastIndex = p;
+        nextBlank = sep.exec(fullSrc)?.index ?? Infinity;
+      }
       return nextBlank >= nextSetext;
     };
     while (src) {
@@ -532,12 +531,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const prevCloser = hasDelimiter ? swapCloserFrame(null, t, maskedSrc) : null;
     try {
       const fullSrc = src;
-      const lastCode = fullSrc.charCodeAt(fullSrc.length - 1);
-      const trailingWsStart = stockInline
-        && (lastCode <= 32 || lastCode >= 0xa0)
-        && fullSrc.includes('\n')
-        ? fullSrc.trimEnd().length
-        : fullSrc.length;
+      const trailingWsStart = stockInline && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
       let htmlHints: HtmlCloserHints | null = null;
       let btState: BacktickState | null = null;
       let noEmailBefore = 0;

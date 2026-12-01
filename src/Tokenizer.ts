@@ -241,10 +241,8 @@ function lastLineOf(str: string): string {
  * `/^ {0,maxSpaces}((?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/`.
  */
 function isHrLine(str: string, maxSpaces: number): boolean {
-  const end = rtrim(str).length;
-  if (end < 3) return false;
-  const hr = str.charCodeAt(end - 1);
-  if (hr !== 45 && hr !== 95 && hr !== 42) return false;
+  const end = rtrim(str).length, hr = str.charCodeAt(end - 1);
+  if (end < 3 || (hr !== 45 && hr !== 95 && hr !== 42)) return false;
   let i = 0, count = 0;
   while (i < maxSpaces && str.charCodeAt(i) === 32) i++;
   if (str.charCodeAt(i) !== hr) return false;
