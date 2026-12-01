@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { Lexer, Marked, Parser, Tokenizer } from '../../lib/marked.esm.js';
+import { Lexer, Marked, Parser, Renderer, Tokenizer } from '../../lib/marked.esm.js';
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
 const COMMONMARK = { gfm: false, breaks: false, pedantic: false };
@@ -3795,5 +3795,208 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
     spiedLex.blockTokens = (s, toks, c) => { btCalls++; return origBt(s, toks, c); };
     spiedLex.lex('> > - a');
     assert.ok(btCalls >= 4, `expected recursive blockTokens calls when overridden, got ${btCalls}`);
+  });
+});
+
+describe('Audit remediation #1: prototype snapshots, silent container rewind, and clean lexer deferral', () => {
+  it('honors prototype monkey-patching on Renderer, Parser, Lexer, and Tokenizer', () => {
+    const patch = (proto, key, fn, run) => {
+      const orig = proto[key];
+      proto[key] = fn;
+      try {
+        run(orig);
+      } finally {
+        proto[key] = orig;
+      }
+    };
+
+    patch(Renderer.prototype, 'em', function({ tokens }) {
+      return `<i>${this.parser.parseInline(tokens)}</i>`;
+    }, () => {
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('*hi*'), '<p><i>hi</i></p>\n');
+    });
+
+    patch(Renderer.prototype, 'blockquote', function({ tokens }) {
+      return `<q>${this.parser.parse(tokens)}</q>`;
+    }, () => {
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('> hi'), '<q><p>hi</p>\n</q>');
+    });
+
+    patch(Renderer.prototype, 'list', function(tok) {
+      return `<ul class="patched">${tok.items.map(i => this.listitem(i)).join('')}</ul>`;
+    }, () => {
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('- a'), '<ul class="patched"><li>a</li>\n</ul>');
+    });
+
+    patch(Renderer.prototype, 'listitem', function(item) {
+      return `<li class="p">${this.parser.parse(item.tokens)}</li>`;
+    }, () => {
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('- a'), '<ul>\n<li class="p">a</li></ul>\n');
+    });
+
+    let parseCalls = 0;
+    let origParseRef;
+    patch(Parser.prototype, 'parse', function(tokens) {
+      parseCalls++;
+      return origParseRef.call(this, tokens);
+    }, (orig) => {
+      origParseRef = orig;
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('> > a'), '<blockquote>\n<blockquote>\n<p>a</p>\n</blockquote>\n</blockquote>\n');
+      assert.ok(parseCalls >= 3, `expected patched Parser.prototype.parse calls, got ${parseCalls}`);
+    });
+
+    let parseInlineCalls = 0;
+    let origParseInlineRef;
+    patch(Parser.prototype, 'parseInline', function(tokens, renderer) {
+      parseInlineCalls++;
+      return origParseInlineRef.call(this, tokens, renderer);
+    }, (orig) => {
+      origParseInlineRef = orig;
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('***a***'), '<p><em><strong>a</strong></em></p>\n');
+      assert.ok(parseInlineCalls >= 3, `expected patched Parser.prototype.parseInline calls, got ${parseInlineCalls}`);
+    });
+
+    let btCalls = 0;
+    let origBtRef;
+    patch(Lexer.prototype, 'blockTokens', function(src, tokens, clipped) {
+      btCalls++;
+      return origBtRef.call(this, src, tokens, clipped);
+    }, (orig) => {
+      origBtRef = orig;
+      new Lexer(DEFAULT_GFM).lex('> - a');
+      assert.ok(btCalls >= 3, `expected patched Lexer.prototype.blockTokens calls, got ${btCalls}`);
+    });
+
+    let listCalls = 0;
+    let origListRef;
+    patch(Tokenizer.prototype, 'list', function(src) {
+      listCalls++;
+      return origListRef.call(this, src);
+    }, (orig) => {
+      origListRef = orig;
+      assert.strictEqual(new Marked(DEFAULT_GFM).parse('- a\n  - b'), '<ul>\n<li>a<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n');
+      assert.ok(listCalls >= 2, `expected patched Tokenizer.prototype.list calls, got ${listCalls}`);
+    });
+  });
+
+  it('preserves outer siblings under options.silent: true when unknown tokens occur inside containers', () => {
+    const origErr = console.error;
+    const errs = [];
+    console.error = msg => errs.push(msg);
+    try {
+      const p = text => ({ type: 'paragraph', raw: text, text, tokens: [{ type: 'text', raw: text, text }] });
+      const t = text => ({ type: 'text', raw: text, text });
+      const bad = { type: 'mystery', raw: 'x' };
+
+      // Top-level unknown token returns ''
+      assert.strictEqual(Parser.parse([p('before'), bad, p('after')], { silent: true }), '');
+
+      // Unknown token inside blockquote rewinds only that blockquote's body
+      assert.strictEqual(
+        Parser.parse([p('before'), { type: 'blockquote', raw: '', text: '', tokens: [p('ok'), bad, p('skip')] }, p('after')], { silent: true }),
+        '<p>before</p>\n<blockquote>\n</blockquote>\n<p>after</p>\n',
+      );
+
+      // Nested blockquotes: inner error preserves outer content, outer later error rewinds outer
+      assert.strictEqual(
+        Parser.parse([
+          { type: 'blockquote', raw: '', text: '', tokens: [p('a'), { type: 'blockquote', raw: '', text: '', tokens: [p('b'), bad] }, p('c')] },
+        ], { silent: true }),
+        '<blockquote>\n<p>a</p>\n<blockquote>\n</blockquote>\n<p>c</p>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        Parser.parse([
+          { type: 'blockquote', raw: '', text: '', tokens: [p('a'), { type: 'blockquote', raw: '', text: '', tokens: [p('b'), bad] }, bad] },
+          p('tail'),
+        ], { silent: true }),
+        '<blockquote>\n</blockquote>\n<p>tail</p>\n',
+      );
+
+      // Unknown token inside one list item preserves sibling items and outer blocks
+      assert.strictEqual(
+        Parser.parse([
+          p('before'),
+          {
+            type: 'list',
+            raw: '',
+            ordered: false,
+            start: '',
+            loose: false,
+            items: [
+              { type: 'list_item', raw: '', task: false, loose: false, text: '', tokens: [p('ok'), bad] },
+              { type: 'list_item', raw: '', task: false, loose: false, text: '', tokens: [p('item2')] },
+            ],
+          },
+          p('after'),
+        ], { silent: true }),
+        '<p>before</p>\n<ul>\n<li></li>\n<li><p>item2</p>\n</li>\n</ul>\n<p>after</p>\n',
+      );
+
+      // Unknown token inside inline em/strong/del preserves outer inline siblings
+      assert.strictEqual(
+        Parser.parseInline([t('a '), { type: 'em', raw: '', text: '', tokens: [t('in'), bad] }, t(' b')], { silent: true }),
+        'a <em></em> b',
+      );
+      assert.strictEqual(
+        Parser.parseInline([
+          t('a '),
+          { type: 'strong', raw: '', text: '', tokens: [t('x'), { type: 'del', raw: '', text: '', tokens: [bad] }, t('y')] },
+          t(' b'),
+        ], { silent: true }),
+        'a <strong>x<del></del>y</strong> b',
+      );
+      assert.ok(errs.length >= 7);
+    } finally {
+      console.error = origErr;
+    }
+  });
+
+  it('does not leak _bf on lexer.state or expose half-built outer containers to inner block extensions', () => {
+    const lx = new Lexer(DEFAULT_GFM);
+    assert.strictEqual('_bf' in lx.state, false);
+
+    const seen = [];
+    const m = new Marked(DEFAULT_GFM);
+    m.use({
+      extensions: [{
+        name: 'probe',
+        level: 'block',
+        start(s) { return s.indexOf('PROBE'); },
+        tokenizer(s) {
+          if (s.startsWith('PROBE')) {
+            seen.push({ len: this.lexer.tokens.length, hasBf: '_bf' in this.lexer.state });
+            return { type: 'probe', raw: 'PROBE', text: 'PROBE' };
+          }
+        },
+        renderer() { return '<p>PROBED</p>\n'; },
+      }],
+    });
+    assert.strictEqual(m.parse('> PROBE\nlazy\n'), '<blockquote>\n<p>PROBED</p>\n<p>lazy</p>\n</blockquote>\n');
+    assert.strictEqual(m.parse('- PROBE\n'), '<ul>\n<li><p>PROBED</p>\n</li>\n</ul>\n');
+    assert.deepStrictEqual(seen, [
+      { len: 0, hasBf: false },
+      { len: 0, hasBf: false },
+    ]);
+
+    // Custom tokenizer.def called inside a lazy list item does not hijack list's deferral slot
+    let ran = 0;
+    let sideToksDuring = -1;
+    let sideBq;
+    const defReent = new Marked(DEFAULT_GFM);
+    defReent.use({
+      tokenizer: {
+        def(src) {
+          if (src.includes('/b') && !ran++) {
+            sideBq = this.blockquote('> [x]: /hijack\n> side');
+            sideToksDuring = sideBq?.tokens?.length ?? -1;
+          }
+          return false;
+        },
+      },
+    });
+    const reentHtml = defReent.parse('- [a]:\n/b\n\n[x]');
+    assert.strictEqual(sideToksDuring, 2);
+    assert.strictEqual(sideBq.tokens.length, 2);
+    assert.strictEqual(reentHtml, '<ul>\n<li></li>\n</ul>\n<p><a href="/hijack">x</a></p>\n');
   });
 });

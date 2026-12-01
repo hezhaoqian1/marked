@@ -46,6 +46,14 @@ const BQ_STRIP_Y = / {0,3}>[ \t]?/y;
 const TBL_L2 = / {0,3}[|:-]/y;
 export const defLinks = new WeakSet<object>();
 export const trimInline = new WeakSet<Token[]>();
+export type BlockFrame = [string, Token[], boolean | Token, boolean, boolean, string?, number?, number?, number?] | (() => void);
+export const activeDefer: [object | null, BlockFrame[] | null] = [null, null];
+const takeDefer = (lx: object): BlockFrame[] | null => {
+  if (activeDefer[0] !== lx) return null;
+  const bf = activeDefer[1];
+  activeDefer[1] = null;
+  return bf;
+};
 const tailCache = new WeakMap<object, [string, number]>();
 let pedFastLink: RegExp | undefined;
 let inFinishDef = false;
@@ -667,7 +675,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   #canContinue(isList?: boolean): boolean {
     const k = isList ? 'list' : 'blockquote';
-    return this[k] === _Tokenizer.prototype[k] && this.rules.block[k] === (isList ? origList : origBlockquote);
+    return this[k] === origTok[k] && this.rules.block[k] === (isList ? origList : origBlockquote);
   }
 
   #continueChild(
@@ -748,10 +756,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (bqShift) pull?.(Infinity);
     else if (isBq && r.other.blockquoteStart.test(stripQuoteMarkers(lines[idx], stripDepth, r))) return idx;
     const newText = lc.raw + '\n' + joinStrippedLines(lines, idx, bqShift ? lines.length : idx + 1, stripDepth + (isBq ? bqShift : 0), r);
-    const st = this.lexer.state, cur = withSaved(st, ['top', 'inBlockquote', '_bf'], () => {
+    const st = this.lexer.state, cur = withSaved(st, ['top', 'inBlockquote'], () => {
       st.top &&= !!bqShift;
       st.inBlockquote ||= isBq;
-      st._bf = null;
       return isBq ? this.blockquote(newText) : this.list(newText);
     });
     if (!cur || cur.raw.length <= lc.raw.length) return idx;
@@ -769,7 +776,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     allowQuoted = true,
     pull?: LinePuller,
     outer?: boolean,
-    bf?: _Lexer['state']['_bf'],
+    bf?: BlockFrame[] | null,
   ): number {
     let idx = startIdx, firstChunk = true;
     const r = this.rules;
@@ -842,7 +849,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           bf.push(() => this.#finishDef(bqToken.tokens, undefined, 'blockquote'));
         } else {
           const outerTop = st.top, outerInBq = st.inBlockquote;
-          bf.push(null, () => {
+          bf.push(() => {
             withSaved(st, ['top', 'inBlockquote'], () => {
               st.top = outerTop;
               st.inBlockquote = outerInBq;
@@ -1001,7 +1008,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   blockquote(src: string): Tokens.Blockquote | undefined {
-    const r = this.rules;
+    const bf = takeDefer(this.lexer), r = this.rules;
     let lines: string[], pull: LinePuller | undefined;
     if (r.block.blockquote === origBlockquote && r.other.blockquoteStart === origBlockquoteStart) {
       if (!origBlockquoteStart.test(src)) return;
@@ -1022,13 +1029,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
 
     const bqToken: Tokens.Blockquote = { type: 'blockquote', raw: '', tokens: [], text: '' };
-    if (this.#continueBlockquote(bqToken, lines, 0, 0, true, pull, true, this.lexer.state._bf) < 0) return bqToken;
+    if (this.#continueBlockquote(bqToken, lines, 0, 0, true, pull, true, bf) < 0) return bqToken;
     this.#finishDef(bqToken.tokens);
     return bqToken;
   }
 
   list(src: string): Tokens.List | undefined {
-    const r = this.rules;
+    const bf = takeDefer(this.lexer), r = this.rules;
     const ro = r.other;
     const pedantic = !!this.options.pedantic;
     let cap = r.block.list === origList ? listBulletPrefix.exec(src) : r.block.list.exec(src);
@@ -1186,7 +1193,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (list.loose) convertListToLoose(list);
       };
 
-      const bf = this.lexer.state._bf;
       if (bf && nextLex < list.items.length) {
         const inBq = this.lexer.state.inBlockquote;
         bf.push(finalize);
@@ -1669,4 +1675,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       };
     }
   }
+}
+
+export const origTok: Record<string, unknown> = Object.create(null);
+for (const k of Object.getOwnPropertyNames(_Tokenizer.prototype)) {
+  origTok[k] = (_Tokenizer.prototype as unknown as Record<string, unknown>)[k];
 }

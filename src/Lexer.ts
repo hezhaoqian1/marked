@@ -1,4 +1,5 @@
-import { _Tokenizer, defLinks, execMaskedLink, trimInline } from './Tokenizer.ts';
+import { _Tokenizer, activeDefer, defLinks, execMaskedLink, origTok, trimInline } from './Tokenizer.ts';
+import type { BlockFrame } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import {
   other,
@@ -35,7 +36,7 @@ const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys:
 function isStockInline(t: { rules: _Tokenizer['rules'] }, ext?: { inline?: unknown; startInline?: unknown } | null): boolean {
   const ri = t.rules.inline as unknown as Record<string, unknown>;
   return !ext?.inline && !ext?.startInline
-    && sameProps(t as unknown as Record<string, unknown>, _Tokenizer.prototype as unknown as Record<string, unknown>, INL_KEYS)
+    && sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS)
     && origInlineSets.some(s => sameProps(ri, s as unknown as Record<string, unknown>, IR_KEYS));
 }
 
@@ -61,9 +62,6 @@ const UNICODE_PUNCT_RE = /[\p{P}\p{S}]/u;
 
 /** Tuple `[ch, len, orig, flags(1=open|2=close), pos, node, prev, next]`. */
 type DelimNode = [number, number, number, number, number, number, number, number];
-
-/** Deferred block-lexing frame `[src, tokens, clipped, top, inBq, fullSrc?, nextSetext?, nextBlank?, pedEnd?]` or post-callback (`null` marks deferred parent slicing). */
-type BlockFrame = [string, Token[], boolean, boolean, boolean, string?, number?, number?, number?] | (() => void) | null;
 
 function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic): void {
   const text = tok ? tok.text : (!escaped && decode ? decodeNumericCharacterReferences(raw) : raw);
@@ -245,8 +243,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     _c?: [string, Map<RegExp, [number[], (number[] | undefined)[], RegExp | null]>];
     /** True while lexing a non-pedantic link/image label where trailing hard line breaks are valid. */
     _b?: boolean;
-    /** Internal LIFO staging buffer used by stock container tokenizers to defer child block lexing iteratively. */
-    _bf?: ([string, Token[], boolean, boolean, boolean, string?, number?, number?, number?] | (() => void) | null)[] | null;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -337,11 +333,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   blockTokens(src: string, tokens?: Token[], lastParagraphClipped?: boolean): Token[];
   blockTokens(src: string, tokens?: TokensList, lastParagraphClipped?: boolean): TokensList;
   blockTokens(src: string, tokens: Token[] = [], lastParagraphClipped = false) {
-    const st = this.state, outerLastToken = st.lastToken, outerInBq = st.inBlockquote, prevBf = st._bf;
+    const st = this.state, outerLastToken = st.lastToken, outerInBq = st.inBlockquote;
+    const prevDl = activeDefer[0], prevDf = activeDefer[1];
     try {
       return this.#blockTokens(src, tokens, lastParagraphClipped);
     } finally {
-      st._bf = prevBf;
+      activeDefer[0] = prevDl;
+      activeDefer[1] = prevDf;
       st.top = true;
       st.inBlockquote = outerInBq;
       st.lastToken = outerLastToken;
@@ -358,19 +356,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const iq = this.inlineQueue;
     const ext = this.options.extensions;
     const t = this.tokenizer;
-    const p = _Tokenizer.prototype;
+    const p = origTok;
     const rb = t.rules.block;
     const b0 = origBlockNormal;
     const stockPara = t.paragraph === p.paragraph;
     const mergeAdjacentParagraphs = this.options.gfm && !ped && stockPara;
     const stockBlock = !ped && t.space === p.space && rb.newline === b0.newline
-      && sameProps(t as unknown as Record<string, unknown>, p as unknown as Record<string, unknown>, BLK_KEYS)
+      && sameProps(t as unknown as Record<string, unknown>, p, BLK_KEYS)
       && sameProps(rb as unknown as Record<string, unknown>, b0 as unknown as Record<string, unknown>, BLK_KEYS);
     const stockLheading = t.lheading === p.lheading
       && (rb.lheading === origLheading || rb.lheading === origLheadingGfm);
     let frames: BlockFrame[] | undefined;
     let pending: BlockFrame[] | undefined;
-    const canDefer = this.blockTokens === _Lexer.prototype.blockTokens;
+    const canDefer = this.blockTokens === origBlockTokens;
     const canDeferList = canDefer && t.list === p.list, canDeferBq = canDefer && t.blockquote === p.blockquote;
     let fSrc = src, fToks = tokens, clipped = lastParagraphClipped;
     let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, lastEndsNl = false;
@@ -398,7 +396,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       return nextBlank >= nextSetext;
     };
-    st._bf = null;
+    activeDefer[1] = null;
     for (;;) {
       let srcLength = Infinity;
       let lastParagraph: Token | undefined;
@@ -454,27 +452,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
           // fences, heading, hr, blockquote, list, html
           if (token = t.fences(fSrc) || t.heading(fSrc) || t.hr(fSrc)
-              || (canDeferBq ? (st._bf = pending ??= [], token = t.blockquote(fSrc), st._bf = null, token) : t.blockquote(fSrc))
-              || (canDeferList ? (st._bf = pending ??= [], token = t.list(fSrc), st._bf = null, token) : t.list(fSrc))
+              || (canDeferBq ? (activeDefer[0] = this, activeDefer[1] = pending ??= [], token = t.blockquote(fSrc), activeDefer[1] = null, token) : t.blockquote(fSrc))
+              || (canDeferList ? (activeDefer[0] = this, activeDefer[1] = pending ??= [], token = t.list(fSrc), activeDefer[1] = null, token) : t.list(fSrc))
               || t.html(fSrc)) {
-            fToks.push(token);
             if (pending?.length) {
               const fs = frames ??= [];
-              const savedSrc = fSrc, toks = fToks, tok = token, top = st.top, inBq = st.inBlockquote;
-              const f0 = fullSrc, ns = nextSetext, nb = nextBlank, pe = pedEnd;
-              if (pending[0] === null) {
-                pending.shift();
-                fs.push(() => {
-                  const rem = savedSrc.slice(tok.raw.length);
-                  if (rem) fs.push([rem, toks, false, top, inBq, f0, ns, nb, pe]);
-                });
-              } else if (fSrc = fSrc.slice(token.raw.length)) {
-                fs.push([fSrc, toks, false, top, inBq, f0, ns, nb, pe]);
-              }
+              fs.push([fSrc, fToks, token, st.top, st.inBlockquote, fullSrc, nextSetext, nextBlank, pedEnd]);
               for (let i = 0; i < pending.length; i++) fs.push(pending[i]);
               pending.length = 0;
               break;
             }
+            fToks.push(token);
             fSrc = fSrc.slice(token.raw.length);
             continue;
           }
@@ -581,17 +569,24 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       while (frames?.length && typeof frames.at(-1) === 'function') (frames.pop() as () => void)();
       if (!frames?.length) break;
-      const next = frames.pop() as Exclude<BlockFrame, (() => void) | null>;
-      fSrc = next[0];
+      const next = frames.pop() as Exclude<BlockFrame, () => void>, c = next[2];
       fToks = next[1];
-      clipped = next[2];
       st.top = next[3];
       st.inBlockquote = next[4];
-      const resumed = next[5] !== undefined;
-      fullSrc = resumed ? next[5]! : fSrc;
-      nextSetext = resumed ? next[6]! : -1;
-      nextBlank = resumed ? next[7]! : -1;
-      pedEnd = resumed ? next[8]! : -1;
+      if (typeof c === 'boolean') {
+        fSrc = next[0];
+        clipped = c;
+        fullSrc = fSrc;
+        nextSetext = nextBlank = pedEnd = -1;
+      } else {
+        fToks.push(c);
+        fSrc = next[0].slice(c.raw.length);
+        clipped = false;
+        fullSrc = next[5]!;
+        nextSetext = next[6]!;
+        nextBlank = next[7]!;
+        pedEnd = next[8]!;
+      }
     }
     return tokens;
   }
@@ -977,3 +972,5 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     else throw new Error(errMsg);
   }
 }
+
+const origBlockTokens = _Lexer.prototype.blockTokens;
