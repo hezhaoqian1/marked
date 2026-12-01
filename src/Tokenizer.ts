@@ -32,12 +32,18 @@ import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+function buildDelimEv(re: RegExp, target: string, lim: number): number[] {
+  const out: number[] = [];
+  re.lastIndex = 0;
+  for (let m: RegExpExecArray | null; (m = re.exec(target)) && m.index <= lim;) {
+    const r = m[1] || m[2] || m[3] || m[4] || m[5] || m[6];
+    if (r) out.push(m.index, m.index + m[0].length - r.length, r.length, m[3] || m[4] ? 0 : m[5] || m[6] ? 2 : 1);
+  }
+  return out;
+}
+
 const BQ_STRIP_Y = / {0,3}>[ \t]?/y;
 const TBL_L2 = / {0,3}[|:-]/y;
-const hasTableL2 = (s: string, i = 0) => {
-  TBL_L2.lastIndex = i;
-  return TBL_L2.test(s);
-};
 export const defLinks = new WeakSet<object>();
 export const trimInline = new WeakSet<Token[]>();
 const tailCache = new WeakMap<object, [string, number]>();
@@ -277,7 +283,8 @@ function parseTableHeader(row1: string, row2: string, ro: Rules['other']): [stri
 }
 
 function isTableInterrupt(l1: string, l2: string, ro: Rules['other']): boolean {
-  const h = hasTableL2(l2) && !/^(?: {4}| {0,3}\t)/.test(l1) && ro.tableHeader.exec(l1 + '\n' + l2);
+  TBL_L2.lastIndex = 0;
+  const h = TBL_L2.test(l2) && !/^(?: {4}| {0,3}\t)/.test(l1) && ro.tableHeader.exec(l1 + '\n' + l2);
   return !!(h && parseTableHeader(h[1], h[2], ro));
 }
 
@@ -1139,7 +1146,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const tableRule = this.rules.block.table;
     if (tableRule === origTable || (this.options.gfm && !this.options.pedantic && !tableRule.source)) {
       const nl = src.indexOf('\n');
-      if (nl === -1 || !hasTableL2(src, nl + 1)) return;
+      if (nl === -1) return;
+      TBL_L2.lastIndex = nl + 1;
+      if (!TBL_L2.test(src)) return;
       const header = ro.tableHeader.exec(src);
       if (!header || !(parsed = parseTableHeader(header[1], header[2], ro))) return;
     }
@@ -1308,13 +1317,19 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   #outputLink(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>): Tokens.Link | Tokens.Image | undefined {
     const text = scanLinkSpans(cap[1], this.rules.inline, 2, !this.options.pedantic);
     const isImage = cap[0].charCodeAt(0) === 33, st = this.lexer.state;
-    const oIn = st.inLink, oEm = st.linkEmitted, oRaw = st.inRawBlock;
+    const oIn = st.inLink, oEm = st.linkEmitted, oRaw = st.inRawBlock, oB = st._b;
     st.inLink = true;
     st.linkEmitted = false;
-    const tokens = this.lexer.inlineTokens(text);
-    const hasLink = st.linkEmitted;
-    st.linkEmitted = oEm;
-    st.inLink = oIn;
+    st._b = !this.options.pedantic;
+    let tokens: Token[], hasLink: boolean;
+    try {
+      tokens = this.lexer.inlineTokens(text);
+      hasLink = st.linkEmitted;
+    } finally {
+      st.linkEmitted = oEm;
+      st.inLink = oIn;
+      st._b = oB;
+    }
     if (!isImage) {
       // CommonMark: "Links may not contain other links, at any level of nesting."
       if (hasLink) {
@@ -1339,15 +1354,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const isDel = ch === '~', rem = runLength % 3, st = this.lexer?.state;
     const isBuiltIn = !!st && srcStart >= 0 && (!isDel || lLength <= 2)
       && origInlineSets.some(s => endReg === s.emStrongRDelimAst || endReg === s.emStrongRDelimUnd || endReg === s.delRDelim);
-    const buildEv = (re: RegExp, target: string, lim: number) => {
-      const out: number[] = [];
-      re.lastIndex = 0;
-      for (let m: RegExpExecArray | null; (m = re.exec(target)) && m.index <= lim;) {
-        const r = m[1] || m[2] || m[3] || m[4] || m[5] || m[6];
-        if (r) out.push(m.index, m.index + m[0].length - r.length, r.length, m[3] || m[4] ? 0 : m[5] || m[6] ? 2 : 1);
-      }
-      return out;
-    };
     let ev: number[], k = 0, baseOff = lLength;
     if (isBuiltIn) {
       const map = st._c?.[0] === maskedSrc ? st._c[1] : (st._c = [maskedSrc, new Map()])[1];
@@ -1359,7 +1365,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const sRe = endReg.source, cut = sRe.startsWith('^[^_*]*?') ? sRe.indexOf('|') : -1;
           const scanRe = cut > 0 ? new RegExp(sRe.slice(cut + 1), endReg.flags) : endReg;
           altRe = cut > 0 && maskedSrc.includes(ch === '*' ? '__' : '**') ? new RegExp(sRe.slice(1, cut), 'y') : null;
-          ev = buildEv(scanRe, maskedSrc, lastCloser);
+          ev = buildDelimEv(scanRe, maskedSrc, lastCloser);
         } else ev = [];
         map.set(endReg, entry = [ev, [], altRe]);
       }
@@ -1402,7 +1408,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     } else {
       const lastCloser = maskedSrc.lastIndexOf(ch);
       if (lastCloser < windowStart) return;
-      ev = buildEv(endReg, maskedSrc.slice(windowStart), lastCloser - windowStart);
+      ev = buildDelimEv(endReg, maskedSrc.slice(windowStart), lastCloser - windowStart);
     }
 
     let delimTotal = lLength, midDelimTotal = 0, midOpen = 0;
@@ -1480,13 +1486,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   br(src: string): Tokens.Br | undefined {
     const first = src.charCodeAt(0);
     if (first !== 32 && first !== 92 && first !== 10) return; // space, \\ or newline (breaks)
-    const cap = this.rules.inline.br.exec(src);
-    if (cap) {
-      return {
-        type: 'br',
-        raw: cap[0],
-      };
-    }
+    const { br } = this.rules.inline;
+    const cap = (this.lexer?.state._b
+      ? (br === origInlineSets[0].br ? /^(?: {2,}|\\)\n[ \t]*/ : br === origInlineSets[2].br ? /^(?: *|\\)\n[ \t]*/ : br)
+      : br).exec(src);
+    if (cap) return { type: 'br', raw: cap[0] };
   }
 
   del(src: string, maskedSrc: string, prevChar = ''): Tokens.Del | undefined {

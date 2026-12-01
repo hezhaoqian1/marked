@@ -3446,4 +3446,86 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
       '<p>日本語**<em>``</em>lit* papa <code>val</code>***</p>\n',
     );
   });
+
+  it('CommonMark §6.7: allows trailing hard line breaks at end of link and image labels across presets and extensions', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm]) {
+      assert.strictEqual(m.parse('[\\\n]()'), '<p><a href=""><br></a></p>\n');
+      assert.strictEqual(m.parse('[  \n]()'), '<p><a href=""><br></a></p>\n');
+      assert.strictEqual(m.parse('[foo\\\n]()'), '<p><a href="">foo<br></a></p>\n');
+      assert.strictEqual(m.parse('[foo  \n]()'), '<p><a href="">foo<br></a></p>\n');
+      assert.strictEqual(m.parse('[foo\\\n   ]()'), '<p><a href="">foo<br></a></p>\n');
+      assert.strictEqual(m.parse('[  \n\t ]()'), '<p><a href=""><br></a></p>\n');
+      assert.strictEqual(m.parse('![foo\\\n]()'), '<p><img src="" alt="foo\n"></p>\n');
+      assert.strictEqual(m.parse('![foo  \n   ]()'), '<p><img src="" alt="foo\n"></p>\n');
+      assert.strictEqual(m.parse('![\\\n]()'), '<p><img src="" alt="\n"></p>\n');
+      assert.strictEqual(m.parse('[foo\\\n][a]\n\n[a]: /u'), '<p><a href="/u">foo<br></a></p>\n');
+      assert.strictEqual(m.parse('[![a\\\n](/i)\\\n](/u)'), '<p><a href="/u"><img src="/i" alt="a\n"><br></a></p>\n');
+      assert.strictEqual(m.parse('**[foo\\\n]()**'), '<p><strong><a href="">foo<br></a></strong></p>\n');
+      // Controls that must NOT produce <br>
+      assert.strictEqual(m.parse('[foo\\\\\n]()'), '<p><a href="">foo\\\n</a></p>\n');
+      assert.strictEqual(m.parse('[foo&#92;\n]()'), '<p><a href="">foo\\\n</a></p>\n');
+      assert.strictEqual(m.parse('[foo\n]()'), '<p><a href="">foo\n</a></p>\n');
+      assert.strictEqual(m.parse('[foo \n]()'), '<p><a href="">foo \n</a></p>\n');
+      assert.strictEqual(m.parse('foo\\\n'), '<p>foo\\</p>\n');
+      assert.strictEqual(m.parse('foo  \n'), '<p>foo  </p>\n');
+      assert.strictEqual(m.parse('<a href="/u">foo\\\n'), '<p><a href="/u">foo\\</p>\n');
+      // Link-inside-link abort must restore label-break state cleanly
+      assert.strictEqual(m.parse('[[a](b)](c) foo\\\n'), '<p>[<a href="b">a</a>](c) foo\\</p>\n');
+    }
+
+    // breaks: true allows bare/single-space trailing newline inside labels, not at paragraph end
+    assert.strictEqual(brk.parse('[foo\n]()'), '<p><a href="">foo<br></a></p>\n');
+    assert.strictEqual(brk.parse('[foo \n]()'), '<p><a href="">foo<br></a></p>\n');
+    assert.strictEqual(brk.parse('[foo\\\\\n]()'), '<p><a href="">foo\\<br></a></p>\n');
+    assert.strictEqual(brk.parse('![foo\n]()'), '<p><img src="" alt="foo\n"></p>\n');
+    assert.strictEqual(brk.parse('foo\n'), '<p>foo</p>\n');
+
+    // Pedantic isolation
+    assert.strictEqual(ped.parse('[foo  \n]()'), '<p><a href="">foo  \n</a></p>\n');
+    assert.strictEqual(ped.parse('[foo\\\n]()'), '<p><a href="">foo\\\n</a></p>\n');
+
+    // Custom tokenizer.br override is never bypassed
+    let customBrCalls = 0;
+    const customBrTok = new Marked(DEFAULT_GFM);
+    customBrTok.use({
+      tokenizer: {
+        br(s) {
+          customBrCalls++;
+          const m = /^!\n/.exec(s);
+          if (m) return { type: 'br', raw: m[0] };
+        },
+      },
+    });
+    assert.strictEqual(customBrTok.parse('[foo!\n]()'), '<p><a href="">foo<br></a></p>\n');
+    assert.strictEqual(customBrTok.parse('[foo\\\n]()'), '<p><a href="">foo\\\n</a></p>\n');
+    assert.ok(customBrCalls > 0);
+
+    // Custom rules.inline.br override is never bypassed (clone rules so shared presets stay clean)
+    const lx = new Lexer(DEFAULT_GFM);
+    lx.tokenizer.rules = { ...lx.tokenizer.rules, inline: { ...lx.tokenizer.rules.inline, br: /^###\n/ } };
+    assert.strictEqual(lx.inlineTokens('[foo\\\n]()')[0].tokens.some(t => t.type === 'br'), false);
+
+    // Inline extension compatibility + exception restores st._b
+    const withExt = new Marked(DEFAULT_GFM);
+    withExt.use({
+      extensions: [{
+        name: 'boom',
+        level: 'inline',
+        start(s) { return s.indexOf('@@'); },
+        tokenizer(s) {
+          if (s.startsWith('@@BOOM')) throw new Error('boom');
+        },
+      }],
+    });
+    assert.strictEqual(withExt.parse('[*foo*\\\n]()'), '<p><a href=""><em>foo</em><br></a></p>\n');
+    assert.strictEqual(withExt.parse('[*foo\\\n*]()'), '<p><a href="">*foo<br>*</a></p>\n');
+    assert.strictEqual(withExt.parse('[foo\\\n]()'), '<p><a href="">foo<br></a></p>\n');
+    assert.throws(() => withExt.parse('[@@BOOM]()'), /boom/);
+    assert.strictEqual(withExt.parse('foo\\\n'), '<p>foo\\</p>\n');
+  });
 });

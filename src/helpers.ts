@@ -10,11 +10,10 @@ const [origInGfm, , , origInPed] = origInlineSets;
  */
 const HTML_LABEL_SPECIAL_RE = /[\[\]`]/g;
 const ESC_MAP: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escRep = (ch: string) => ESC_MAP[ch];
 
 export function escapeHtmlEntities(html: string, encode?: boolean): string {
   if (!other.escapeTest.test(html)) return html;
-  return html.replace(encode ? other.escapeReplace : other.escapeReplaceNoEncode, escRep);
+  return html.replace(encode ? other.escapeReplace : other.escapeReplaceNoEncode, ch => ESC_MAP[ch]);
 }
 
 let unescRe: RegExp | undefined;
@@ -61,9 +60,7 @@ export function cleanUrl(href: string) {
 }
 
 function trimCell(str: string, start: number, end: number, unesc: boolean): string {
-  while (start < end && ' \t'.includes(str[start])) start++;
-  while (end > start && ' \t'.includes(str[end - 1])) end--;
-  const s = str.slice(start, end);
+  const s = rtrim(str.slice(start, end).replace(/^[ \t]+/, ''), ' \t');
   return unesc ? s.replace(other.slashPipe, '|') : s;
 }
 

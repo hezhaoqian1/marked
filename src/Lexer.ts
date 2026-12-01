@@ -31,10 +31,7 @@ const BLK_KEYS = 'code,fences,heading,hr,blockquote,list,html,def'.split(',');
 const INL_KEYS = 'escape,link,reflink,tag,codespan,br,inlineText,emStrong,del,autolink,url'.split(',');
 const IR_KEYS = 'text,br,tag,code,autolink,blockSkip,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
 const [origInGfm] = origInlineSets;
-function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]): boolean {
-  for (let i = 0; i < keys.length; i++) if (a[keys[i]] !== b[keys[i]]) return false;
-  return true;
-}
+const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]) => keys.every(k => a[k] === b[k]);
 function isStockInline(t: { rules: _Tokenizer['rules'] }, ext?: { inline?: unknown; startInline?: unknown } | null): boolean {
   const ri = t.rules.inline as unknown as Record<string, unknown>;
   return !ext?.inline && !ext?.startInline
@@ -77,7 +74,6 @@ function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: bo
 }
 
 const delimCharClass = (s: string) => (!s || /\s/.test(s) ? 1 : UNICODE_PUNCT_RE.test(s) ? 2 : 0);
-const delimSlot = (ch: number, n: number) => ch === 42 ? 0 : ch === 95 ? 1 : 1 + n;
 const canCloseUrl = (f: number, ch: number, n: number, top?: DelimNode) =>
   f === 2 || (f === 3 && (ch === 126 || !(n % 3) || top?.[0] !== ch || (top[2] + n) % 3));
 
@@ -244,6 +240,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     _s?: boolean;
     /** Per-run `#delimSpan` event & max-closeable cache for fallback/pedantic inline passes. */
     _c?: [string, Map<RegExp, [number[], (number[] | undefined)[], RegExp | null]>];
+    /** True while lexing a non-pedantic link/image label where trailing hard line breaks are valid. */
+    _b?: boolean;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -634,7 +632,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       let delims: DelimNode[] | null = null;
       const open = [0, 0, 0, 0];
       let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0;
-      const trailingWsStart = stockInline && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
+      const trailingWsStart = stockInline && !st._b && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
       let htmlHints: HtmlCloserHints | null = null;
       let btState: BacktickState | null = null;
       let noEmailBefore = 0;
@@ -697,7 +695,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               if (idx) list[idx - 1][7] = idx;
               list.push([firstCode, n, n, flags, pos, tokens.length - tokBase, idx - 1, -1]);
               if (stockUrlGfm && hasUrlCue) {
-                const os = delimSlot(firstCode, n);
+                const os = firstCode === 42 ? 0 : firstCode === 95 ? 1 : 1 + n;
                 if (open[os] && canCloseUrl(flags, firstCode, n, list[idx - 1])) {
                   if (!(open[os] = Math.max(0, open[os] - n))) openMask &= ~(1 << os);
                 } else if (flags & 1) { open[os] += n; openMask |= 1 << os; }
@@ -744,7 +742,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                   else if (sawAt && (c === 42 || c === 95 || (hasDel && c === 126)) && dSrc.charCodeAt(pos + i) === c) {
                     let n = 1;
                     while (src.charCodeAt(i + n) === c && dSrc.charCodeAt(pos + i + n) === c) n++;
-                    const os = delimSlot(c, n);
+                    const os = c === 42 ? 0 : c === 95 ? 1 : 1 + n;
                     if (open[os] && canCloseUrl(classifyDelimRun(fullSrc, pos + i, n, c, hasDel), c, n, delims!.at(-1))) {
                       urlSrc = src.slice(0, i);
                       clipBit = 1 << os;

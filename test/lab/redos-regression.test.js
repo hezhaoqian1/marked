@@ -1297,6 +1297,39 @@ describe('ReDoS time-complexity regression suite', () => {
         (n) => '~a '.repeat(n) + 'x'.repeat(n * 10),
         { sizes: [1500, 3000], markedInstance: noopExt, maxMs: 80, maxRatio: 2.9 },
       );
+      // Rank #5: trailing hard line breaks in link/image labels stay strictly O(n)
+      assertLinearScaling(
+        'rank5-link-bs-a',
+        (n) => '[' + '\\a'.repeat(n) + ']()',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'rank5-link-sp-nl-sp',
+        (n) => '[' + ' '.repeat(n) + '\n' + ' '.repeat(n) + ']()',
+        { sizes: [5000, 10000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'rank5-link-2sp-bs',
+        (n) => '[' + '  \\'.repeat(n) + '  \n]()',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'rank5-breaks-sp-a-nl',
+        (n) => '[' + ' '.repeat(n) + 'a\n]()',
+        { sizes: [5000, 10000], options: GFM_BREAKS, maxMs: 80, maxRatio: 2.9 },
+      );
+      const inlineMarked = new Marked(DEFAULT_GFM);
+      const inlineRunner = { parse: (s) => inlineMarked.parseInline(s) };
+      assertLinearScaling(
+        'rank5-parseInline-sp-nlnl',
+        (n) => '[' + ' '.repeat(n) + '\n\n]()',
+        { sizes: [5000, 10000], markedInstance: inlineRunner, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'rank5-parseInline-2sp-nl-rep',
+        (n) => '[' + '  \n'.repeat(n) + ']()',
+        { sizes: [2000, 4000], markedInstance: inlineRunner, maxMs: 80, maxRatio: 2.9 },
+      );
     });
   });
 });
