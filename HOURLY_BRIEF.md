@@ -1,6 +1,15 @@
-# Hourly Brief — Marked Perf & Security Lab (上游 5 个渲染 Bug 逐一闭环 `#99–#103` + 10 MB 大文档线性度画像)
+# Hourly Brief — Marked Perf & Security Lab (CommonMark 千样本差分修复 `#105–#107` + 上游 5 Bug `#99–#103` + 10 MB 线性度画像)
 
-> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，现经 Audit #3 闭环与上游 5 Bug 加固后维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**，由回归门禁长期守护。
+> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，现维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 2 BORDERLINE / 60 LINEAR）**，由回归门禁长期守护。
+
+- **CommonMark 0.31.2 千样本差分测试与前三高概率项修复闭环（`#105 2681e8c` → `#106 73b6f33` → `#107 b18985b`；3 笔均获 `880cf4fd` 明确 `VERDICT: APPROVE`；仅本地提交，零 `git push`）**：
+  - **千样本差分基线（`diff-cm-1000.mjs`，对照 `commonmark.js` 0.31.2）**：`0` 崩溃，`598/1,000 (59.8%)` 原始 HTML 差异，`67/1,000 (6.7%)` `htmlIsEqual` 语义差异；剔除 31 例非 Marked bug（`commonmark.js` 自身 `<p></p>` / 未转义 `alt` / 实体差异等）后，**`36/1,000 (3.6%)`** 为真实 Marked 差异。
+  - **已提交的 Rank #1–#3**：
+    1. **#105 `2681e8c`（Rank #1，1000 样本 1 命中 / 实际高发）** — `fix(block): preserve trailing hard-break spaces in nested and blockquote lists`：新增 `trimTrailingBlankLines(str, keep = 1)` 并在 `Lexer.lex` 队列消费阶段经 `trimInline` `WeakSet` 延迟裁剪列表尾叶子节点空白，保留嵌套列表与引用块列表内硬换行双空格；新增 22 场景 `list_nested_trailing_spaces.{md,html}`（`renderExact: true`）与 2 条 O(n) 压测；定向 fuzz 574/5,000 修复、0 回归；ESM `61,377 B` raw / `23,536 B` gz（`+60 B` 余量）。
+    2. **#106 `73b6f33`（Rank #2，1000 样本 7 命中）** — `fix(block): prevent non-interrupting blocks immediately after link definitions`：在非 pedantic 下追踪 `afterDef = lt === 'def'`，禁止紧随链接定义后的缩进代码块、未中断 Setext（`'\0' + src` 重试并剥离）、非中断列表与 HTML Block Type 7 误起块；新增 47 场景 `def_followed_by_non_interrupting.{md,html}`（`renderExact: true`，45/45 对齐 `commonmark.js`）与 3 条 O(n) 压测；定向 fuzz 1,653/3,000 修复、0 回归；ESM `61,402 B` raw / `23,569 B` gz（`+27 B` 余量）。
+    3. **#107 `b18985b`（Rank #3 + Tier 1 纯内部 gzip 瘦身）** — `fix(block): flush multiline blockquote link defs before following blocks`：泛化 `#finishDef(toks, end)` 支持切片与 Setext 标题 `hCut` 截断（确保真实引用标题 `> [bq4]:\n> ===` 维持 `<h1>`，同时懒续行定义后接块/Setext 标题均按 CommonMark 落盘），并在 `#continueBlockquote` 新块/Setext 落盘前触发；同步落地 16 项纯内部减负（零 `rules.ts`/`.d.ts` 改动）；新增 30 场景 `blockquote_multiline_def_before_block.{md,html}`（`renderExact: true`）与 2 条 O(n) 压测；定向 fuzz 223/4,000 + 2,000 pedantic 0 回归；ESM **`61,444 B` raw / `23,540 B` gz（`-29 B` gz vs 上笔，`+56 B` 余量）**；全门禁通过（Specs `2,135/2,135`、Unit `275/275`、Oracle `6/6` 0 漂移、1 MB 交替基准 10/10 胜 `20e15f0` 基线 `1.12x–3.73x`）。
+  - **进行中（工作区 WIP，已写交接至 `MEMORY.md` `会话交接（2026-12-01）`）**：
+    - **Rank #4（多行图片 `alt` 软换行空格修剪，1000 样本 8 命中）+ Tier 2 内部 `#private` 瘦身**位于工作区 5 个文件（`src/Renderer.ts`、`src/Instance.ts`、`src/Lexer.ts`、`src/Parser.ts`、`src/Tokenizer.ts`），ESM **`61,493 B` raw / `23,592 B` gz（`+4 B` 余量）**，52/52 软换行探针一致、O(n) 验证通过、11 篇 oracle fuzz 变动已逐篇核验。新会话接手后补 spec / ReDoS 用例 / 同步 11 篇 oracle hash → 全门禁+审计提交 → 重跑 1,000 样本差分测试汇总前后下降幅度。
 
 - **上游 5 个开放渲染类 Bug 逐一复现、修复、审计并本地提交（`#99 8e140f9` → `#100 c9e6369` → `#101 aa2ed4d` → `#102 9088874` → `#103 42c4745`；全部 5 笔均获 `880cf4fd` 明确 `VERDICT: APPROVE`；零 `git push`）**：
   - **上游 PR 复用总览（可直接按单笔提交拆成独立 PR 提给 `markedjs/marked`）**：
