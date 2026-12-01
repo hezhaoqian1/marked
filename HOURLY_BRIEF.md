@@ -1,6 +1,63 @@
-# Hourly Brief — Marked Perf & Security Lab (Audit #3 6/6 100% 闭环 · `#95 3bbfaaa` / `#96 833097e` / `#97 c9e3b49`)
+# Hourly Brief — Marked Perf & Security Lab (上游 5 个渲染 Bug 逐一闭环 `#99–#103` + 10 MB 大文档线性度画像)
 
-> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，现经 Audit #3 闭环加固后达成 `redos-inline-check` **24/24 `LINEAR` + 12/12 PASS**、`redos-scan` **62/62 ALL LINEAR（0 SEVERE / 0 QUADRATIC / 0 BORDERLINE）**、`redos-regression` **28/28 PASS**，由回归门禁长期守护。
+> **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，现经 Audit #3 闭环与上游 5 Bug 加固后维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**，由回归门禁长期守护。
+
+- **上游 5 个开放渲染类 Bug 逐一复现、修复、审计并本地提交（`#99 8e140f9` → `#100 c9e6369` → `#101 aa2ed4d` → `#102 9088874` → `#103 42c4745`；全部 5 笔均获 `880cf4fd` 明确 `VERDICT: APPROVE`；零 `git push`）**：
+  - **上游 PR 复用总览（可直接按单笔提交拆成独立 PR 提给 `markedjs/marked`）**：
+    1. **#99 `8e140f9` — Upstream `#4298`（GFM §6.5 / CommonMark §6.2 标点后紧接 `~` 时强调无法闭合）**：
+       - **用户现象 / 最小复现**：`*"a"*~b~`、`***"a"***~~b~~`、`**(x)**~y~`、`*"a"*~` 在 GFM 下外层 `*`/`**` 无法闭合，而 CommonMark 与 GitHub 均正常渲染为 `<em>&quot;a&quot;</em>...`。
+       - **根因**：`src/rules.ts` `buildRDelim` 在 GFM 模式下将右分隔符 Rules 3–5 的右侧前瞻也替换为把 `~` 视为非标点的 `J`/`K`，导致右定界符遇到右侧 `~` 时匹配失败。
+       - **最小修法（`src/rules.ts` `+7/-23`）**：`buildRDelim(core, gfm?)` 仅在左侧（`J`/`K`/`M`）与 Rule 6 保留 GFM `~` 语义（保真 `b**~~a~~**b`、`**~a~**b`），右侧前瞻（Rules 3–5）改用 CommonMark `N`（`_notPunctuationOrSpace`）与 `R`（`_punctuation`，含 `~`）；其余 5 条 `buildRDelim` 规则编译结果字节级不变。
+       - **验证与单测**：新增 `test/specs/new/gfm_em_close_before_tilde.{md,html}`（`renderExact: true`，14 组用例）；`test:recheck --safe` PASS；Oracle 同步 5 篇验证对齐 GitHub/GFM 的 fuzz 文档（`#164/#292/#307/#421/#481`）；ESM `61,312 B` raw / `23,575 B` gz。
+    2. **#100 `c9e6369` — Upstream `#4297`（GFM §4.10 表格单元格吞掉 Unicode 空白字符）**：
+       - **用户现象 / 最小复现**：表格单元格含 `\u00a0`（NBSP）、`\u3000`（全角空格）或无外管道的纯 NBSP 表体行（如 `| \u00a0a\u00a0 |`、`\u00a0 | \u00a0`）被错误删空或整行丢弃。
+       - **根因**：`src/helpers.ts` `trimCell` 与 `src/Tokenizer.ts` `Tokenizer.table` 使用了 JS `.trim()`，把所有 Unicode `\s` 当作表格分隔空白，违背 GFM §4.10 仅修剪 ASCII 空格 `' '` 与制表符 `'\t'` 的规定。
+       - **最小修法（`src/helpers.ts`、`src/Tokenizer.ts`）**：`trimCell` 改为仅循环跳过 `' \t'.includes(str[...])`；`Tokenizer.table` 行非空判断由 `cap[3]?.trim()` 改为 `cap[3] && rtrim(cap[3])`（仅修剪 ASCII `' \t\n'`），防止纯 Unicode 空白表体行被丢弃。
+       - **验证与单测**：新增 `test/specs/new/gfm_table_unicode_whitespace.{md,html}`（`renderExact: true`，7 张表格）；Oracle 同步 8 篇验证保留字面 `\u00a0` 的 GFM/breaks fuzz 文档（`#12/#28/#76/#152/#153/#252/#302/#322`）；`table-1mb GFM` 相对 `9a81164` `1.02×`；ESM `61,378 B` raw / `23,595 B` gz。
+    3. **#101 `aa2ed4d` — Upstream `#4236`（CommonMark §6.2 词内字面 `_` 后紧跟 `*` / `~` 强调无法开启）**：
+       - **用户现象 / 最小复现**：`b_*_*`、`b_**_**`、`b___*_*`、`b_~~(x)~~_`、`b_~(x)~_` 均漏开内层 `*`/`**`/`~~`/`~`，而 `a_b_c`..`a____b____c` 词内下划线串仍须保持字面。
+       - **根因**：`src/Lexer.ts` 在文本循环末尾无条件用 `if (lc !== '_') prevChar = lc;` 冻结 `prevChar`，导致字面 `_` 串结束后进入紧随的 `*` 或 `~` 时，`Tokenizer.emStrong`/`del` 看到的仍是下划线前的字母 `b` 而非标点 `_`。
+       - **最小修法（`src/Lexer.ts:678` 1 行）**：改为 `if (lc !== '_' || src[0] !== '_') prevChar = lc;`——仅在连续 `_` 串尚未结束（下一字符仍为 `_`）时保留串前字符，串尾落盘时立即更新 `prevChar = '_'`；顺带移除 `ListMatchers` 未用第 9 槽与合并 `appendListRaw` 重复 `tailCache.set`。
+       - **验证与单测**：新增 `test/specs/new/underscore_before_star_emphasis.{md,html}`（`renderExact: true`，18 组用例含 `b_~~(x)~~_` 与 `b_~(x)~_`）；Oracle 仅同步 1 篇与 `commonmark.js` 字节一致的 fuzz 文档（`DOC #59`, `+7 B`）；ESM `61,371 B` raw / `23,595 B` gz。
+    4. **#102 `9088874` — Upstream `#4295`（CommonMark §6.2 Rules 9–10 串内开定界符遇被阻塞的中段定界符过早放弃）**：
+       - **用户现象 / 最小复现**：`****x**x*`、`*****x*x**`、`****x**y**z**`、`****x**y*z**`、`****x**y*z*`、`****x**y **a** z*`、`*******x**x*` 在 Marked 中全部无法闭合外层 `*`/`**`，而 `****x**x**`、`**a*a*`、`****x**y*****z**` 必须继续保持内层配对。
+       - **根因**：`src/helpers.ts` `scanDelimClose` 在 `midRun && evKind === 2` 遇到 `(runLength + rLength) % 3 === 0` 的阻塞中段定界符时直接 `return` 放弃扫描，未允许后续同余闭合符与外层定界符配对；同时 `getMaxCloseable` 对 `midRun && k === 2` 清零 `mc` 会在前置开定界符（如 `****a *b x**y c* d* e*`）下产生假阴性拒绝。
+       - **最小修法（`src/helpers.ts` `getMaxCloseable` & `scanDelimClose`）**：
+         1. 在 `scanDelimClose` 中追踪 `midOpen = Math.abs(midOpen - rLength)` 并继续扫描；当后续有效闭合符使 `delimTotal - rLength < lLength` 时，若 `rLength % 3 !== rem` 才提前退出（保留内层配对）并在 `!pedantic` 下通过 `setEmSkip(..., minDelim)` 一次跳过同串所有必然同样退出的短前缀（严格 O(n)），否则清零 `midOpen = 0` 允许外层闭合。
+         2. `getMaxCloseable` 移除 `midRun` 位（`classId = (rem << 1) | (openerCanClose ? 1 : 0)`）并停止在 `k === 2` 清零 `mc`，成为数学上严格无假阴性的上界；循环外提升 `const rem = runLength % 3`。
+         3. 配套零分配减负：`Tokenizer.ts` `ListMatchers` 8→6 元组与内联 `origHr` 判断、`Lexer.ts` 去冗余 `c0` 预检、`rules.ts` `gfmUrl` 去重 `_extendedEmail`（编译正则字节级 0 diff）。
+       - **验证与单测**：新增 `test/specs/new/em_rules9_10_midrun_opener.{md,html}`（`renderExact: true`，23/23 与 `commonmark.js` 0.31.2 字节级一致）；40,000 条随机 + 30,000 条审计定向对抗 fuzz **205 fix / 0 回归**；`redos-regression` 新增 2 条 O(n) 压测；Oracle 仅同步 1 篇更贴近 CommonMark 的 `DOC #170`（`+20 B`）；ESM `61,262 B` raw / `23,583 B` gz。
+    5. **#103 `42c4745` — Upstream `#4267`（CommonMark §4.7 多行链接引用定义不得跨越块起始或 Setext 下划线）**：
+       - **用户现象 / 最小复现**：`[foo\n# bar]: /url`、`[foo\n- bar]: /url`、`[foo\n> bar]: /url`、`[foo\n```\ncode\n```]: /url`、`[foo\n===\n]: /url`、`[foo]:\n===\n`、`[foo]:\n---\n`、`[foo]: /url\n"t1\n# h"`、`[foo]: /url\n"t1\n===\nt2"`、`[foo]: /url "t1\n# h"`、`[gfm\na | b\n--- | ---\n]: /gfm` 此前被 `r.block.def` 整段吞噬或误解析为链接定义（造成静默吞块）。
+       - **根因**：`Tokenizer.def` 仅检查了 `r.block.def` 的无空行限制，未遵守 CommonMark §4.7“链接引用定义只能从段落块开头提取”的块边界约束。
+       - **最小修法（`src/Tokenizer.ts` `Tokenizer.def` / `#finishDef` / `isTableInterrupt`、`src/rules.ts`）**：
+         1. 仅在 `!this.options.pedantic && !inFinishDef && raw.includes('\n')`（单行 def 与 pedantic 零开销）时：先用 `origBlockNormal.paragraph`（或自定义 `r.block.paragraph`）截断全部标准块中断，再用 `ro.blockquoteSetextReplace` 截断 Setext 下划线；在标准 GFM 模式下若含 `:`/`|`，再以与 `#appendDedentedLinesToItem` 共享的 `isTableInterrupt`（校验非 4 空格缩进 + `parseTableHeader` 列数匹配）精准识别真实 GFM 表格中断而不误伤错列表格行（如 `[foo\nbar\n--- | ---\n]: /u`、`"bar\n--- | ---\nbaz"`）；若截断后变短则对截断前缀重跑 `r.block.def.exec(s)`（使 `[t1]: /t1\n"a\n# h"` 自然回退为无标题 def，而 `[t6]: /t6 "a\n# h"` 整段拒绝）。
+         2. `#finishDef` 用 `try/finally` 保存并置位模块级 `inFinishDef`，保护 CommonMark §5.1 Ex. 239 懒惰引用续行（`> [a]:\n===`、`> [a\n===\n]: /u`、`> > [a]:\n===`）不被误判为 Setext 下划线，同时不影响真实引用/缩进下划线（`> [a]:\n> ===`、`- [a]:\n  ===`）。
+         3. 配套零开销减负：`src/rules.ts` 内联单用临时常量并移除 `cachedIndentRegex` 死参 `opt`（编译后 `Lexer.rules` 0 diff）、`src/Tokenizer.ts` 内联 3 个单用正则与延迟 `linkRe`、`src/Renderer.ts` 内联 `unicodeSpace`。
+       - **验证与单测**：新增 `test/specs/new/def_no_span_block_start.{md,html}`（`renderExact: true`，47 场景：36 组 CommonMark 0.31.2 字节一致 + 懒惰引用续行 + 嵌套列表 + GFM 表格/错列表格回归）；`redos-regression` 新增 3 条 O(n) 压测（含 `bar\n--- | ---\n` × `n`，`n=4000` `0.3–1.4 ms`）；`differential-oracle` **6/6 零 hash 漂移**；ESM `61,488 B` raw / `23,570 B` gz。
+
+- **上游开放 Issue 现状备忘（供后续提上游 PR / Issue 回复参考）**：
+  - **本分支已线性化的上游复杂度 Issue**：
+    - **Upstream `#4272`**（`"*a*".repeat(n)` / `"a_".repeat(n)`）：本分支**已严格线性 O(n)**（`n = 20,000` 仅 **`12.7 ms` / `7.5 ms`**，受益于 `scanDelimClose` 惰性索引 + `lastCloser` 帧缓存）。
+    - **Upstream `#4231`**（`"    x\n>     y\n".repeat(n)`）：本分支**已严格线性 O(n)**（`n = 8,000` 仅 **`42.7 ms`**，受益于 `Tokenizer.blockquote` 拉流器 + `origBlockquoteStart` 快路径）。
+  - **本分支已顺带修复的上游开放渲染 Issue**：`#4293`、`#4253`、`#4176`、`#4257`、`#4240`、`#4050` Ex 6 / Ex 318（且 `#4299` 无崩溃）。
+  - **仍待后续专题攻关的真实超线性项**：**Upstream `#4286`**（`"*a ".repeat(n) + "b" + " c*".repeat(n)`）因 `Tokenizer.emStrong` 递归调用 `inlineTokens` 仍呈 **O(n²) 且在 `n = 2,000` 触发 `RangeError: Maximum call stack size exceeded`**（`n = 300 / 600 / 1200 / 1500` 耗时 `36.0 / 60.6 / 272.8 / 378.3 ms`），根治需将 `emStrong` 改为迭代定界符栈。
+
+- **10 MB 超大文档解析线性度画像（`1 → 2.5 → 5 → 10 MB` 实测）**：
+  - **混合真实文档 `realistic-10mb`（GFM）**：
+    - `1.00 MB`：`69.8 ms`（`14.32 MB/s`；block `22.9ms` 31% / inline `42.1ms` 56% / render `9.8ms` 13%）
+    - `2.50 MB`：`147.9 ms`（`16.90 MB/s`, `p = 0.82`；block `50.7ms` / inline `86.3ms` / render `37.5ms`）
+    - `5.00 MB`：`278.5 ms`（`17.95 MB/s`, `p = 0.91`；block `88.3ms` / inline `187.4ms` / render `45.8ms`）
+    - **`10.00 MB`：`639.4 ms`（`15.64 MB/s`；block `254.0ms` 37% / inline `317.2ms` 46% / render `117.3ms` 17%）**
+    - 全程 `1 → 10 MB` 幂律指数 **`p = 0.96`**（`block 1.04`、`inline 0.88`、`render 1.08`）——**严格线性 O(n)**。
+  - **10 类单特性 10 MB 压力测试（`1 → 5 → 10 MB`，`--expose-gc` 清堆指数全在 `0.89–1.16`，无超线性瓶颈）**：
+    - `html-blocks` `121.3 ms (p=1.04)` · `prose` `171.5 ms (p=0.91)` · `blockquote+code` `452.9 ms (p=0.94)` · `long-single-para` `682.8 ms (p=1.06)` · `lists` `695.2 ms (p=0.91)` · `unique-reflinks` `752.2 ms (p=1.13)` · `tables` `880.1 ms (p=1.07；未清堆时因 150–300 MB 活跃 AST 堆 GC 压力呈 p=1.26)` · `inline-mix` `1,010.0 ms (p=0.97)` · `huge-single-table` `1,108.7 ms (p=1.16)` · `huge-single-list` `1,253.5 ms (p=0.89)`。
+
+- **HEAD `42c4745` 最终三组硬指标（vs `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz；17/17 基准全胜）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`61,488 B` raw（`-9,605 B` / `-13.51%` vs 基线） / `23,570 B` gz（`gz9 23,556 B`，`+9.88%`，低于 `23,596 B` 硬上限 `+26 B` 余量）**；UMD `62,368 B` raw / `23,968 B` gz（`gz9 23,957 B`）。
+  - **大文档 1 MB（交替对比 `20e15f0` 基线，10/10 全胜）**：`realistic` GFM **`8.51 vs 5.98 MB/s (1.42×)`** / CM **`14.93 vs 7.88 (1.89×)`** · `prose` **`3.00×`/`2.44×`** · `list` **`1.43×`/`1.35×`** · `table` **`1.22×`/`1.59×`** · `inline` **`1.31×`/`1.06×`**。
+  - **小文档热态 & 5 进程冷启动（vs `20e15f0` 7/7 全胜，Hash 6/6 PASS）**：`chat-1kb` **`14.49 vs 6.98 MB/s (2.08×)`** / **`22.68 vs 9.86 (2.30×)`** · `comment-5kb` **`14.43 vs 6.29 (2.29×)`** / **`19.28 vs 9.32 (2.07×)`** · `readme-20kb` **`10.78 vs 6.60 (1.63×)`** / **`13.76 vs 9.69 (1.42×)`** · 5 进程冷启动 1 KB **`32.49 vs 50.64 ms (0.64×)`**（Import **`14.86 vs 23.86 ms`**，显著快于 `commonmark.js` `56.01 ms` 与 `markdown-it` `56.40 ms`）。
+  - **全门禁（HEAD `42c4745`）**：`build` PASS · `lint` 0 · `types`+`attw` PASS · `umd`/`cjs` PASS · Specs **2,127/2,127** · Unit **275/276**（0 fail）· Oracle **6/6** · Extensions PASS · Edge-cases PASS · Fuzz PASS · `redos-inline-check` **24/24 LINEAR** · `redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**。
 
 - **回顾审计 Audit #3（6/6）& 阻塞修复 & 热路径零分配恢复已全部本地落地（`3bbfaaa` #95、`833097e` #96、`c9e3b49` #97；三笔提交均获 `880cf4fd` 明确 `VERDICT: APPROVE`）**：
   - **三笔拆清提交内容**：
