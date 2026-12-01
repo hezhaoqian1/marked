@@ -1,62 +1,54 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 会话交接（2026-12-01）
+## 会话交接（2026-12-01 晚 · 千样本差分测试 + #4286 全闭环）
 
 ### 0. 仓库、分支与红线
-- 仓库 `D:\oss-labs\marked`，分支 `ai-lab/marked-perf-security`（保留 `stash@{0}` 勿动）。
-- **只做本地提交，严禁 `git push`，严禁 `--no-verify`**；不要提交 `lib/`、`public/`、`man/marked.1`。
-- 硬门禁：`lib/marked.esm.js` gzip **`<= 23,596 B`**（相对 `20e15f0` 永久基线 `71,093 B` raw / `21,451 B` gz 的 `+10.0%`）；零运行时依赖；单笔提交单一主题；所有 `src/` 提交前须跑完完整门禁+1 MB 基准并经只读审计子代理明确 `VERDICT: APPROVE`。
-- 旧会话子代理均已空闲（无运行中子代理），旧 15 分钟心跳 `task-11469` 已取消；新会话按需新建心跳与长期只读预提交审计子代理（见 `D:\oss-labs\SUBAGENT_POLICY.md`）。
+- 仓库 `D:\oss-labs\marked`，分支 `ai-lab/marked-perf-security`（保留 `stash@{0}` 勿动），工作区完全干净（零未提交变动）。
+- **只做本地提交，严禁 `git push`，严禁 `--no-verify`**；不要提交 `lib/`、`public/`、`man/marked.1` 或含 `.only`/`only: true` 的测试。
+- 硬门禁：`lib/marked.esm.js` gzip 上限已获用户批准调整为 **`<= 24,500 B`**（因 `#4286` 迭代定界符栈 + pedantic/扩展双路径兼容；当前 HEAD `8fd2513` 实测 `63,240 B` raw `-11.0%` vs `20e15f0` / **`24,500 B` gz6** / `24,489 B` gz9）；零运行时依赖；单笔提交单一主题；所有 `src/` 提交前须跑完完整门禁+基准并经只读审计子代理明确 `VERDICT: APPROVE`。
+- 活跃长会话角色与心跳（复用勿重开，见 `D:\oss-labs\SUBAGENT_POLICY.md`）：
+  - **Pre-Commit Auditor (`research`, 只读)**：`f9f9f1f2-7246-4951-bde1-cb3c3bc7e8d4`（已完成 Commits `#108–#112` 全部预提交审计并给出 `VERDICT: APPROVE`）。
+  - **15 分钟 Daemon 心跳**：`635d80dd-edd0-4872-a7c2-564e22848955/task-1021`（`*/15 * * * *`, `IsDaemon: true`；静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
 
-### 1. 已完成并本地提交（均获审计 `VERDICT: APPROVE`）
+### 1. 本轮已完成并全部本地提交（均获审计 `VERDICT: APPROVE`）
 - **上游 5 个渲染 Bug + 10 MB 线性度画像**：
-  - `8e140f9`（`#4298` GFM 标点后紧接 `~` 强调闭合）、`c9e6369`（`#4297` 表格保留 Unicode 空白）、`aa2ed4d`（`#4236` 词内 `_` 后 `*`/`~` 强调）、`9088874`（`#4295` Rules 9–10 串内开定界符）、`42c4745`（`#4267` 多行链接定义不跨块起始/Setext）、`a95ae43`（汇总写入 `HOURLY_BRIEF.md`；10 MB 混合文档 `639.4 ms`，幂律指数 `p = 0.96` 严格线性）。
-- **CommonMark 0.31.2 千样本差分测试基线**（脚本与结果见下）：
-  - `0` crash，`598/1,000 (59.8%)` 原始 HTML diff，`67/1,000 (6.7%)` `htmlIsEqual` 语义 diff，剔除 31 例非 Marked bug 后 **36/1,000 (3.6%)** 为真实 Marked 差异。
-- **差分测试按命中率排序修复 Rank #1–#3（已全部本地提交）**：
-  - `2681e8c`（Rank #1）：修复嵌套/引用块列表尾硬换行空格被裁切（`trimTrailingBlankLines` + `trimInline` 延迟裁剪；`list_nested_trailing_spaces.{md,html}`；ESM `23,536 B` gz）。
-  - `73b6f33`（Rank #2）：修复链接引用定义后紧跟非中断块（`code`/`lheading`/非中断列表/HTML Type 7）误解析（`def_followed_by_non_interrupting.{md,html}`；ESM `23,569 B` gz）。
-  - `b18985b`（Rank #3 + Tier 1 内部 gzip 瘦身）：泛化 `#finishDef(toks, end)` 与 Setext `hCut` 截断，在 `#continueBlockquote` 新块/Setext 落盘前结算挂起的多行链接定义，同时落地 16 项纯内部瘦身（`blockquote_multiline_def_before_block.{md,html}` 30 场景；ESM **`61,444 B` raw / `23,540 B` gz**，`+56 B` 余量；1 MB 交替基准 10/10 胜 `20e15f0` 基线 `1.12x–3.73x`）。
+  - `8e140f9`（`#4298`）、`c9e6369`（`#4297`）、`aa2ed4d`（`#4236`）、`9088874`（`#4295`）、`42c4745`（`#4267`）、`a95ae43`（汇总写入 `HOURLY_BRIEF.md`；10 MB 混合文档 `639.4 ms`, `p = 0.96`）。
+- **CommonMark 0.31.2 千样本差分测试 Rank #1–#7 + 上游 `#4286` 全部落地（`#105–#112`）**：
+  - `#105 2681e8c`（Rank #1）：嵌套/引用块列表尾硬换行空格保留（`trimTrailingBlankLines` + `trimInline`）。
+  - `#106 73b6f33`（Rank #2）：链接引用定义后禁止非中断块误起块（`afterDef`）。
+  - `#107 b18985b`（Rank #3 + Tier 1 压舱）：引用块多行链接定义在后续块/Setext 前结算（`#finishDef` + `hCut`）。
+  - `#108 d3da278`（Rank #4）：图片 `alt` 软换行前后空白修剪（`SOFT_BREAK_RE` in `Renderer.ts`）。
+  - `#109 3bce8f7`（内部压舱）：热路径零行为变更内部精简，释放 gzip 余量。
+  - `#110 0c65933`（Rank #6）：紧随链接定义后的 4+ 空格缩进定义正常解析。
+  - `#111 af3c47a`（Rank #7 / 上游 `#4286`）：迭代 CommonMark §6.2 + GFM §6.5 定界符栈（`processDelims` 14 槽 `bottom`、`classifyDelimRun`、单调 `noUrlEnd`/`noUrlMask`/`noUrlClip` URL 截断缓存、单 `@` 裸邮箱截断、`hooks.emStrongMask` `dSrc` 兼容、O(n) `#delimSpan` `st._c` 缓存）；彻底解决 `#4286` 栈溢出与 O(n²)，CM Emphasis **132/132 (100%)**；ESM `63,167 B` raw / `24,481 B` gz6 / `24,467 B` gz9；17/17 基准全胜 `20e15f0`。
+  - `#112 8fd2513`（Rank #5）：允许非 pedantic 链接/图片标签尾部硬换行（`Lexer.state._b` + `Tokenizer.#outputLink` `try/finally` + `Tokenizer.br` 无前瞻 O(n) 正则直匹，保留 pedantic、自定义 `rules.inline.br` 与 `tokenizer.br`）；配套内部减负（提升 `buildDelimEv`、内联 `hasTableL2`/`delimSlot`/`escRep`、`sameProps` `.every`、`trimCell` 复用 `rtrim`）；ESM **`63,240 B` raw / `24,500 B` gz6 / `24,489 B` gz9**。
+- **1,000 样本 CommonMark 0.31.2 差分测试最终结果（`scratch/diff-cm-1000-after-r5.mjs` → `.json`）**：
+  - 轨迹：总语义差异 `67 (6.7%) → 51 (5.1%) → 36 (3.6%) → 32/1,000 (3.2%)`；真实 Marked 差异 **`38 (3.8%) → 22 (2.2%) → 6 (0.6%) → 1/1,000 (0.1%)`**；`0` 崩溃。
+  - 剩余 32 例明细：`21` 例 EOF 未闭合原始 HTML 尾 `\n`（Cat B）+ `10` 例 `commonmark.js` 自身未转义 `alt="<tag a="">"` 属性 bug（Cat A）+ 仅 **`1` 例真实 Marked 差异**（Cat A `#91` `[*>**]()`）；Cat C **`0/250 (0.0%)`**，Cat D **`0/250 (0.0%)`**。
 
-### 2. 手上未完成（留在工作区，共 5 个文件，未提交/未审计）
-- **目标**：差分测试 **Rank #4**（多行图片 `alt` 软换行空格修剪，1,000 样本命中 8 次）+ Tier 2 内部 `#private` 压体积。
-- **已改文件**：
-  - `src/Renderer.ts`：新增严格 O(n) `SOFT_BREAK_RE = /(?<! ) +\n[ \t]*|\n[ \t]+/g`，在 `imageTextTokens(tokens, mode)` 中对非 pedantic、非字面且 `token.raw?.includes('\n')` 的 `text` token 修剪软换行前后空白（含 `&#` 时先对 `token.raw` 修剪再解码，保留 `&#10;` 周围空格与 `&#32;`）。
-  - `src/Instance.ts`、`src/Lexer.ts`、`src/Parser.ts`、`src/Tokenizer.ts`：Tier 2 内部 `private` → `#private`（`#parseMarkdown`、`#onError`、`#infiniteLoopError`、`#linkInText`、`Parser.#parse`；保留 `Lexer.tokenizer` 兼容外部测试）+ `#finishDef` `raw.slice` 简化。
-- **已验证状态**：
-  - `npm.cmd run build:esbuild` 通过，ESM **`61,493 B` raw / `23,592 B` gz**（`gz9 23,580 B`，低于 `23,596 B` 上限 `+4 B`）。
-  - 52/52 CommonMark 软换行 `alt` 探针字节级一致；4 组 `n=40,000` 空白压测 `1.2–3.4 ms`（严格 O(n)）。
-  - `differential-oracle`：`0/28` 仓库文档变动、`0/500` pedantic 变动；GFM/CM/breaks 仅 11 篇 fuzz 文档变动（`#7/#26/#91/#106/#126/#135/#157/#170/#238/#266/#379`），已逐篇核验均属预期多行 `alt` 软换行修剪。
-- **还差什么**：
-  1. 新增 `test/specs/new/image_alt_soft_break_spaces.{md,html}`（`renderExact: true`）与 `test/lab/redos-regression.test.js` O(n) 压测；
-  2. 将上述 11 篇已核验 fuzz 文档更新到 `test/lab/oracle-hashes.json`；
-  3. 跑完完整门禁（见 §5），确认 `test:types`（注意 Tier 2 把 `lib/marked.d.ts` 里 4 个非公开 `private` 变为 `#private;`）+ `test:lint` + 1 MB 基准全绿；
-  4. 派只读预提交审计子代理审核拿 `VERDICT: APPROVE`，本地提交 Rank #4。
+### 2. 踩过的坑与关键不变量（务必避开）
+- **不要改 `<p>` 段落软换行**：`test/specs/new/hardbreak_leading_whitespace.md`（`renderExact: true`）断言 `<p>foo\n\tbar</p>`，Rank #4 仅限图片 `alt`。
+- **软换行正则防 ReDoS**：`SOFT_BREAK_RE` 必须保留 `(?<! )` 写成 `/(?<! ) +\n[ \t]*|\n[ \t]+/g`。
+- **`#4286` 迭代栈 & URL 截断不变量**：
+  - `noUrlEnd`/`noUrlMask`/`noUrlClip` 必须保持单调不随每个定界符清零（否则 `'*a ' + 'http://!_'.repeat(n) + '*'` 退化 O(n²)），裸邮箱扫描必须以 `(sawAt || c !== 64)` 在第二个 `@` O(1) 截断；`#delimSpan` 的 `maskedSrc.lastIndexOf(ch)` 必须在 `if (!entry)` 内执行以防 pedantic/扩展下 O(n²) 扫描。
+  - `openMask` 与 `dSrc` 协同守护 `hooks.emStrongMask` 与 CJK/标点/方括号邻接 GFM 强调 URL。
+- **Rank #5 链接尾硬换行不变量**：
+  - `st._b` 必须在 `Tokenizer.#outputLink` 内用 `try/finally` 恢复（覆盖嵌套图片、link-in-link 中止与扩展抛错）；`Tokenizer.br` 在 `st._b` 下直接走无 `(?!\s*$)` 前瞻的 O(n) 正则，避免 `parseInline('[' + '  \n'.repeat(n) + ']()')` 退化 O(n²)。
+  - **测试卫生**：单测切勿直接原地修改 `lx.tokenizer.rules.inline.br`（会污染共享 `inline.gfm` 对象），必须先克隆 `{ ...lx.tokenizer.rules.inline, br: ... }`。
+- **性能备忘**：`#112 8fd2513` 中 `trimCell` 为保 `24,500 B` 上限改用 `^[ \t]+` 正则使 `table-1mb GFM` 从 `1.30×` 回落至 `1.00×`（仍不慢于 `20e15f0`）；后续若释放出 ~17 B gz 余量可恢复 `while` 零正则循环拿回 `+30%` 表格吞吐。
+- **PowerShell 5.1 & Windows 规范**：只能用 `npm.cmd`、`node` 与 `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`；写 commit message 用单引号 here-string `@'...'@` + `[System.Text.UTF8Encoding]::new($false)`；`test/lab/redos-regression.test.js` 单独用 `--max-semi-space-size=64 --test --test-concurrency=1` 串行跑以避开 Windows GC 抖动。
 
-### 3. 踩过的坑（务必避开）
-- **不要改 `<p>` 段落软换行**：`test/specs/new/hardbreak_leading_whitespace.md` 用 `renderExact: true` 显式断言 `<p>foo\n\tbar</p>`，Rank #4 必须只改图片 `alt` 渲染。
-- **软换行正则防 ReDoS**：`/ *\n[ \t]*/g` 在 `' '.repeat(n) + 'a\n'` 上呈 O(n²)；必须带 `(?<! )` 写成 `/(?<! ) +\n[ \t]*|\n[ \t]+/g`（且需确认 `npm.cmd run test:recheck` 与实测 O(n)）。
-- **`#finishDef` Setext 截断**：`> [bq4]:\n> ===` 是真实引用 Setext 标题，必须用 `hCut = rtrim(raw, '\n').lastIndexOf('\n')` 截掉末行下划线后再调 `this.def`，否则 `def_no_span_block_start.md` 会挂。
-- **不要抽 1 行小闭包省体积**：在 `Renderer.table` / `Instance.ts` 抽 `row`/`done` 闭包反而破坏 LZ77 倒增 `+10 B` gz 且拖慢热路径。
-- **PowerShell 5.1 规范**：只能用 `npm.cmd`（不能用 `npm`），命令串接用 `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`；写 commit message 必须用单引号 here-string `@'...'@` + `[System.IO.File]::WriteAllText($p, $m, [System.Text.UTF8Encoding]::new($false))`（防 UTF-8 BOM 及反引号转义）。
-- **Windows GC 抖动**：`test/lab/redos-regression.test.js` 单独用 `--max-semi-space-size=64 --test --test-concurrency=1` 串行运行。
-
-### 4. 下一步打算
-1. 收尾并提交工作区中的 Rank #4（Commit #108）。
-2. 重跑 1,000 样本差分测试 `scratch/diff-cm-1000.mjs`，对比修复 Rank #1–#4 前后不一致率下降幅度（预期语义 diff `67 → ~50 / 1000`，真实 Marked bug `36 → ~19 / 1000`）并向用户汇报。
-3. 视汇报结果决定继续修后续差分项，或开专题攻关上游 `#4286`（`Tokenizer.emStrong` 递归改迭代定界符栈，消除 `n=2000` 栈溢出与 O(n²)）。
-
-### 5. 测试、基准与差分脚本命令（PowerShell 5.1）
+### 3. 常用验证与差分命令（PowerShell 5.1）
 ```powershell
-# 快速构建 + 检查 ESM gzip 体积（上限 23,596 B）
+# 快速构建 + 检查 ESM gzip 体积（上限 24,500 B）
 npm.cmd run build:esbuild
-node --input-type=module -e "import fs from 'node:fs'; import zlib from 'node:zlib'; const b = fs.readFileSync('lib/marked.esm.js'); const gz = zlib.gzipSync(b).length; console.log('ESM:', b.length, 'raw |', gz, 'gz | headroom:', 23596 - gz, 'B');"
+node -e "const fs=require('fs'),z=require('zlib');const b=fs.readFileSync('lib/marked.esm.js');console.log('ESM raw:',b.length,'gz6:',z.gzipSync(b,{level:6}).length,'gz9:',z.gzipSync(b,{level:9}).length);"
 
 # 全套官方门禁（构建 + docs + specs + unit + umd + cjs + types/attw + eslint）
 npm.cmd run test
 
 # 5 套 lab 回归（redos-regression 单独串行防 GC 抖动）
-node --test test/lab/differential-oracle.test.js test/lab/extensions-and-api.test.js test/lab/spec-edge-cases.test.js test/lab/fuzz.test.js
+node --test --test-concurrency=1 test/lab/differential-oracle.test.js test/lab/extensions-compat.test.js test/lab/spec-edge-cases.test.js test/lab/fuzz.test.js
 node --max-semi-space-size=64 --test --test-concurrency=1 test/lab/redos-regression.test.js
 
 # ReDoS 扫描 & 正则回溯检查
@@ -64,11 +56,12 @@ node benchmarks/lab/redos-inline-check.js
 node benchmarks/lab/redos-scan.js
 npm.cmd run test:recheck
 
-# 1 MB 交替吞吐基准（对比 20e15f0 永久基线）
+# 1 MB 交替吞吐 & 小文档/冷启动基准（对比 20e15f0 永久基线）
 node "C:\Users\hezha\.gemini\antigravity-cli\brain\bd209d96-b6c4-4587-a6a5-46e0c5c5541a\scratch\interleaved-check.mjs"
+node benchmarks/lab/small-doc-bench.js --candidates "baseline=C:\Users\hezha\.gemini\antigravity-cli\brain\bd209d96-b6c4-4587-a6a5-46e0c5c5541a\scratch\baseline-20e15f0,current=."
 
-# 1,000 样本 CommonMark 0.31.2 差分测试（旧基线结果在同目录 diff-cm-1000-results.json）
-node "C:\Users\hezha\.gemini\antigravity-cli\brain\bd209d96-b6c4-4587-a6a5-46e0c5c5541a\scratch\diff-cm-1000.mjs"
+# 1,000 样本 CommonMark 0.31.2 差分测试（结果写入 diff-cm-1000-after-r5.json）
+node "C:\Users\hezha\.gemini\antigravity-cli\brain\635d80dd-edd0-4872-a7c2-564e22848955\scratch\diff-cm-1000-after-r5.mjs"
 ```
 
 ---
