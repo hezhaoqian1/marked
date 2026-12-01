@@ -40,6 +40,7 @@ const hasTableL2 = (s: string, i = 0) => {
   return TBL_L2.test(s);
 };
 export const defLinks = new WeakSet<object>();
+export const trimInline = new WeakSet<Token[]>();
 const tailCache = new WeakMap<object, [string, number]>();
 let pedFastLink: RegExp | undefined;
 let inFinishDef = false;
@@ -878,8 +879,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
 
         if (!consumedRawLines.length) break;
-        const consumedRawStr = rtrim(consumedRawLines.join('\n'));
-        const dedentedStr = rtrim(dedentedLines.join('\n'));
+        const consumedRawStr = trimTrailingBlankLines(consumedRawLines.join('\n'), 0);
+        const dedentedStr = trimTrailingBlankLines(dedentedLines.join('\n'), 0);
         this.#appendDedentedLinesToItem(listToken, lastItem, dedentedLines);
         appendListRaw(listToken, lastItem, consumedRawStr, dedentedStr, itemIndent, consumedRawLines.at(-1)!);
         continue;
@@ -1087,23 +1088,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       const lastItem = list.items.at(-1);
       if (!lastItem) return;
-      list.raw = rtrim(listSrc.slice(0, listSrc.length - src.length));
-      for (let lc: Token | undefined = lastItem; lc;) {
-        const t: string = lc.type, isList = t === 'list', isContainer = isList || t === 'list_item' || t === 'blockquote';
-        if (isContainer || isTextToken(lc) || t === 'html') {
-          lc.raw = rtrim(lc.raw);
-          if ((lc as Tokens.Text).text) (lc as Tokens.Text).text = rtrim((lc as Tokens.Text).text);
-        }
-        if (isContainer) {
-          lc = isList ? (lc as Tokens.List).items.at(-1) : (lc as Tokens.Blockquote | Tokens.ListItem).tokens.at(-1);
-        } else {
-          const li = iq.at(-1);
-          if (isTextToken(lc) && li && li.tokens === lc.tokens) li.src = rtrim(li.src);
-          break;
-        }
-      }
+      list.raw = trimTrailingBlankLines(listSrc.slice(0, listSrc.length - src.length), 0);
+      lastItem.raw = trimTrailingBlankLines(lastItem.raw, 0);
+      lastItem.text = trimTrailingBlankLines(lastItem.text, 0);
 
       flushItems();
+
+      const leaf = tailTokens(lastItem.tokens)?.at(-1);
+      if (isTextToken(leaf) && leaf.tokens) trimInline.add(leaf.tokens);
 
       for (let i = 0; i < list.items.length; i++) {
         const item = list.items[i], itemToken = item.tokens[0];

@@ -1,4 +1,4 @@
-import { _Tokenizer, defLinks, execMaskedLink } from './Tokenizer.ts';
+import { _Tokenizer, defLinks, execMaskedLink, trimInline } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import {
   other,
@@ -255,7 +255,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // an inline <a>, <pre>, <code>, <kbd> or <script> left open ends with the block
         // holding it; carried over, it would suppress later autolinks or text escaping
         st.inLink = st.inRawBlock = false;
-        this.inlineTokens(next.src, next.tokens);
+        this.inlineTokens(trimInline.has(next.tokens) ? rtrim(next.src) : next.src, next.tokens);
       }
     } finally {
       st._s = undefined;
@@ -337,7 +337,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // newline
           if (token = t.space(src)) {
             src = src.slice(token.raw.length);
-            if (token.raw.length === 1 && lastToken !== undefined) {
+            if (token.raw === '\n' && lastToken !== undefined) {
               // if there's a single \n as a spacer, it's terminating the last line,
               // so move it there so that we don't get unnecessary paragraph tags
               lastToken.raw += '\n';

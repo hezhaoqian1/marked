@@ -1140,6 +1140,16 @@ describe('ReDoS time-complexity regression suite', () => {
         (n) => '[foo]: /u\n"' + 'bar\n--- | ---\n'.repeat(n) + 'baz"',
         { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
       );
+      assertLinearScaling(
+        'list-nested-trailing-spaces-lazy',
+        (n) => '* - a  \n' + '  b  \n'.repeat(n) + 'lazy',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'bq-list-trailing-spaces-lazy-repeat',
+        (n) => ('> - b  \nhello\n\n').repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
     });
   });
 });

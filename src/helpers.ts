@@ -105,16 +105,16 @@ export function rtrim(str: string, c = ' \t\n') {
   return str.slice(0, end);
 }
 
-export function trimTrailingBlankLines(str: string): string {
+export function trimTrailingBlankLines(str: string, keep = 1): string {
   let end = str.length, blanks = 0;
   for (;;) {
     const nl = end > 0 ? str.lastIndexOf('\n', end - 1) : -1;
     if (rtrim(str.slice(nl + 1, end), ' \t')) break;
     blanks++;
-    if (nl < 0) return blanks <= 1 ? str : '';
+    if (nl < 0) return blanks <= keep ? str : '';
     end = nl;
   }
-  return blanks <= 1 ? str : str.slice(0, end);
+  return blanks <= keep ? str : str.slice(0, end);
 }
 
 /**
