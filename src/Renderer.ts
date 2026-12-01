@@ -7,8 +7,6 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 import type { Token, Tokens } from './Tokens.ts';
 import type { _Parser } from './Parser.ts';
 
-const unicodeSpace = /\s/;
-
 // Literal code, escaped punctuation and autolinks must survive the later
 // alt-attribute escaping. Copy tokens so rendering the image cannot change
 // the token tree.
@@ -46,7 +44,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   code({ text, lang, escaped }: Tokens.Code): RendererOutput {
-    const langString = lang ? lang.split(unicodeSpace, 1)[0] : '';
+    const langString = lang ? lang.split(/\s/, 1)[0] : '';
 
     // An empty code block has no content, so it must not gain a newline.
     const code = text ? (text.endsWith('\n') ? text : text + '\n') : '';
