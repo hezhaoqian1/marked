@@ -567,9 +567,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           break;
         }
       }
-      while (frames?.length && typeof frames.at(-1) === 'function') (frames.pop() as () => void)();
+      while (frames?.length && typeof frames.at(-1) === 'function') (frames.pop() as (fs: BlockFrame[]) => void)(frames);
       if (!frames?.length) break;
-      const next = frames.pop() as Exclude<BlockFrame, () => void>, c = next[2];
+      const next = frames.pop() as Exclude<BlockFrame, (fs: BlockFrame[]) => void>, c = next[2];
       fToks = next[1];
       st.top = next[3];
       st.inBlockquote = next[4];

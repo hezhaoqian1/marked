@@ -4125,3 +4125,51 @@ describe('Audit remediation #3: iterative walkTokens on deeply nested ASTs', () 
     }
   });
 });
+
+describe('Audit remediation #4: iterative nested multi-chunk blockquotes and O(1)-lookup #continueChild', () => {
+  it('parses deeply nested multi-chunk blockquotes iteratively in GFM and pedantic modes without stack overflow', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const ped = new Marked(PEDANTIC);
+
+    const N = 850;
+    const lines = [];
+    for (let i = 1; i <= N; i++) {
+      lines.push('> '.repeat(i) + 'a');
+      lines.push('> '.repeat(i - 1) + 'lazy');
+    }
+    const md = lines.join('\n');
+    const expected = '<blockquote>\n<p>a\nlazy</p>\n'.repeat(N) + '</blockquote>\n'.repeat(N);
+    assert.strictEqual(gfm.parse(md), expected);
+    assert.strictEqual(ped.parse(md), expected);
+
+    // Multi-chunk blockquote with list absorption, list merging, and split link defs
+    assert.strictEqual(
+      gfm.parse('> - a\nlazy\n>   more\n> - b'),
+      '<blockquote>\n<ul>\n<li>a\nlazy\nmore</li>\n<li>b</li>\n</ul>\n</blockquote>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('> [k]: /u\n"t"\n> [k]'),
+      '<blockquote>\n<p><a href="/u" title="t">k</a></p>\n</blockquote>\n',
+    );
+
+    // Unwind-reenter descending staircase stays fast via cached quote offsets (no O(N^3) rescan)
+    const M = 400;
+    const uLines = [];
+    for (let i = 1; i <= M; i++) uLines.push('> '.repeat(i) + 'a');
+    uLines.push('lazy');
+    for (let i = M - 1; i >= 1; i--) {
+      uLines.push('> '.repeat(i) + 'b');
+      uLines.push('> '.repeat(i - 1) + 'lazy2');
+    }
+    const t0 = performance.now();
+    const uHtml = gfm.parse(uLines.join('\n'));
+    const dt = performance.now() - t0;
+    assert.strictEqual(
+      uHtml,
+      '<blockquote>\n<p>a</p>\n'.repeat(M - 1)
+        + '<blockquote>\n<p>a\nlazy' + '\nb\nlazy2'.repeat(M - 1) + '</p>\n'
+        + '</blockquote>\n'.repeat(M),
+    );
+    assert.ok(dt < 1000, `expected unwind-reenter M=${M} < 1000ms, got ${dt.toFixed(1)}ms`);
+  });
+});
