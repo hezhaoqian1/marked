@@ -348,7 +348,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
 
         // def
-        if (lt !== 'text' && (!stockBlock || c0 === 32 || c0 === 91) && (token = t.def(src))) {
+        const ws = (afterDef && rb.def === b0.def && /^(?: {4}| {0,3}\t)[ \t]*(?=\[)/.exec(src)?.[0]) || '';
+        if (lt !== 'text' && (!stockBlock || c0 === 32 || c0 === 91 || ws) && (token = t.def(src.slice(ws.length)))) {
+          if (ws) token.raw = ws + token.raw;
           src = src.slice(token.raw.length);
           if (lt === 'paragraph') {
             append(lastToken as Tokens.Paragraph, token.raw, token.raw);

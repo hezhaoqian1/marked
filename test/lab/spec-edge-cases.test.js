@@ -3282,4 +3282,89 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
       '<img src="/img" alt="a \n b">',
     );
   });
+
+  it('CommonMark §4.7: parses indented link definitions immediately after def while preserving pedantic, AST raw, and custom def overrides', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(m.parse('[k]: /u\n    [k2]: /v\n\n[k] [k2]'), '<p><a href="/u">k</a> <a href="/v">k2</a></p>\n');
+      assert.strictEqual(m.parse('[k]: /u\n\t[k2]: /v\n\n[k] [k2]'), '<p><a href="/u">k</a> <a href="/v">k2</a></p>\n');
+      assert.strictEqual(m.parse('[k]: /u\n  \t[k2]: /v\n\n[k] [k2]'), '<p><a href="/u">k</a> <a href="/v">k2</a></p>\n');
+    }
+    // GFM table immediately after indented def
+    assert.strictEqual(
+      gfm.parse('[k]: /u\n    [k2]: /v\na | b\n- | -\n\n[k] [k2]'),
+      '<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n<p><a href="/u">k</a> <a href="/v">k2</a></p>\n',
+    );
+    // Pedantic preserves legacy indented code block behavior after def
+    assert.strictEqual(ped.parse('[k]: /u\n    [k2]: /v\n\n[k] [k2]'), '<pre><code>[k2]: /v\n\n</code></pre>\n<p>[k] [k2]</p>\n');
+    assert.strictEqual(ped.parse('[k]: /u\n\t[k2]: /v\n\n[k] [k2]'), '<pre><code>[k2]: /v\n\n</code></pre>\n<p>[k] [k2]</p>\n');
+
+    // AST token.raw preserves exact leading whitespace and total input length
+    const md = '[k]: /u\n    [k2]: /v\n\t[k3]: /w';
+    const toks = cm.lexer(md);
+    assert.strictEqual(toks.length, 3);
+    assert.deepStrictEqual(toks.map(t => [t.type, t.tag, t.raw]), [
+      ['def', 'k', '[k]: /u\n'],
+      ['def', 'k2', '    [k2]: /v\n'],
+      ['def', 'k3', '\t[k3]: /w'],
+    ]);
+    assert.strictEqual(toks.map(t => t.raw).join(''), md);
+
+    // Custom tokenizer.def spy returning false preserves unmodified 1-3 space src and stock parity for 4+ spaces/tabs
+    const seen = [];
+    const spy = new Marked(COMMONMARK);
+    spy.use({
+      tokenizer: {
+        def(src) {
+          seen.push(src);
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(spy.parse('[k]: /u\n  [k2]: /v\n    [k3]: /w\n\t[k4]: /x\n\n[k] [k2] [k3] [k4]'), '<p><a href="/u">k</a> <a href="/v">k2</a> <a href="/w">k3</a> <a href="/x">k4</a></p>\n');
+    assert.ok(seen.some(s => s.startsWith('  [k2]: /v')), '1-3 space def must reach custom tokenizer.def unmodified');
+
+    // Custom tokenizer.def returning undefined suppresses indented def
+    const suppress = new Marked(COMMONMARK);
+    suppress.use({
+      tokenizer: {
+        def(src) {
+          if (src.startsWith('[k2]')) return undefined;
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(suppress.parse('[k]: /u\n    [k2]: /v\n\n[k] [k2]'), '<p>    [k2]: /v</p>\n<p><a href="/u">k</a> [k2]</p>\n');
+
+    // Custom rules.block.def override is not altered by stock indented-def stripping
+    const lx = new Lexer(COMMONMARK);
+    const origDef = lx.options.tokenizer.rules.block.def;
+    lx.options.tokenizer.rules = {
+      ...lx.options.tokenizer.rules,
+      block: { ...lx.options.tokenizer.rules.block, def: new RegExp(origDef.source) },
+    };
+    const customToks = lx.lex('[k]: /u\n    [k2]: /v\n\n[k] [k2]');
+    assert.strictEqual(customToks[0].type, 'def');
+    assert.strictEqual(customToks[1].type, 'paragraph');
+    assert.strictEqual(customToks[1].text, '    [k2]: /v');
+    assert.strictEqual(customToks.links.k2, undefined);
+
+    // Frozen custom tokenizer.def return value must not throw when ws === ''
+    const frozenDef = new Marked(COMMONMARK);
+    frozenDef.use({
+      tokenizer: {
+        def(src) {
+          if (src.startsWith('[frozen]: /f')) {
+            return Object.freeze({ type: 'def', raw: '[frozen]: /f', tag: 'frozen', href: '/f', title: '' });
+          }
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(frozenDef.parse('[frozen]: /f'), '');
+  });
 });
