@@ -1115,6 +1115,16 @@ describe('ReDoS time-complexity regression suite', () => {
         (n) => '[`]`](' + '[a]('.repeat(n) + ')',
         { sizes: [2000, 4000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
       );
+      assertLinearScaling(
+        'issue4295-midrun-long-run-balanced',
+        (n) => '*'.repeat(3 * n + 1) + 'x**y' + ' *a a* '.repeat(n) + ' a** '.repeat(n),
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4295-midrun-alt-2-5',
+        (n) => '****' + 'x**y*****'.repeat(n) + 'z**',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
     });
   });
 });

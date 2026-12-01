@@ -504,7 +504,7 @@ const gfmUrl = edit(
   /^(?:mailto:J|xmpp:J(?:\/[A-Za-z0-9@.]+)?)|^((?:K):\/\/|www\.)[a-zA-Z0-9\-][^\s<]*|^M/,
   /J/g, _extendedEmail,
   'K', _caseInsensitiveProtocol,
-  'M', /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/,
+  'M', _extendedEmail.source.replace('@', '(@)'),
 );
 const gfmBackpedal = /^(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)](?!$))+/;
 const inlineTextGfm = edit(

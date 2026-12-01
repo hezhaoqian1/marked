@@ -344,7 +344,7 @@ function isBlankLine(line: string, rules: Rules): boolean {
  * Single-line equivalent of the `blockquoteParagraph` interruption lookahead in `rules.ts`.
  * 4+ leading spaces remain allowed as lazy paragraph continuation (CommonMark Ex. 238).
  */
-function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockHr: boolean, hasNewline = true): boolean {
+function interruptsBlockquoteParagraph(line: string, rules: Rules, hasNewline = true): boolean {
   if (isBlankLine(line, rules)) return hasNewline || !line;
   let pos = 0;
   while (pos < 4 && line.charCodeAt(pos) === 32) pos++;
@@ -356,7 +356,7 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, useFastBlockH
       ? ro.htmlBeginRegex(4).test(line)
       : c === 96 || c === 126
         ? ro.blockquoteFenceOpen.test(line)
-        : ((c === 95 || c === 42 || c === 45) && (useFastBlockHr ? isHrLine(line, 3) : rules.block.hr.test(line)))
+        : ((c === 95 || c === 42 || c === 45) && (rules.block.hr === origHr ? isHrLine(line, 3) : rules.block.hr.test(line)))
       || ((c === 42 || c === 45 || c === 43 || (c >= 48 && c <= 57)) && ro.blockquoteListItemStart.test(line));
 }
 
@@ -373,9 +373,7 @@ type ListMatchers = [
   RegExp, // htmlBegin
   RegExp, // blockquoteBegin
   RegExp, // nextBullet
-  RegExp, // hrRegex
-  number, // hrMaxSpaces
-  boolean, // useFastHr
+  RegExp | number, // hrRegex or fast-path maxSpaces
 ];
 
 function makeListMatchers(rules: Rules, indent: number, pedantic: boolean): ListMatchers {
@@ -386,9 +384,7 @@ function makeListMatchers(rules: Rules, indent: number, pedantic: boolean): List
     ro.htmlBeginRegex(indent),
     ro.blockquoteBeginRegex(indent),
     ro.nextBulletRegex(indent),
-    ro.hrRegex(indent),
-    Math.max(0, Math.min(3, indent - 1)),
-    ro.hrRegex === origHrRegex,
+    ro.hrRegex === origHrRegex ? Math.max(0, Math.min(3, indent - 1)) : ro.hrRegex(indent),
   ];
 }
 
@@ -397,7 +393,7 @@ function endsListItem(line: string, m: ListMatchers, includeBlockquoteAndBullet:
     || m[0].test(line)
     || m[1].test(line)
     || m[2].test(line)
-    || (m[7] ? isHrLine(line, m[6]) : m[5].test(line));
+    || (typeof m[5] === 'number' ? isHrLine(line, m[5]) : m[5].test(line));
 }
 
 function tailTokens(toks: Token[], r?: Rules): Token[] | undefined {
@@ -432,9 +428,9 @@ function appendLazyText(
   tailCache.set(child, [lastRawLine, 0]);
 }
 
-function isBqLineInterrupted(line: string, stripDepth: number, rules: Rules, useFastBlockHr: boolean, lazyOnly?: boolean): boolean {
+function isBqLineInterrupted(line: string, stripDepth: number, rules: Rules, lazyOnly?: boolean): boolean {
   const bq = rules.other.blockquoteStart.test(line);
-  return lazyOnly ? bq || interruptsBlockquoteParagraph(line, rules, useFastBlockHr) : stripDepth > 0 && !bq && interruptsBlockquoteParagraph(line, rules, useFastBlockHr);
+  return lazyOnly ? bq || interruptsBlockquoteParagraph(line, rules) : stripDepth > 0 && !bq && interruptsBlockquoteParagraph(line, rules);
 }
 
 /**
@@ -760,7 +756,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     let idx = startIdx;
     const r = this.rules;
     const ro = r.other;
-    const useFastBlockHr = r.block.hr === origHr;
 
     while (hasLine(lines, idx, pull)) {
       const line = stripQuoteMarkers(lines[idx], stripDepth, r);
@@ -770,7 +765,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       } else if (!(outer && !idx)) {
         const lastToken = bqToken.tokens.at(-1), lt = lastToken?.type;
         if (!lt || /^(?:code|heading|hr|html|table|space)$/.test(lt)
-          || (!outer && (isBlankLine(tailCache.get(bqToken)?.[0] ?? lastLineOf(bqToken.text), r) || interruptsBlockquoteParagraph(line, r, useFastBlockHr)))) {
+          || (!outer && (isBlankLine(tailCache.get(bqToken)?.[0] ?? lastLineOf(bqToken.text), r) || interruptsBlockquoteParagraph(line, r)))) {
           break;
         }
         if (lt === 'blockquote' || lt === 'list') {
@@ -794,7 +789,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (ro.blockquoteStart.test(stripped)) {
           if (!allowQuoted) break;
           inBq = true;
-        } else if (inBq || (!outer && ((!allowQuoted && chunkLines.length && setextUnderlineWithTabs.test(stripped)) || interruptsBlockquoteParagraph(stripped, r, useFastBlockHr)))) {
+        } else if (inBq || (!outer && ((!allowQuoted && chunkLines.length && setextUnderlineWithTabs.test(stripped)) || interruptsBlockquoteParagraph(stripped, r)))) {
           break;
         }
         chunkLines.push(stripped);
@@ -824,13 +819,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const ro = r.other;
     const itemIndent = tailCache.get(lastItem)?.[1] || computeListItemIndent(firstLineOf(lastItem.raw), pedantic, r);
     const matchers = makeListMatchers(r, itemIndent, pedantic);
-    const useFastBlockHr = r.block.hr === origHr;
 
     let idx = startIdx;
 
     while (hasLine(lines, idx, pull)) {
       const firstRaw = stripQuoteMarkers(lines[idx], stripDepth, r);
-      if (isBqLineInterrupted(firstRaw, stripDepth, r, useFastBlockHr, lazyOnly)) break;
+      if (isBqLineInterrupted(firstRaw, stripDepth, r, lazyOnly)) break;
       const [firstNext, firstNoTabs] = normListLine(firstRaw, r, pedantic);
       if (endsListItem(firstNext, matchers, true)) break;
 
@@ -858,7 +852,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         let pedLine = line, pedBlank = blankLine;
         while (hasLine(lines, idx, pull)) {
           const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
-          if (isBqLineInterrupted(rawLine, stripDepth, r, useFastBlockHr)) break;
+          if (isBqLineInterrupted(rawLine, stripDepth, r)) break;
           const [nextLine, noTabs] = normListLine(rawLine, r, pedantic);
           if (endsListItem(nextLine, matchers, true)) break;
           const isBlank = isBlankLine(nextLine, r), lead = noTabs.search(ro.nonSpaceChar);
@@ -908,7 +902,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       while (hasLine(lines, idx, pull)) {
         const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
-        if (isBqLineInterrupted(rawLine, stripDepth, r, useFastBlockHr, lazyOnly)) break;
+        if (isBqLineInterrupted(rawLine, stripDepth, r, lazyOnly)) break;
         const [nextLine, nextLineWithoutTabs] = normListLine(rawLine, r, pedantic);
         if (endsListItem(nextLine, matchers, true)) break;
         const li = nextLineWithoutTabs.search(ro.nonSpaceChar);
@@ -930,7 +924,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   blockquote(src: string): Tokens.Blockquote | undefined {
-    const r = this.rules, useFastBlockHr = r.block.hr === origHr;
+    const r = this.rules;
     let lines: string[], pull: LinePuller | undefined;
     if (r.block.blockquote === origBlockquote && r.other.blockquoteStart === origBlockquoteStart) {
       if (!origBlockquoteStart.test(src)) return;
@@ -942,7 +936,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           canLazy = !isBlankLine(after, r) && !(!lines.length && after.startsWith('    '));
           return false;
         }
-        return !canLazy || interruptsBlockquoteParagraph(ln, r, useFastBlockHr, hasNl);
+        return !canLazy || interruptsBlockquoteParagraph(ln, r, hasNl);
       });
     } else {
       const cap = r.block.blockquote.exec(src);

@@ -632,9 +632,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // a following `www.` to trigger an autolink.
           const lt = firstCode === 119 && pos && ri.url === origInGfm.url && src.startsWith('www.') ? tokens.at(-1)?.type : '';
           const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
-          const c0 = firstCode | 32;
           const canUrl = !stockUrlGfm
-            || (!bw && (c0 === 104 || c0 === 102 || c0 === 119 || c0 === 109 || c0 === 120) && URL_PREFIX_RE.test(src))
+            || (!bw && URL_PREFIX_RE.test(src))
             || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
           if (canUrl) {
             st._u = bw;

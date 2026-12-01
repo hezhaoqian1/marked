@@ -215,16 +215,14 @@ function getMaxCloseable(index: DelimIndex, classId: number, isDel?: boolean): I
   if (arr) return arr;
   const ev = index[0], m = ev.length >> 2;
   arr = new Int32Array(m + 1);
-  const skipMod = isDel || !classId ? -1 : 3 - (classId >> 2), canClose = classId & 2, midRun = classId & 1;
+  const skipMod = isDel || !classId ? -1 : 3 - (classId >> 1), canClose = classId & 1;
   let mc = 0;
   for (let i = m - 1; i >= 0; i--) {
     const rLen = ev[(i << 2) + 2], k = ev[(i << 2) + 3];
     if (isDel && rLen !== classId + 1) {
       // ignore non-matching tilde run length
     } else if (!k) mc = mc > rLen ? mc - rLen : 0;
-    else if (skipMod !== -1 && (k === 2 || canClose) && rLen % 3 === skipMod) {
-      if (midRun && k === 2) mc = 0;
-    } else mc += rLen;
+    else if (skipMod === -1 || !(k === 2 || canClose) || rLen % 3 !== skipMod) mc += rLen;
     arr[i] = mc;
   }
   index[1][classId] = arr;
@@ -287,8 +285,8 @@ export function scanDelimClose(
   }
 
   let index = scanReg && frame?.[8]?.[slot] === scanReg ? frame[7]?.[slot] : undefined;
-  let k = 0, delimTotal = lLength, midDelimTotal = 0, hops = 0, checkIndex = !!index;
-  const haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart), reg = scanReg ?? endReg, limit = scanReg ? lastCloser : lastCloser - windowStart, baseOffset = scanReg ? -srcStart : lLength;
+  let k = 0, delimTotal = lLength, minDelim = lLength, midDelimTotal = 0, midOpen = 0, hops = 0, checkIndex = !!index;
+  const rem = runLength % 3, haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart), reg = scanReg ?? endReg, limit = scanReg ? lastCloser : lastCloser - windowStart, baseOffset = scanReg ? -srcStart : lLength;
   if (!index) reg.lastIndex = scanReg ? scanStart : 0;
 
   for (;;) {
@@ -311,16 +309,14 @@ export function scanDelimClose(
         const mid = (k + hi) >>> 1;
         if (ev[mid << 2] < scanStart) k = mid + 1; else hi = mid;
       }
-      const rem = runLength % 3;
-      const classId = isDel ? lLength - 1 : (rem ? (rem << 2) | (openerCanClose ? 2 : 0) | (midRun ? 1 : 0) : 0);
-      if (lLength > getMaxCloseable(index, classId, isDel)[k]) {
-        if (!isDel && state && lLength > 1) {
-          setEmSkip(state, maskedSrc, srcStart, lLength, DELIMS.charCodeAt(slot), lLength - getMaxCloseable(index, pedantic ? 0 : (slot || !classId ? classId : classId | 1))[k]);
-        }
+      const classId = isDel ? lLength - 1 : (rem ? (rem << 1) | (openerCanClose ? 1 : 0) : 0);
+      const maxClose = getMaxCloseable(index, classId, isDel)[k];
+      if (lLength > maxClose) {
+        if (!isDel) setEmSkip(state, maskedSrc, srcStart, lLength, DELIMS.charCodeAt(slot), lLength - (pedantic ? getMaxCloseable(index, 0)[k] : maxClose));
         return;
       }
-      delimTotal = lLength;
-      midDelimTotal = 0;
+      delimTotal = minDelim = lLength;
+      midDelimTotal = midOpen = 0;
     }
     let rLength: number, evKind: number, rStart: number;
     if (index) {
@@ -353,19 +349,23 @@ export function scanDelimClose(
       delimTotal += rLength;
       continue;
     }
-    if (!isDel && (evKind === 2 || openerCanClose) && runLength % 3 && !((runLength + rLength) % 3)) {
-      if (midRun && evKind === 2) {
-        if (!index && scanReg && frame && lLength > 2) {
-          checkIndex = true;
-          continue;
-        }
-        return;
-      }
+    if (!isDel && (evKind === 2 || openerCanClose) && rem && !((runLength + rLength) % 3)) {
+      if (midRun && evKind === 2) midOpen = Math.abs(midOpen - rLength);
       midDelimTotal += rLength;
       continue;
     }
+    if (midOpen && delimTotal - rLength < lLength) {
+      if (rLength % 3 !== rem) {
+        if (!pedantic) setEmSkip(state, maskedSrc, srcStart, lLength, DELIMS.charCodeAt(slot), minDelim);
+        return;
+      }
+      midOpen = 0;
+    }
     delimTotal -= rLength;
-    if (delimTotal > 0) continue;
+    if (delimTotal > 0) {
+      if (delimTotal < minDelim) minDelim = delimTotal;
+      continue;
+    }
     rLength = Math.min(rLength, rLength + delimTotal + midDelimTotal);
     return [rStart + rLength, rLength];
   }
