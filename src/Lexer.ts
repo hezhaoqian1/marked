@@ -32,7 +32,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 const BLK_KEYS = 'code,fences,heading,hr,blockquote,list,html,def'.split(',');
 const INL_KEYS = 'escape,link,reflink,tag,codespan,br,inlineText,emStrong,del,autolink,url'.split(',');
 const IR_KEYS = 'text,br,tag,code,autolink,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
-const [origInGfm, origInNorm, origInBreaks] = origInlineSets;
+const [origInGfm, origInNorm] = origInlineSets;
 function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]): boolean {
   for (let i = 0; i < keys.length; i++) if (a[keys[i]] !== b[keys[i]]) return false;
   return true;
@@ -321,7 +321,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         break;
       }
 
-      const lastToken = this.state.lastToken = tokens.at(-1);
+      const lastToken = this.state.lastToken = tokens.at(-1), lt = lastToken?.type;
+      const afterDef = !ped && lt === 'def';
       let token: Tokens.Generic | undefined;
 
       if (ext?.block && (token = runExtensions(this, ext.block, src, tokens))) {
@@ -337,7 +338,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // newline
           if (token = t.space(src)) {
             src = src.slice(token.raw.length);
-            if (token.raw === '\n' && lastToken !== undefined) {
+            if (token.raw === '\n' && lastToken) {
               // if there's a single \n as a spacer, it's terminating the last line,
               // so move it there so that we don't get unnecessary paragraph tags
               lastToken.raw += '\n';
@@ -349,10 +350,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
 
           // code
-          if (token = t.code(src)) {
+          if (!afterDef && (token = t.code(src))) {
             src = src.slice(token.raw.length);
             // An indented code block cannot interrupt a paragraph.
-            if (lastToken?.type === 'paragraph' || lastToken?.type === 'text') {
+            if (lt === 'paragraph' || lt === 'text') {
               append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, ped ? token.text : rtrim(token.text, '\n'));
             } else {
               tokens.push(token);
@@ -369,9 +370,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
 
         // def
-        if (lastToken?.type !== 'text' && (!stockBlock || c0 === 32 || c0 === 91) && (token = t.def(src))) {
+        if (lt !== 'text' && (!stockBlock || c0 === 32 || c0 === 91) && (token = t.def(src))) {
           src = src.slice(token.raw.length);
-          if (lastToken?.type === 'paragraph') {
+          if (lt === 'paragraph') {
             append(lastToken as Tokens.Paragraph, token.raw, token.raw);
           } else {
             // The first definition of a label wins, but a later one still consumes its text
@@ -389,13 +390,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       const pos = fullSrc.length - src.length;
       if (token = t.table(src)
         || ((!stockLheading || hasLh(pos, rb.lheading))
-          ? t.lheading(src)
+          ? t.lheading(src) || (stockLheading && afterDef ? t.lheading('\0' + src) : undefined)
           : undefined)) {
+        if (c0 && token.raw[0] === '\0') {
+          token.raw = token.raw.slice(1);
+          token.text = iq.at(-1)!.src = token.text.slice(1).trim();
+        }
         src = src.slice(token.raw.length);
-        if (!ped && lastParagraphClipped && lastToken?.type === 'paragraph' && token.type === 'heading'
-          && t.lheading === p.lheading && iq.at(-2)?.tokens === lastToken.tokens) {
+        if (!ped && lastParagraphClipped && lt === 'paragraph' && token.type === 'heading'
+          && t.lheading === p.lheading && iq.at(-2)?.tokens === lastToken!.tokens) {
           append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
-          Object.assign(lastToken, { type: 'heading', depth: token.depth, text: iq.at(-1)!.src = lastToken.text.trim() });
+          Object.assign(lastToken!, { type: 'heading', depth: token.depth, text: iq.at(-1)!.src = lastToken!.text.trim() });
         } else {
           tokens.push(token);
         }
@@ -406,7 +411,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // prevent paragraph consuming extensions by clipping 'src' to extension start
       const cutSrc = clipToExtensionStart(this, src, ext?.startBlock);
       if (this.state.top) {
-        if (ped && stockPara && t.rules.block.paragraph === origPedanticParagraph && cutSrc === src) {
+        if (ped && stockPara && rb.paragraph === origPedanticParagraph && cutSrc === src) {
           if (pos >= pedEnd) {
             const cap = (pedNoLh ??= new RegExp(origPedanticParagraph.source.replace('|' + origLheading.source.slice(1), ''))).exec(src);
             pedEnd = cap ? pos + cap[0].length : pos;
@@ -434,7 +439,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // A table-shaped header rejected by the table tokenizer is still
         // paragraph continuation, not a new block. Keep custom paragraph
         // tokenizers' choice to emit separate paragraphs unchanged.
-        if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lastToken?.type === 'paragraph') {
+        if ((lastParagraphClipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lt === 'paragraph') {
           append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
           lastParagraph = lastToken;
         } else {
@@ -449,7 +454,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       // text
       if (token = t.text(src)) {
         src = src.slice(token.raw.length);
-        if (lastToken?.type === 'text') {
+        if (lt === 'text') {
           append(lastToken as Tokens.Text, token.raw, token.text, true);
         } else {
           push(token);
@@ -525,8 +530,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const stockInline = st._s ?? isStockInline(t, ext);
     const maskHook = o.hooks?.emStrongMask;
     const stockUrlGfm = stockInline && ri.url === origInGfm.url;
-    const hasHardBr = src.includes(ri.br === origInNorm.br && ri.text !== origInBreaks.text ? '  \n' : '\n');
-    const hasUrlCue = stockInline && (stockUrlGfm || ri.text !== origInNorm.text) && URL_CUE_RE.test(src);
+    const hasHardBr = src.includes(ri.br === origInNorm.br ? '  \n' : '\n');
+    const hasUrlCue = stockUrlGfm && URL_CUE_RE.test(src);
     const useFastText = stockInline && !hasHardBr && !hasUrlCue;
     const hasEntity = useFastText && src.includes('&#');
     if (useFastText && !maskHook && src && !IS_TOK[src.charCodeAt(0)] && FAST_TEXT_RE.exec(src)![0].length === src.length) {

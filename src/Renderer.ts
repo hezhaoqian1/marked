@@ -13,18 +13,16 @@ import type { _Parser } from './Parser.ts';
 function imageTextTokens(tokens: Token[], literal = false): Token[] {
   let copy: Token[] | undefined;
   for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    let next: Token = token;
-    const isAuto = token.type === 'link' && token.autolink;
-    const esc = token.type === 'codespan' || token.type === 'escape' || isAuto || (literal && token.type === 'text');
+    const token = tokens[i], { type } = token;
+    const isAuto = type === 'link' && token.autolink;
+    const esc = type === 'codespan' || type === 'escape' || isAuto || (literal && type === 'text');
     const text = esc ? escapeHtmlEntities(token.text, true) : undefined;
     const ch = (token as Tokens.Generic).tokens;
     const nCh = ch && (!esc || isAuto) ? imageTextTokens(ch, literal || isAuto) : ch;
     if ((esc && text !== token.text) || nCh !== ch) {
-      next = { ...token, ...(esc ? { text } : {}), ...(nCh !== ch ? { tokens: nCh } : {}) };
-    }
-    if (next !== token) copy ??= tokens.slice(0, i);
-    copy?.push(next);
+      copy ??= tokens.slice(0, i);
+      copy.push({ ...token, ...(esc ? { text } : {}), ...(nCh !== ch ? { tokens: nCh } : {}) });
+    } else copy?.push(token);
   }
   return copy || tokens;
 }

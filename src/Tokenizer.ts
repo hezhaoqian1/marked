@@ -572,10 +572,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       remainingStr = prependRaw(oldChild.raw);
     } else if (!startsWithBlank && isTextToken(lastChild)) {
       const tb = this.rules.block.table;
-      let needsRelex = !!(this.options.gfm && !this.options.pedantic && tb !== origTable && ro.tableDelimiter.test(firstRemaining));
-      if (!needsRelex && tb === origTable && isTableInterrupt(tailCache.get(lastChild)?.[0] ?? lastLineOf(rtrim(lastChild.raw, '\n')), firstRemaining, ro)) {
-        needsRelex = true;
-      }
+      let needsRelex = tb === origTable
+        ? isTableInterrupt(tailCache.get(lastChild)?.[0] ?? lastLineOf(rtrim(lastChild.raw, '\n')), firstRemaining, ro)
+        : !!(this.options.gfm && !this.options.pedantic && ro.tableDelimiter.test(firstRemaining));
       for (let i = offset; !needsRelex && i < dedentedLines.length && !isBlankLine(dedentedLines[i], this.rules); i++) {
         needsRelex = setextUnderlineWithTabs.test(dedentedLines[i]);
       }
@@ -967,7 +966,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const pedantic = !!this.options.pedantic;
     let cap = r.block.list.exec(src);
     if (cap) {
-      if (!pedantic && this.lexer.state.lastToken?.type === 'text' && !ro.listInterruptsParagraph.test(src)) {
+      const lt = this.lexer.state.lastToken?.type;
+      if (!pedantic && (lt === 'text' || lt === 'def') && !ro.listInterruptsParagraph.test(src)) {
         return;
       }
 
@@ -1126,7 +1126,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (cap) {
       // an html block of type 7 cannot interrupt a paragraph, so a lazy
       // continuation line that starts one continues the paragraph instead
-      if (isTextToken(this.lexer.state.lastToken) && !this.rules.other.htmlBeginRegex(4).test(src)) {
+      const lt = this.lexer.state.lastToken;
+      if ((isTextToken(lt) || (!this.options.pedantic && lt?.type === 'def')) && !this.rules.other.htmlBeginRegex(4).test(src)) {
         return;
       }
 
@@ -1284,20 +1285,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       return {
         type: 'html',
-        raw: cap[0],
+        raw: t,
         inLink: st.inLink,
         inRawBlock: st.inRawBlock,
         block: false,
-        text: cap[0],
+        text: t,
       };
     }
   }
 
   link(src: string): Tokens.Link | Tokens.Image | undefined {
-    const st = this.lexer.state;
-    if (st.linkParenPossible === false) return undefined;
-    const first = src.charCodeAt(0);
-    if (first !== 91 && first !== 33) return; // [ or !
+    const st = this.lexer.state, first = src.charCodeAt(0);
+    if (st.linkParenPossible === false || (first !== 91 && first !== 33)) return; // [ or !
     const r = this.rules;
     const ri = r.inline;
     const pedantic = !!this.options.pedantic;

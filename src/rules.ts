@@ -402,9 +402,9 @@ const inlineNormal = {
   punctuation: edit(/^((?![*_])K)/, /K/g, _punctuationOrSpace, 'u'),
   reflink: edit(/^!?\[(J)\]\[(K)\]/, 'J', _inlineLabel, 'K', _blockLabel),
   reflinkSearch: edit(
-    'M|Q(?!\\()',
-    'M', edit(/^!?\[(J)\]\[(K)\]/, 'J', _boundedInlineLabel, 'K', _boundedBlockLabel),
-    'Q', edit(/^!?\[(K)\](?:\[\])?/, 'K', _boundedBlockLabel),
+    /!?\[(J)\]\[(K)\]|!?\[(K)\](?:\[\])?(?!\()/,
+    'J', _boundedInlineLabel,
+    /K/g, _boundedBlockLabel,
     'g',
   ),
   tag: /^(?:<!--(?:-?>|[\s\S]*?-->)|<\/[a-zA-Z][a-zA-Z0-9-]*\s*>|<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*?\s*\/?>|<\?[\s\S]*?\?>|<![a-zA-Z][^>]*>|<!\[CDATA\[[\s\S]*?\]\]>)/,
