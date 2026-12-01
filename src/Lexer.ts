@@ -62,8 +62,8 @@ const UNICODE_PUNCT_RE = /[\p{P}\p{S}]/u;
 /** Tuple `[ch, len, orig, flags(1=open|2=close), pos, node, prev, next]`. */
 type DelimNode = [number, number, number, number, number, number, number, number];
 
-/** Deferred block-lexing frame `[src, tokens, clipped, top, inBq, fullSrc?, nextSetext?, nextBlank?, pedEnd?]` or post-callback. */
-type BlockFrame = [string, Token[], boolean, boolean, boolean, string?, number?, number?, number?] | (() => void);
+/** Deferred block-lexing frame `[src, tokens, clipped, top, inBq, fullSrc?, nextSetext?, nextBlank?, pedEnd?]` or post-callback (`null` marks deferred parent slicing). */
+type BlockFrame = [string, Token[], boolean, boolean, boolean, string?, number?, number?, number?] | (() => void) | null;
 
 function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic): void {
   const text = tok ? tok.text : (!escaped && decode ? decodeNumericCharacterReferences(raw) : raw);
@@ -246,7 +246,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     /** True while lexing a non-pedantic link/image label where trailing hard line breaks are valid. */
     _b?: boolean;
     /** Internal LIFO staging buffer used by stock container tokenizers to defer child block lexing iteratively. */
-    _bf?: ([string, Token[], boolean, boolean, boolean, string?, number?, number?, number?] | (() => void))[] | null;
+    _bf?: ([string, Token[], boolean, boolean, boolean, string?, number?, number?, number?] | (() => void) | null)[] | null;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -370,7 +370,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && (rb.lheading === origLheading || rb.lheading === origLheadingGfm);
     let frames: BlockFrame[] | undefined;
     let pending: BlockFrame[] | undefined;
-    const canDeferList = t.list === p.list;
+    const canDefer = this.blockTokens === _Lexer.prototype.blockTokens;
+    const canDeferList = canDefer && t.list === p.list, canDeferBq = canDefer && t.blockquote === p.blockquote;
     let fSrc = src, fToks = tokens, clipped = lastParagraphClipped;
     let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, lastEndsNl = false;
     const push = (tok: Tokens.Generic) => {
@@ -452,18 +453,29 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
 
           // fences, heading, hr, blockquote, list, html
-          if (token = t.fences(fSrc) || t.heading(fSrc) || t.hr(fSrc) || t.blockquote(fSrc)
+          if (token = t.fences(fSrc) || t.heading(fSrc) || t.hr(fSrc)
+              || (canDeferBq ? (st._bf = pending ??= [], token = t.blockquote(fSrc), st._bf = null, token) : t.blockquote(fSrc))
               || (canDeferList ? (st._bf = pending ??= [], token = t.list(fSrc), st._bf = null, token) : t.list(fSrc))
               || t.html(fSrc)) {
-            fSrc = fSrc.slice(token.raw.length);
             fToks.push(token);
             if (pending?.length) {
               const fs = frames ??= [];
-              if (fSrc) fs.push([fSrc, fToks, false, st.top, st.inBlockquote, fullSrc, nextSetext, nextBlank, pedEnd]);
+              const savedSrc = fSrc, toks = fToks, tok = token, top = st.top, inBq = st.inBlockquote;
+              const f0 = fullSrc, ns = nextSetext, nb = nextBlank, pe = pedEnd;
+              if (pending[0] === null) {
+                pending.shift();
+                fs.push(() => {
+                  const rem = savedSrc.slice(tok.raw.length);
+                  if (rem) fs.push([rem, toks, false, top, inBq, f0, ns, nb, pe]);
+                });
+              } else if (fSrc = fSrc.slice(token.raw.length)) {
+                fs.push([fSrc, toks, false, top, inBq, f0, ns, nb, pe]);
+              }
               for (let i = 0; i < pending.length; i++) fs.push(pending[i]);
               pending.length = 0;
               break;
             }
+            fSrc = fSrc.slice(token.raw.length);
             continue;
           }
 
@@ -569,7 +581,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       while (frames?.length && typeof frames.at(-1) === 'function') (frames.pop() as () => void)();
       if (!frames?.length) break;
-      const next = frames.pop() as Exclude<BlockFrame, () => void>;
+      const next = frames.pop() as Exclude<BlockFrame, (() => void) | null>;
       fSrc = next[0];
       fToks = next[1];
       clipped = next[2];

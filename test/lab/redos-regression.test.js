@@ -1373,5 +1373,44 @@ describe('ReDoS time-complexity regression suite', () => {
         { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
       );
     });
+
+    it('Issue #1462: keeps deeply nested blockquotes and alternating blockquote-lists O(1) stack and bounded', () => {
+      // Bounded by the Theta(n^2) per-level raw lower bound (~4x; previously stack overflow at n~800-1000)
+      assertLinearScaling(
+        'issue1462-deep-bq',
+        (n) => '>'.repeat(n) + 'a',
+        { sizes: [1600, 3200], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1462-deep-bq-sp',
+        (n) => '> '.repeat(n) + 'a',
+        { sizes: [1600, 3200], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1462-deep-bq-lazy',
+        (n) => '> '.repeat(n) + 'a\nb',
+        { sizes: [1600, 3200], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1462-deep-bq-list',
+        (n) => '> - '.repeat(n) + 'a',
+        { sizes: [800, 1600], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1462-deep-bq-list-lazy',
+        (n) => '> - '.repeat(n) + 'a\nb',
+        { sizes: [800, 1600], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1462-deep-list-bq-lazy',
+        (n) => '- > '.repeat(n) + 'a\nb',
+        { sizes: [800, 1600], maxMs: 80, maxRatio: 4.8 },
+      );
+      assertLinearScaling(
+        'issue1462-deep-bq-pedantic',
+        (n) => '> '.repeat(n) + 'a\nb',
+        { sizes: [1600, 3200], options: PEDANTIC, maxMs: 80, maxRatio: 4.8 },
+      );
+    });
   });
 });

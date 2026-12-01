@@ -3662,4 +3662,138 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
     assert.ok(parseCalls >= 3, `expected nested parser.parse calls, got ${parseCalls}`);
     assert.ok(inlineCalls >= 3, `expected nested parser.parseInline calls, got ${inlineCalls}`);
   });
+
+  it('Issue #1462: parses deeply nested blockquotes and alternating blockquote-lists iteratively', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const ped = new Marked(PEDANTIC);
+
+    // Deeply nested blockquotes (2500 levels; previously RangeError: Maximum call stack size exceeded)
+    const D = 2500;
+    assert.strictEqual(
+      gfm.parse('>'.repeat(D) + 'a'),
+      '<blockquote>\n'.repeat(D) + '<p>a</p>\n' + '</blockquote>\n'.repeat(D),
+    );
+    assert.strictEqual(
+      gfm.parse('> '.repeat(D) + 'a'),
+      '<blockquote>\n'.repeat(D) + '<p>a</p>\n' + '</blockquote>\n'.repeat(D),
+    );
+    assert.strictEqual(
+      gfm.parse('> '.repeat(D) + 'a\nb'),
+      '<blockquote>\n'.repeat(D) + '<p>a\nb</p>\n' + '</blockquote>\n'.repeat(D),
+    );
+    assert.strictEqual(
+      ped.parse('> '.repeat(D) + 'a\nb'),
+      '<blockquote>\n'.repeat(D) + '<p>a\nb</p>\n' + '</blockquote>\n'.repeat(D),
+    );
+    // Pedantic mode strips space-only lines exposed after stripping blockquote markers
+    assert.strictEqual(ped.parse('>   '), '<blockquote>\n</blockquote>\n');
+    assert.strictEqual(ped.parse('>   \n> a'), '<blockquote>\n<p>a</p>\n</blockquote>\n');
+
+    // Deep alternating blockquote + list (1500 pairs = 3000 nested containers) + lazy continuations
+    const P = 1500;
+    assert.strictEqual(
+      gfm.parse('> - '.repeat(P) + 'a'),
+      '<blockquote>\n<ul>\n<li>'.repeat(P) + 'a' + '</li>\n</ul>\n</blockquote>\n'.repeat(P),
+    );
+    assert.strictEqual(
+      gfm.parse('> - '.repeat(P) + 'a\nb'),
+      '<blockquote>\n<ul>\n<li>'.repeat(P) + 'a\nb' + '</li>\n</ul>\n</blockquote>\n'.repeat(P),
+    );
+    assert.strictEqual(
+      gfm.parse('- > '.repeat(P) + 'a\nb'),
+      '<ul>\n<li><blockquote>\n'.repeat(P) + '<p>a\nb</p>\n' + '</blockquote>\n</li>\n</ul>\n'.repeat(P),
+    );
+
+    // Multi-level quoted continuation after lazy line preserves exact blockquote nesting & AST structure
+    assert.strictEqual(
+      gfm.parse('> > > a\nb\n> > # h'),
+      '<blockquote>\n<blockquote>\n<blockquote>\n<p>a\nb</p>\n</blockquote>\n<h1>h</h1>\n</blockquote>\n</blockquote>\n',
+    );
+    assert.strictEqual(Lexer.lex('> > > a\nb\n> > # h', DEFAULT_GFM)[0].tokens.length, 1);
+    assert.strictEqual(
+      gfm.parse('> > > > a\nb\n> > > # h'),
+      '<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<p>a\nb</p>\n</blockquote>\n<h1>h</h1>\n</blockquote>\n</blockquote>\n</blockquote>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('> > > > a\nb\n> > # h'),
+      '<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<p>a\nb</p>\n</blockquote>\n</blockquote>\n<h1>h</h1>\n</blockquote>\n</blockquote>\n',
+    );
+
+    // Multi-line link definitions inside deferred nested blockquotes & blockquote-lists resolve cleanly
+    assert.strictEqual(gfm.parse('> > [k]: /u\n> > "t"\n\n[k]'), '<blockquote>\n<blockquote>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">k</a></p>\n');
+    assert.strictEqual(gfm.parse('> - [k]: /u\n>   "t"\n\n[k]'), '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p><a href="/u" title="t">k</a></p>\n');
+    assert.strictEqual(gfm.parse('> - > [k]: /u\n>   > "t"\n\n[k]'), '<blockquote>\n<ul>\n<li><blockquote>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n<p><a href="/u" title="t">k</a></p>\n');
+    assert.strictEqual(gfm.parse('> - > [k]: /u\n> "t"\n\n[k]'), '<blockquote>\n<ul>\n<li><blockquote>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n<p><a href="/u" title="t">k</a></p>\n');
+    assert.strictEqual(gfm.parse('> > > [k]: /u\n"t"\n\n[k]'), '<blockquote>\n<blockquote>\n<blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n<p><a href="/u" title="t">k</a></p>\n');
+
+    // Trailing space trimming in list-blockquote-list combinations
+    assert.strictEqual(gfm.parse('- > a   '), '<ul>\n<li><blockquote>\n<p>a</p>\n</blockquote>\n</li>\n</ul>\n');
+    assert.strictEqual(gfm.parse('- > - a   '), '<ul>\n<li><blockquote>\n<ul>\n<li>a</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n');
+    assert.strictEqual(gfm.parse('- > - [k]: /u\nb   '), '<ul>\n<li><blockquote>\n<ul>\n<li>b</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n');
+
+    // Standalone tokenizer.blockquote() returns populated nested tokens synchronously
+    const lx = new Lexer(DEFAULT_GFM);
+    const bqTok = lx.tokenizer.blockquote('> a\n> > b');
+    assert.strictEqual(bqTok?.type, 'blockquote');
+    assert.strictEqual(bqTok.tokens.length, 2);
+    assert.strictEqual(bqTok.tokens[1].type, 'blockquote');
+    assert.strictEqual(bqTok.tokens[1].tokens[0].type, 'paragraph');
+
+    // Block extension calling stock tokenizer.blockquote() during active blockTokens gets populated tokens synchronously
+    const extBq = new Marked(DEFAULT_GFM);
+    let innerToks = -1;
+    extBq.use({
+      extensions: [{
+        name: 'wrapBq',
+        level: 'block',
+        start(s) { return s.indexOf('@@'); },
+        tokenizer(s) {
+          if (s.startsWith('@@\n')) {
+            const sub = this.lexer.tokenizer.blockquote('> x\n> > y');
+            innerToks = sub?.tokens?.length ?? 0;
+            return { type: 'wrapBq', raw: '@@\n', tokens: sub ? [sub] : [] };
+          }
+        },
+        renderer(t) { return this.parser.parse(t.tokens); },
+      }],
+    });
+    assert.strictEqual(extBq.parse('@@\n'), '<blockquote>\n<p>x</p>\n<blockquote>\n<p>y</p>\n</blockquote>\n</blockquote>\n');
+    assert.strictEqual(innerToks, 2);
+
+    // Exception inside deferred blockquote restores state cleanly
+    const boomBq = new Marked(DEFAULT_GFM);
+    boomBq.use({
+      extensions: [{
+        name: 'boomBqBlock',
+        level: 'block',
+        start(s) { return s.indexOf('BOOM'); },
+        tokenizer(s) { if (s.startsWith('BOOM')) throw new Error('bq-boom'); },
+      }],
+    });
+    assert.throws(() => boomBq.parse('> > BOOM'), /bq-boom/);
+    assert.strictEqual(boomBq.parse('> ok\n\npara'), '<blockquote>\n<p>ok</p>\n</blockquote>\n<p>para</p>\n');
+
+    // Audit #7 Finding #1: multi-chunk staircase blockquotes stay O(1) stack in both GFM and pedantic modes
+    const S = 750;
+    const stairLines = ['>'.repeat(S) + 'a'];
+    for (let i = S - 1; i >= 0; i--) stairLines.push('>'.repeat(i) + 'b');
+    const stairMd = stairLines.join('\n');
+    const stairHtml = '<blockquote>\n'.repeat(S) + '<p>a' + '\nb'.repeat(S) + '</p>\n' + '</blockquote>\n'.repeat(S);
+    assert.strictEqual(gfm.parse(stairMd), stairHtml);
+    assert.strictEqual(ped.parse(stairMd), stairHtml);
+    // Rejected lazy lines after multi-chunk blockquotes preserve exact slice & trailing blocks
+    assert.strictEqual(gfm.parse('> # h\nb'), '<blockquote>\n<h1>h</h1>\n</blockquote>\n<p>b</p>\n');
+    assert.strictEqual(
+      gfm.parse('> > # h\n> b\nc'),
+      '<blockquote>\n<blockquote>\n<h1>h</h1>\n</blockquote>\n<p>b\nc</p>\n</blockquote>\n',
+    );
+
+    // Custom lexer.blockTokens spy/override is never bypassed by deferral
+    let btCalls = 0;
+    const spiedLex = new Lexer(DEFAULT_GFM);
+    const origBt = spiedLex.blockTokens.bind(spiedLex);
+    spiedLex.blockTokens = (s, toks, c) => { btCalls++; return origBt(s, toks, c); };
+    spiedLex.lex('> > - a');
+    assert.ok(btCalls >= 4, `expected recursive blockTokens calls when overridden, got ${btCalls}`);
+  });
 });
