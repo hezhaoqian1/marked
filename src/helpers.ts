@@ -147,12 +147,12 @@ export function findClosingBracket(str: string) {
   return level > 0 ? -2 : -1;
 }
 
-/** Tuple `[ev, mc]` where `ev` holds stride-4 `[pos, rStart, len, kind]` delimiter events. */
-type DelimIndex = [number[], (Int32Array | undefined)[]];
+/** Tuple `[ev, mc, scanReg]` where `ev` holds stride-4 `[pos, rStart, len, kind]` delimiter events. */
+type DelimIndex = [number[], (Int32Array | undefined)[], RegExp];
 
 /**
  * Lazy closer hints and delimiter indices for one inline `maskedSrc`:
- * `[maskedSrc, lastAst, lastUnd, lastDel, hasDblUnd, hasDblAst, tokenizer, idx?, reg?]`.
+ * `[maskedSrc, lastAst, lastUnd, lastDel, hasDblUnd, hasDblAst, tokenizer, idx?]`.
  * Held only while that pass runs (#4099, P0-5).
  */
 export type EmStrongDelCloserHintFrame = [
@@ -164,7 +164,6 @@ export type EmStrongDelCloserHintFrame = [
   number,
   object,
   (DelimIndex | undefined)[]?,
-  (RegExp | undefined)[]?,
 ];
 
 const DELIMS = '*_~';
@@ -284,7 +283,7 @@ export function scanDelimClose(
     }
   }
 
-  let index = scanReg && frame?.[8]?.[slot] === scanReg ? frame[7]?.[slot] : undefined;
+  let index = scanReg && frame?.[7]?.[slot]?.[2] === scanReg ? frame[7][slot] : undefined;
   let k = 0, delimTotal = lLength, minDelim = lLength, midDelimTotal = 0, midOpen = 0, hops = 0, checkIndex = !!index;
   const rem = runLength % 3, haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart), reg = scanReg ?? endReg, limit = scanReg ? lastCloser : lastCloser - windowStart, baseOffset = scanReg ? -srcStart : lLength;
   if (!index) reg.lastIndex = scanReg ? scanStart : 0;
@@ -293,15 +292,14 @@ export function scanDelimClose(
     if (checkIndex) {
       checkIndex = false;
       if (!index) {
-        const idxs = frame![7] ??= [], regs = frame![8] ??= [], ev: number[] = [];
+        const idxs = frame![7] ??= [], ev: number[] = [];
         scanReg!.lastIndex = 0;
         let m: RegExpExecArray | null;
         while ((m = scanReg!.exec(maskedSrc))) {
           const r = readDelimMatch(m);
           if (r) ev.push(m.index, m.index + m[0].length - r.length, r.length, readDelimKind(m));
         }
-        idxs[slot] = index = [ev, []];
-        regs[slot] = scanReg;
+        idxs[slot] = index = [ev, [], scanReg!];
       }
       const ev = index[0];
       let hi = ev.length >> 2;
@@ -440,30 +438,26 @@ export function expandBlockquoteTabs(lines: string[]) {
       col = mc + 1;
       contentCol = line[i = j + 1] === ' ' || line[i] === '\t' ? col + 1 : col;
     }
-    let expanded = line, keptIndent = line, content = line;
+    let rest = line, content = line;
     if (depth) {
       while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
-        const n = line[i] === '\t' ? 4 - (col % 4) : 1, sp = ' '.repeat(n);
+        const ch = line[i++], n = ch === '\t' ? 4 - (col % 4) : 1, sp = ' '.repeat(n);
         indent += sp;
-        kIndent += col < contentCol && n > 1 ? sp : line[i];
+        kIndent += col < contentCol && n > 1 ? sp : ch;
         col += n;
-        i++;
       }
-      const rest = line.slice(i);
-      expanded = prefix + indent + rest;
-      keptIndent = prefix + kIndent + rest;
+      rest = line.slice(i);
       content = ' '.repeat(Math.max(0, col - contentCol)) + rest;
     }
     if (fence && fDepth !== depth) fence = undefined;
     if (fence) {
       const cl = other.blockquoteFenceClose.exec(content)?.[1];
-      if (!(cl && cl[0] === fence[0] && cl.length >= fence.length)) return keptIndent;
-      fence = undefined;
-      return expanded;
+      if (cl && cl[0] === fence[0] && cl.length >= fence.length) fence = undefined;
+      return prefix + (fence ? kIndent : indent) + rest;
     }
     if (inList = other.blockquoteListItemStart.test(content)) return line;
     if (fence = other.blockquoteFenceOpen.exec(content)?.[1]) fDepth = depth;
-    return expanded;
+    return prefix + indent + rest;
   }).join('\n');
 }
 

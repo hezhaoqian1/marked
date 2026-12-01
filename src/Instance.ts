@@ -263,7 +263,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     e.message += '\nPlease report this to https://github.com/markedjs/marked.';
 
     if (silent) {
-      const msg = `<p>An error occurred:</p><pre>${escapeHtmlEntities(e.message + '', true)}</pre>`;
+      const msg = `<p>An error occurred:</p><pre>${escapeHtmlEntities(e.message, true)}</pre>`;
       return async ? Promise.resolve(msg) : msg;
     }
 

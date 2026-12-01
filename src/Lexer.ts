@@ -32,7 +32,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 const BLK_KEYS = 'code,fences,heading,hr,blockquote,list,html,def'.split(',');
 const INL_KEYS = 'escape,link,reflink,tag,codespan,br,inlineText,emStrong,del,autolink,url'.split(',');
 const IR_KEYS = 'text,br,tag,code,autolink,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
-const [origInGfm, origInNorm] = origInlineSets;
+const [origInGfm] = origInlineSets;
 function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]): boolean {
   for (let i = 0; i < keys.length; i++) if (a[keys[i]] !== b[keys[i]]) return false;
   return true;
@@ -65,14 +65,6 @@ function nextMatch(re: RegExp, s: string, p: number, c: number): number {
   if (c >= p) return c;
   re.lastIndex = p;
   return re.exec(s)?.index ?? Infinity;
-}
-function getLhSep(r: RegExp): RegExp {
-  const k = r === origLheadingGfm ? 1 : 0;
-  lhSep[k] ||= new RegExp(
-    '[\\r\\u2028\\u2029]|\\n(?=' + r.source.slice(r.source.indexOf('\\n(?!') + 5, r.source.indexOf('))+?)')) + ')',
-    'g',
-  );
-  return lhSep[k];
 }
 
 function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic): void {
@@ -311,8 +303,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       && sameProps(rb as unknown as Record<string, unknown>, b0 as unknown as Record<string, unknown>, BLK_KEYS);
     const stockLheading = t.lheading === p.lheading
       && (rb.lheading === origLheading || rb.lheading === origLheadingGfm);
-    const hasLh = (p: number, re: RegExp) => (nextSetext = nextMatch(SETEXT_RE, fullSrc, p, nextSetext)) < Infinity
-      && (nextBlank = nextMatch(getLhSep(re), fullSrc, p, nextBlank)) >= nextSetext;
+    const hasLh = (p: number, re: RegExp) => {
+      nextSetext = nextMatch(SETEXT_RE, fullSrc, p, nextSetext);
+      if (nextSetext === Infinity) return false;
+      nextBlank = nextMatch(lhSep[re === origLheadingGfm ? 1 : 0] ||= new RegExp(
+        '[\\r\\u2028\\u2029]|\\n(?=' + re.source.slice(re.source.indexOf('\\n(?!') + 5, re.source.indexOf('))+?)')) + ')',
+        'g',
+      ), fullSrc, p, nextBlank);
+      return nextBlank >= nextSetext;
+    };
     while (src) {
       if (src.length < srcLength) {
         srcLength = src.length;
@@ -530,7 +529,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const stockInline = st._s ?? isStockInline(t, ext);
     const maskHook = o.hooks?.emStrongMask;
     const stockUrlGfm = stockInline && ri.url === origInGfm.url;
-    const hasHardBr = src.includes(ri.br === origInNorm.br ? '  \n' : '\n');
+    const hasHardBr = stockInline && src.includes(ri.br === origInGfm.br ? '  \n' : '\n');
     const hasUrlCue = stockUrlGfm && URL_CUE_RE.test(src);
     const useFastText = stockInline && !hasHardBr && !hasUrlCue;
     const hasEntity = useFastText && src.includes('&#');
@@ -738,47 +737,42 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
     // Mask out reflinks
     const links = this.tokens.links;
-    let hasLinks = false;
     if (links && src.includes('[')) {
       for (const k in links) {
-        if (Object.hasOwn(links, k)) {
-          hasLinks = true;
-          break;
-        }
-      }
-    }
-    if (hasLinks) {
-      const reflinkSearch = ri.reflinkSearch, hasMask = maskedSrc !== src;
-      const maskRefs = (s: string, base: number): string => {
-        let out = '', last = 0, m: RegExpExecArray | null;
-        reflinkSearch.lastIndex = 0;
-        while ((m = reflinkSearch.exec(s))) {
-          const idx = m.index, match0 = m[0], off = base + idx;
-          const res = this.#resolveRef(src, maskedSrc, hasMask, off, match0, s.length - idx);
-          if (!res) continue;
-          const [end, refStart] = res;
-          // CommonMark: "Links may not contain other links, at any level of
-          // nesting." A candidate whose text already holds one never becomes a
-          // link, so flattening the whole span would hide the emphasis that
-          // does still apply inside it. Mask the links it holds instead.
-          // Images are exempt: their text is flattened into an alt attribute.
-          const rep = refStart > 1 && match0[0] !== '!' && this.linkInText(src.slice(off + 1, off + refStart - 1))
-            ? '[' + maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1) + '][' + 'a'.repeat(end - refStart - 2) + ']'
-            : '[' + 'a'.repeat(end - 2) + ']';
-          out += s.slice(last, idx) + rep;
-          last = idx + end;
-          if (hasMask && s.charCodeAt(last - 1) === 97 && src.charCodeAt(base + last - 1) !== 97) {
-            const gt = s.indexOf('>', last);
-            if (gt > last) {
-              out += src.slice(base + last, base + gt);
-              last = gt;
+        if (!Object.hasOwn(links, k)) continue;
+        const reflinkSearch = ri.reflinkSearch, hasMask = maskedSrc !== src;
+        const maskRefs = (s: string, base: number): string => {
+          let out = '', last = 0, m: RegExpExecArray | null;
+          reflinkSearch.lastIndex = 0;
+          while ((m = reflinkSearch.exec(s))) {
+            const idx = m.index, match0 = m[0], off = base + idx;
+            const res = this.#resolveRef(src, maskedSrc, hasMask, off, match0, s.length - idx);
+            if (!res) continue;
+            const [end, refStart] = res;
+            // CommonMark: "Links may not contain other links, at any level of
+            // nesting." A candidate whose text already holds one never becomes a
+            // link, so flattening the whole span would hide the emphasis that
+            // does still apply inside it. Mask the links it holds instead.
+            // Images are exempt: their text is flattened into an alt attribute.
+            const rep = refStart > 1 && match0[0] !== '!' && this.linkInText(src.slice(off + 1, off + refStart - 1))
+              ? '[' + maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1) + '][' + 'a'.repeat(end - refStart - 2) + ']'
+              : '[' + 'a'.repeat(end - 2) + ']';
+            out += s.slice(last, idx) + rep;
+            last = idx + end;
+            if (hasMask && s.charCodeAt(last - 1) === 97 && src.charCodeAt(base + last - 1) !== 97) {
+              const gt = s.indexOf('>', last);
+              if (gt > last) {
+                out += src.slice(base + last, base + gt);
+                last = gt;
+              }
             }
+            reflinkSearch.lastIndex = last;
           }
-          reflinkSearch.lastIndex = last;
-        }
-        return last ? out + s.slice(last) : s;
-      };
-      maskedSrc = maskRefs(maskedSrc, 0);
+          return last ? out + s.slice(last) : s;
+        };
+        maskedSrc = maskRefs(maskedSrc, 0);
+        break;
+      }
     }
 
     // Mask out escaped characters.
