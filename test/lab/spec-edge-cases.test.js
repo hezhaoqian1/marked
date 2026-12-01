@@ -4173,3 +4173,33 @@ describe('Audit remediation #4: iterative nested multi-chunk blockquotes and O(1
     assert.ok(dt < 1000, `expected unwind-reenter M=${M} < 1000ms, got ${dt.toFixed(1)}ms`);
   });
 });
+
+describe('Audit remediation #5: iterative nested lazy list lexing', () => {
+  it('parses deeply nested lazy lists, mixed lazy/non-lazy task lists, and lazy list-in-blockquote without stack overflow', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+
+    // 850-deep nested lazy lists (previously crashed with RangeError at N=800)
+    const N = 850;
+    const lines = [];
+    for (let i = 0; i < N; i++) {
+      lines.push('  '.repeat(i) + '- a');
+      lines.push('  '.repeat(i) + 'lazy');
+    }
+    assert.strictEqual(
+      gfm.parse(lines.join('\n')),
+      '<ul>\n<li>a\nlazy'.repeat(N) + '</li>\n</ul>\n'.repeat(N),
+    );
+
+    // Mixed non-lazy + lazy task items + trailing non-lazy item preserve exact checkboxes and link-def order
+    assert.strictEqual(
+      gfm.parse('- [x] first\n- [ ] second\nlazy\n\n  more\n- [x] third\n- [k]: /first\n- [k]: /second\nlazy2\n\n[k]'),
+      '<ul>\n<li><p><input checked="" disabled="" type="checkbox"> first</p>\n</li>\n<li><p><input disabled="" type="checkbox"> second\nlazy</p>\n<p>more</p>\n</li>\n<li><p><input checked="" disabled="" type="checkbox"> third</p>\n</li>\n<li></li>\n<li><p>lazy2</p>\n</li>\n</ul>\n<p><a href="/first">k</a></p>\n',
+    );
+
+    // Lazy list nested inside a blockquote (inBlockquote=true preserved across deferred continuations)
+    assert.strictEqual(
+      gfm.parse('> - a\n> lazy\n>   - b\n>   lazy2'),
+      '<blockquote>\n<ul>\n<li>a\nlazy<ul>\n<li>b\nlazy2</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n',
+    );
+  });
+});
