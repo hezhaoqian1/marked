@@ -78,11 +78,6 @@ function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: bo
   }
 }
 
-function pushOrMergeText(tokens: Token[], token: Tokens.Generic): void {
-  if (token.type === 'text') pushRawText(tokens, token.raw, false, false, token);
-  else tokens.push(token);
-}
-
 function runExtensions<P, R>(
   lexer: _Lexer<P, R>,
   exts: ((this: { lexer: _Lexer<P, R> }, src: string, tokens: Token[]) => Tokens.Generic | undefined | void)[],
@@ -93,21 +88,6 @@ function runExtensions<P, R>(
     const token = fn.call({ lexer }, src, tokens);
     if (token) return token;
   }
-}
-
-function clipToExtensionStart<P, R>(
-  lexer: _Lexer<P, R>,
-  src: string,
-  starts: ((this: { lexer: _Lexer<P, R> }, src: string) => number | void)[] | undefined,
-): string {
-  if (!starts) return src;
-  let idx = Infinity;
-  const sub = src.slice(1);
-  for (const fn of starts) {
-    const s = fn.call({ lexer }, sub);
-    if (typeof s === 'number' && s >= 0 && s < idx) idx = s;
-  }
-  return idx < Infinity ? src.slice(0, idx + 1) : src;
 }
 
 /**
@@ -316,7 +296,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       if (src.length < srcLength) {
         srcLength = src.length;
       } else {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
 
@@ -408,7 +388,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
       // top-level paragraph
       // prevent paragraph consuming extensions by clipping 'src' to extension start
-      const cutSrc = clipToExtensionStart(this, src, ext?.startBlock);
+      const cutSrc = this.#clipExt(src, ext?.startBlock);
       if (this.state.top) {
         if (ped && stockPara && rb.paragraph === origPedanticParagraph && cutSrc === src) {
           if (pos >= pedEnd) {
@@ -462,7 +442,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
 
       if (src) {
-        this.infiniteLoopError(src.charCodeAt(0));
+        this.#infiniteLoopError(src.charCodeAt(0));
         break;
       }
     }
@@ -496,7 +476,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Does this link text hold a link already? An image does not count: an image
    * may hold a link, a link may not.
    */
-  private linkInText(text: string): boolean {
+  #linkInText(text: string): boolean {
     if (!text.includes('[')) {
       return false;
     }
@@ -511,7 +491,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     for (const match of scan.matchAll(ri.reflinkSearch)) {
       const match0 = match[0], res = match0[0] !== '!' ? this.#resolveRef(text, scan, hasMask, match.index, match0, text.length - match.index) : null;
       // a candidate holding a link is not a link either, so it does not count
-      if (res && !(res[1] > 1 && this.linkInText(text.slice(match.index + 1, match.index + res[1] - 1)))) return true;
+      if (res && !(res[1] > 1 && this.#linkInText(text.slice(match.index + 1, match.index + res[1] - 1)))) return true;
     }
 
     return false;
@@ -569,7 +549,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (src.length < srcLength) {
           srcLength = src.length;
         } else {
-          this.infiniteLoopError(src.charCodeAt(0));
+          this.#infiniteLoopError(src.charCodeAt(0));
           break;
         }
 
@@ -604,7 +584,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // reflink, nolink
           if (token = t.reflink(src, this.tokens.links)) {
             src = src.slice(token.raw.length);
-            pushOrMergeText(tokens, token);
+            if (token.type === 'text') pushRawText(tokens, token.raw, false, false, token);
+            else tokens.push(token);
             continue;
           }
 
@@ -669,11 +650,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         } else if (useFastText) {
           raw = FAST_TEXT_RE.exec(src)![0];
           pushRawText(tokens, raw, st.inRawBlock, hasEntity);
-        } else if (token = t.inlineText(clipToExtensionStart(this, src, ext?.startInline))) {
+        } else if (token = t.inlineText(this.#clipExt(src, ext?.startInline))) {
           raw = token.raw;
-          pushOrMergeText(tokens, token);
+          if (token.type === 'text') pushRawText(tokens, token.raw, false, false, token);
+          else tokens.push(token);
         } else {
-          this.infiniteLoopError(firstCode);
+          this.#infiniteLoopError(firstCode);
           break;
         }
         src = src.slice(raw.length);
@@ -754,7 +736,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             // link, so flattening the whole span would hide the emphasis that
             // does still apply inside it. Mask the links it holds instead.
             // Images are exempt: their text is flattened into an alt attribute.
-            const rep = refStart > 1 && match0[0] !== '!' && this.linkInText(src.slice(off + 1, off + refStart - 1))
+            const rep = refStart > 1 && match0[0] !== '!' && this.#linkInText(src.slice(off + 1, off + refStart - 1))
               ? '[' + maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1) + '][' + 'a'.repeat(end - refStart - 2) + ']'
               : '[' + 'a'.repeat(end - 2) + ']';
             out += s.slice(last, idx) + rep;
@@ -791,7 +773,18 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     return this.options.hooks?.emStrongMask?.call({ lexer: this }, maskedSrc) ?? maskedSrc;
   }
 
-  private infiniteLoopError(byte: number) {
+  #clipExt(src: string, starts: ((this: { lexer: _Lexer<ParserOutput, RendererOutput> }, src: string) => number | void)[] | undefined): string {
+    if (!starts) return src;
+    let idx = Infinity;
+    const sub = src.slice(1);
+    for (const fn of starts) {
+      const s = fn.call({ lexer: this }, sub);
+      if (typeof s === 'number' && s >= 0 && s < idx) idx = s;
+    }
+    return idx < Infinity ? src.slice(0, idx + 1) : src;
+  }
+
+  #infiniteLoopError(byte: number) {
     const errMsg = 'Infinite loop on byte: ' + byte;
     if (this.options.silent) console.error(errMsg);
     else throw new Error(errMsg);

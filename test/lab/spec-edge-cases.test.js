@@ -3232,4 +3232,54 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
     assert.strictEqual(ped.parse('[a `]` ](b)'), '<p><a href="b">a <code>]</code> </a></p>\n');
     assert.strictEqual(ped.parse('[a\nb](c)'), '<p><a href="c">a\nb</a></p>\n');
   });
+
+  it('CommonMark §6.8: trims image alt soft-break spaces across non-pedantic presets without mutating tokens or pedantic mode', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    for (const m of [cm, gfm, brk]) {
+      assert.strictEqual(m.parse('![foo \n  bar](/img)'), '<p><img src="/img" alt="foo\nbar"></p>\n');
+      assert.strictEqual(m.parse('![foo\t \n\t bar](/img)'), '<p><img src="/img" alt="foo\t\nbar"></p>\n');
+      assert.strictEqual(m.parse('![foo &#10; bar \n  baz](/img)'), '<p><img src="/img" alt="foo \n bar\nbaz"></p>\n');
+    }
+    // Pedantic preserves legacy spaces around soft line breaks in alt text
+    assert.strictEqual(ped.parse('![foo \n  bar](/img)'), '<p><img src="/img" alt="foo \n  bar"></p>\n');
+    assert.strictEqual(ped.parse('![foo\n\tbar](/img)'), '<p><img src="/img" alt="foo\n    bar"></p>\n');
+
+    // Rendering must not mutate the token tree
+    const tokens = gfm.lexer('![foo \n  bar](/img)');
+    const snap = JSON.stringify(tokens);
+    assert.strictEqual(gfm.parser(tokens), '<p><img src="/img" alt="foo\nbar"></p>\n');
+    assert.strictEqual(JSON.stringify(tokens), snap);
+
+    // Audit #1 Blocking #1: walkTokens edits to token.text must survive when token.raw has `\n` and `&#`
+    const mWalk = new Marked(DEFAULT_GFM);
+    mWalk.use({
+      walkTokens(t) {
+        if (t.type === 'text') t.text = t.text.replace('foo', 'BAR');
+      },
+    });
+    assert.strictEqual(mWalk.parse('![foo &#65;\n  baz](/img)'), '<p><img src="/img" alt="BAR A\nbaz"></p>\n');
+    assert.strictEqual(mWalk.parse('![foo &#10; \n  baz](/img)'), '<p><img src="/img" alt="BAR\n\nbaz"></p>\n');
+
+    // Audit #1 Blocking #2: inRawBlock + failed reflink merge must keep literal `&#10;` undecoded
+    assert.strictEqual(cm.parse('![<pre>[x] &#10; \n  b</pre>](/img)'), '<p><img src="/img" alt="&lt;pre&gt;[x] &#10;\nb&lt;/pre&gt;"></p>\n');
+    // Split bare `&` + NCR merged token must still preserve `&#10;` surrounding spaces
+    assert.strictEqual(cm.parse('![foo & b * &#10; \n  c](/img)'), '<p><img src="/img" alt="foo &amp; b * \n\nc"></p>\n');
+
+    // Synthetic image token without `raw` on child text token must not throw
+    assert.strictEqual(
+      gfm.Parser.parseInline([{
+        type: 'image',
+        raw: '![a](/img)',
+        href: '/img',
+        title: null,
+        text: 'a \n b',
+        tokens: [{ type: 'text', raw: undefined, text: 'a \n b' }],
+      }], gfm.defaults),
+      '<img src="/img" alt="a \n b">',
+    );
+  });
 });

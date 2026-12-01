@@ -1,27 +1,38 @@
 import { _defaults } from './defaults.ts';
 import {
   cleanUrl,
+  decodeNumericCharacterReferences,
   escapeHtmlEntities,
 } from './helpers.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 import type { Token, Tokens } from './Tokens.ts';
 import type { _Parser } from './Parser.ts';
 
+// CommonMark §6.8: soft line breaks strip trailing ASCII spaces before `\n`
+// and leading ASCII spaces/tabs after `\n`. Lookbehind keeps scanning O(n).
+const SOFT_BREAK_RE = /(?<! ) +\n[ \t]*|\n[ \t]+/g;
+
 // Literal code, escaped punctuation and autolinks must survive the later
 // alt-attribute escaping. Copy tokens so rendering the image cannot change
 // the token tree.
-function imageTextTokens(tokens: Token[], literal = false): Token[] {
+function imageTextTokens(tokens: Token[], mode = 0): Token[] {
   let copy: Token[] | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i], { type } = token;
     const isAuto = type === 'link' && token.autolink;
-    const esc = type === 'codespan' || type === 'escape' || isAuto || (literal && type === 'text');
-    const text = esc ? escapeHtmlEntities(token.text, true) : undefined;
+    const esc = type === 'codespan' || type === 'escape' || isAuto || (!!(mode & 1) && type === 'text');
+    let text = esc ? escapeHtmlEntities(token.text, true) : (token as Tokens.Text).text;
+    if (!esc && !mode && type === 'text' && token.raw?.includes('\n')) {
+      const raw = token.raw, dec = raw.includes('&#') && !token.escaped && text !== raw
+        && escapeHtmlEntities(text) === escapeHtmlEntities(decodeNumericCharacterReferences(raw));
+      text = (dec ? raw : text).replace(SOFT_BREAK_RE, '\n');
+      if (dec) text = decodeNumericCharacterReferences(text);
+    }
     const ch = (token as Tokens.Generic).tokens;
-    const nCh = ch && (!esc || isAuto) ? imageTextTokens(ch, literal || isAuto) : ch;
-    if ((esc && text !== token.text) || nCh !== ch) {
+    const nCh = ch && (!esc || isAuto) ? imageTextTokens(ch, mode | +!!isAuto) : ch;
+    if (text !== (token as Tokens.Text).text || nCh !== ch) {
       copy ??= tokens.slice(0, i);
-      copy.push({ ...token, ...(esc ? { text } : {}), ...(nCh !== ch ? { tokens: nCh } : {}) });
+      copy.push({ ...token, ...(text !== (token as Tokens.Text).text ? { text } : {}), ...(nCh !== ch ? { tokens: nCh } : {}) });
     } else copy?.push(token);
   }
   return copy || tokens;
@@ -142,7 +153,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
-    if (tokens) text = this.parser.parseInline(imageTextTokens(tokens), this.parser.textRenderer) as string;
+    if (tokens) text = this.parser.parseInline(imageTextTokens(tokens, this.options.pedantic ? 2 : 0), this.parser.textRenderer) as string;
     const cleanHref = cleanUrl(href);
     if (cleanHref === null) return escapeHtmlEntities(text) as RendererOutput;
     return `<img src="${escapeHtmlEntities(cleanHref)}" alt="${escapeHtmlEntities(text)}"${title ? ` title="${escapeHtmlEntities(title)}"` : ''}>` as RendererOutput;

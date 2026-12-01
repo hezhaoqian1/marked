@@ -51,10 +51,6 @@ function makeAutolink(raw: string, text: string, href: string): Tokens.Link {
   return { type: 'link', raw, text, href, autolink: true, tokens: [{ type: 'text', raw: text, text }] };
 }
 
-function hasLine(lines: string[], idx: number, pull?: LinePuller): boolean {
-  return idx < lines.length || !!pull?.(idx);
-}
-
 function makePuller(src: string, lines: string[], stop?: (ln: string, hasNl: boolean) => boolean): LinePuller {
   let pos = 0;
   return (ti: number) => {
@@ -238,10 +234,6 @@ function firstLineOf(str: string): string {
 function lastLineOf(str: string): string {
   const nl = str.lastIndexOf('\n');
   return nl === -1 ? str : str.slice(nl + 1);
-}
-
-function joinLines(a: string, b: string): string {
-  return a ? `${a}\n${b}` : b;
 }
 
 /**
@@ -640,12 +632,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (defLinks.has(td)) delete this.lexer.tokens.links[td.tag];
         t.pop();
       }
+      this.#lexItem(hCut > -1 ? d.raw : raw, t, false, lc.type !== 'text');
       if (hCut > -1) {
-        this.#lexItem(d.raw, t, false, true);
         inFinishDef = false;
-        this.#lexItem(raw.slice(d.raw.length).replace(/^\n/, ''), t, true, true);
-      } else {
-        this.#lexItem(raw, t, false, lc.type !== 'text');
+        this.#lexItem(raw.slice(d.raw.length + +(raw[d.raw.length] === '\n')), t, true, true);
       }
       return true;
     } finally {
@@ -704,7 +694,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const ro = r.other;
     const st = this.lexer.state;
 
-    while (hasLine(lines, idx, pull)) {
+    while (idx < lines.length || pull?.(idx)) {
       const line = stripQuoteMarkers(lines[idx], stripDepth, r);
       const isQuoted = ro.blockquoteStart.test(line);
       if (isQuoted) {
@@ -721,8 +711,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           if (nextIdx === idx) break;
           const cr = joinStrippedLines(lines, idx, nextIdx, stripDepth, r);
           const td = lt === 'blockquote' ? (bqToken.tokens.at(-1) as Tokens.Blockquote).raw.slice(oldLen) : cr;
-          bqToken.raw = joinLines(bqToken.raw, cr);
-          bqToken.text = lt === 'blockquote' ? bqToken.text + td : joinLines(bqToken.text, cr);
+          bqToken.raw = bqToken.raw ? bqToken.raw + '\n' + cr : cr;
+          bqToken.text = lt === 'blockquote' ? bqToken.text + td : (bqToken.text ? bqToken.text + '\n' + cr : cr);
           tailCache.set(bqToken, [lastLineOf(td), 0]);
           idx = nextIdx;
           continue;
@@ -731,7 +721,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       const chunkLines: string[] = [];
       let inBq = isQuoted;
-      while (hasLine(lines, idx, pull)) {
+      while (idx < lines.length || pull?.(idx)) {
         const stripped = stripQuoteMarkers(lines[idx], stripDepth, r);
         if (ro.blockquoteStart.test(stripped)) {
           if (!allowQuoted) break;
@@ -755,8 +745,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         )
         .replace(ro.blockquoteSetextReplace, '\n    $1')
         .replace(ro.blockquoteSetextReplace2, '');
-      bqToken.raw = joinLines(bqToken.raw, chunkRaw);
-      bqToken.text = joinLines(bqToken.text, chunkText);
+      bqToken.raw = bqToken.raw ? bqToken.raw + '\n' + chunkRaw : chunkRaw;
+      bqToken.text = bqToken.text ? bqToken.text + '\n' + chunkText : chunkText;
       tailCache.set(bqToken, [lastLineOf(chunkText), 0]);
 
       withSaved(st, ['top', 'inBlockquote'], () => {
@@ -805,7 +795,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
     let idx = startIdx;
 
-    while (hasLine(lines, idx, pull)) {
+    while (idx < lines.length || pull?.(idx)) {
       const firstRaw = stripQuoteMarkers(lines[idx], stripDepth, r);
       if (isBqLineInterrupted(firstRaw, stripDepth, r, lazyOnly)) break;
       const [firstNext, firstNoTabs] = normListLine(firstRaw, r, pedantic);
@@ -833,7 +823,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const consumedRawLines: string[] = [];
         const dedentedLines: string[] = [];
         let pedLine = line, pedBlank = blankLine;
-        while (hasLine(lines, idx, pull)) {
+        while (idx < lines.length || pull?.(idx)) {
           const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
           if (isBqLineInterrupted(rawLine, stripDepth, r)) break;
           const [nextLine, noTabs] = normListLine(rawLine, r, pedantic);
@@ -883,7 +873,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
       let addedRaw = '', addedText = '', addedRawText = '', lastRt = '';
 
-      while (hasLine(lines, idx, pull)) {
+      while (idx < lines.length || pull?.(idx)) {
         const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
         if (isBqLineInterrupted(rawLine, stripDepth, r, lazyOnly)) break;
         const [nextLine, nextLineWithoutTabs] = normListLine(rawLine, r, pedantic);

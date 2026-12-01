@@ -58,7 +58,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    * To configure hooks, a renderer, or a tokenizer, create a separate `Marked`
    * instance and use `Marked#use` instead of passing them on each call.
    */
-  parse = this.parseMarkdown(true);
+  parse = this.#parseMarkdown(true);
 
   /**
    * Compiles inline markdown to HTML.
@@ -66,7 +66,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
    * To configure hooks, a renderer, or a tokenizer, create a separate `Marked`
    * instance and use `Marked#use` instead of passing them on each call.
    */
-  parseInline = this.parseMarkdown(false);
+  parseInline = this.#parseMarkdown(false);
 
   Parser = _Parser<ParserOutput, RendererOutput>;
   Renderer = _Renderer<ParserOutput, RendererOutput>;
@@ -201,7 +201,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     return _Parser.parse<ParserOutput, RendererOutput>(tokens, options ?? this.defaults);
   }
 
-  private parseMarkdown(blockType: boolean) {
+  #parseMarkdown(blockType: boolean) {
     type overloadedParse = {
       (src: string, options: MarkedOptions<ParserOutput, RendererOutput> & { async: true }): Promise<ParserOutput>;
       (src: string, options: MarkedOptions<ParserOutput, RendererOutput> & { async: false }): ParserOutput;
@@ -218,12 +218,12 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
 
       // throw error if an extension set async to true but parse was called with async: false
       if (this.defaults.async === true && opt.async === false) {
-        return this.onError(new Error('marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise.'), silent, isAsync);
+        return this.#onError(new Error('marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise.'), silent, isAsync);
       }
 
       // throw error in case of non string input
       if (typeof src !== 'string') {
-        return this.onError(new Error('marked(): input parameter is '
+        return this.#onError(new Error('marked(): input parameter is '
           + (src == null ? 'undefined or null' : 'of type ' + Object.prototype.toString.call(src) + ', string expected')), silent, isAsync);
       }
 
@@ -241,7 +241,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           if (opt.walkTokens) await Promise.all(this.walkTokens(tokens, opt.walkTokens));
           const html = await (h ? await h.provideParser(blockType) : defParse)(tokens, opt);
           return h ? h.postprocess(html) : html;
-        })().catch((e: Error) => this.onError(e, silent, true));
+        })().catch((e: Error) => this.#onError(e, silent, true));
       }
 
       try {
@@ -252,14 +252,14 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         const html = (h ? h.provideParser(blockType) : defParse)(tokens, opt);
         return h ? h.postprocess(html) : html;
       } catch(e) {
-        return this.onError(e as Error, silent, false);
+        return this.#onError(e as Error, silent, false);
       }
     };
 
     return parse;
   }
 
-  private onError(e: Error, silent: boolean, async: boolean): string | Promise<string> {
+  #onError(e: Error, silent: boolean, async: boolean): string | Promise<string> {
     e.message += '\nPlease report this to https://github.com/markedjs/marked.';
 
     if (silent) {

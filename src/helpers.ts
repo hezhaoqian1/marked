@@ -528,7 +528,7 @@ export function matchHtmlOrAutolinkLen(
  * (code spans, inline HTML tags/comments/CDATA/PIs/declarations, and autolinks
  * take precedence over link brackets `[`/`]` and `\[`/`\]` escapes):
  * - mode 0: neutralize `[`, `]`, and `` ` `` inside HTML/autolinks for link matching
- * - mode 1: replace HTML/autolinks containing `[` or `]` with same-length `<a...a>` for `#maskSrc` / `linkInText`
+ * - mode 1: replace HTML/autolinks containing `[` or `]` with same-length `<a...a>` for `#maskSrc` / `#linkInText`
  * - mode 2: unescape `\[` and `\]` outside code spans and (when `skipHtml`) HTML/autolinks
  */
 export const PED_LINK_TAIL_RE = /\(((?:\\[^)\r\n\u2028\u2029]|[^()\\\r\n\u2028\u2029])*)\)/y;

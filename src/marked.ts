@@ -73,9 +73,7 @@ export declare namespace marked {
  */
 marked.options =
   marked.setOptions = function(options: MarkedOptions) {
-    markedInstance.setOptions(options);
-    marked.defaults = markedInstance.defaults;
-    changeDefaults(marked.defaults);
+    changeDefaults(marked.defaults = markedInstance.setOptions(options).defaults);
     return marked;
   };
 
@@ -99,9 +97,7 @@ marked.defaults = _defaults;
  * @return The `marked` function
  */
 function useExtension(...args: MarkedExtension[]) {
-  markedInstance.use(...args);
-  marked.defaults = markedInstance.defaults;
-  changeDefaults(marked.defaults);
+  changeDefaults(marked.defaults = markedInstance.use(...args).defaults);
   return marked;
 }
 
