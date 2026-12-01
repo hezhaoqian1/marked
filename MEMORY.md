@@ -1,5 +1,54 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
+## Pre-Commit Auditor 会话交接（2026-12-02 · 替换 `f9f9f1f2`）
+
+> 替换原因（符合 `D:\oss-labs\SUBAGENT_POLICY.md` 规则 1）：原 `Pre-Commit Auditor` (`f9f9f1f2`, 存活 10.5 小时 / 150 轮 / 389 步) 在 `508,165` token 时已发生一次上下文压缩（`CHECKPOINT: 1`，骤降至 `14,661` token，当前又回升至 `227,650` token），且压缩后在 `#114`/`#115` 预提交审计中遗漏了多项硬红线（`<= 24,500 B` gz6 上限超支、`_Renderer.prototype`/`_Parser.prototype` 活原型比对、`silent: true` 截断外层兄弟、`_bf` 污染公开 `lib/marked.d.ts`）。按规则写入本交接后换新。
+
+### 已完成（带 Commit Hash）
+- `#112 8fd2513`：千样本 CommonMark 0.31.2 差分测试 Rank #1–#7 + `#4286` 全部落地（`63,240 B` raw / **`24,500 B` gz6** / `24,489 B` gz9，真实 Marked 差异 `1/1,000 = 0.1%`，0 崩溃）。
+- `#113 83646b2`：文档汇总（`HOURLY_BRIEF.md` + `MEMORY.md`）。
+- `#114 58a8357`：`fix(block): make deeply nested list lexing and rendering iterative (#1471)`（`src/Lexer.ts`, `src/Tokenizer.ts`, `src/Parser.ts`, `src/helpers.ts`, `test/lab/{redos-regression,spec-edge-cases}.test.js`）。ESM `65,755 B` raw / `25,576 B` gz6（超预算 `+1,076 B`）。
+- `#115 0efbcd3`：`fix(block): make deeply nested blockquote and blockquote-list lexing iterative (#1462)`（`src/Lexer.ts`, `src/Tokenizer.ts`, `test/lab/{redos-regression,spec-edge-cases}.test.js`）。ESM `67,432 B` raw / `26,237 B` gz6（超预算 `+1,737 B`）；1,000 样本 CM 0.31.2 差分 0 回归；1 MB 10/10 胜、小文档 7/7 胜。
+- 未提交的 `#4050` 草稿已完整回滚（工作区干净，`test/specs/new/list_item_tabs.{md,html}` 已恢复原状）。
+
+### 未完成与待修复清单（由只读严格复审子代理 `4478a01a` + 全仓递归扫描确认）
+在继续新批次 Issue #3–#5（`#4050`、`#4201`、`#4252`）前，必须**按每处一个测试、一个小提交**清完以下全部问题，并重新获得 `4478a01a` 与新 `Pre-Commit Auditor` 的明确 `VERDICT: APPROVE`：
+1. **核心合规与扩展安全（`src/Parser.ts`, `src/Lexer.ts`, `src/Tokenizer.ts`）**：
+   - P1-1 原型猴子补丁绕过：模块加载期冻结快照 `ORIG_R` / `ORIG_T` / `origParse` / `origParseInline` / `origTok` / `origBlockTokens`，禁止与活 `*.prototype` 直接比对。
+   - P1-2 `options.silent: true` 数据丢失（`src/Parser.ts:46-77`）：栈帧跟踪 `frameStart`，未知 token 在容器内仅回滚当前容器内容、不吞掉外层兄弟。
+   - P2-1 公开 API 污染与半成品外层 token 暴露（`src/Lexer.ts:248-251,460-476`）：`_bf` 迁出 `Lexer.state` 改为模块内部 `WeakMap` `lexerFrames`（零泄漏到 `lib/marked.d.ts`）；延后 `toks.push(tok)` 至子节点与续接回调完成后执行。
+2. **剩余 5 条递归爆栈路径 + `O(S^3)` 退化（每处独立测试、独立提交）**：
+   - 路径 1（`src/Renderer.ts:18` `imageTextTokens` + `src/Parser.ts` / `src/TextRenderer.ts`）：`'![' + '*'.repeat(10000) + 'a' + '*'.repeat(10000) + '](x)'` 与 `~~` 爆栈。
+   - 路径 2（`src/Instance.ts:85` `walkTokens`）：`'- '.repeat(3000) + 'a'`、`'> '.repeat(3000) + 'a'`、`'*'.repeat(10000) + 'a' + '*'.repeat(10000)` 爆栈。
+   - 路径 3（`src/Tokenizer.ts:873` `#continueBlockquote`）+ `O(S^3)` 降阶梯（`src/Tokenizer.ts:691,704` `#continueChild`）：`[1..800]` 嵌套多段懒续接引用块爆栈；`[S..0]` 降阶梯引用块 `S=1000` 耗时 `25.9 s`（需逐层增量剥离 1 个 `>` 标记）。
+   - 路径 4（`src/Tokenizer.ts:1121` 嵌套懒列表）：`[0..799]` 嵌套懒列表爆栈。
+   - 路径 5（`src/Tokenizer.ts:1552` `#delimSpan`）：`pedantic: true` 或带任意 inline 扩展时 `'*'.repeat(2000) + 'a' + '*'.repeat(2000)` 爆栈（将 pedantic + inline 扩展统一到迭代 `processDelims`，同时回收约 `-522 B` gz6）。
+3. **P0-1 打包体积硬上限（`lib/marked.esm.js` gz6 `<= 24,500 B`）**：
+   - 当前 `0efbcd3` 为 `26,237 B` gz6（超 `+1,737 B`）。体积压回工作将结合 `fae404f4` 实测清单，在不回归 1 MB / 小文档速度前提下压回 `<= 24,500 B` gz6（并留出 `#4050/#4201/#4252` 余量）。
+4. **后续 Issue #3–#5（获 `APPROVE` 且体积达标后继续）**：
+   - `#4050`（列表内代码块保留 `\t`；绝不覆盖已有 `list_item_tabs.{md,html}`，须新建 `list_item_code_tabs.{md,html}`；不用启发式 `stepListTabLine`；修复 `indentCodeCompensation` 对 1–3 空格围栏块的支持；`_col` 放模块 `WeakMap` 不放 `Lexer.state`）。
+   - `#4201`（HTML 块保留尾 `\n`：`text: raw && cap[0].length > raw.length ? raw + '\n' : raw`）。
+   - `#4252`（`normCr` 中 NUL `\u0000` 替换为 `\uFFFD`）。
+
+### 审计员硬边界与踩坑清单
+- **绝不放行**：未压回 `<= 24,500 B` gz6（仅在修复阶段前几个独立小提交中可阶段性记录当前增量，但最终体积压舱提交必须回到 `<= 24,500 B` gz6 才可放行进入新功能）、任何 `lib/marked.d.ts` 内部字段泄漏、任何活 `*.prototype` 绕过、任何 `silent: true` 语义回归、任何新正则 ReDoS 或热路径 `listSrc.includes('\t')` 类全量扫描、任何 `.only`/`only: true` 或误覆写既有 spec 文件。
+- **单笔提交必查三组数字**：1 MB 大文档（`interleaved-check.mjs`）、小文档+冷启动（`small-doc-bench.js`）、体积（`raw` / `gz6` / `gz9`），对比永久基线 `20e15f0`（`71,093 B` raw / `21,451 B` gz6）。
+- **绝不 `git push` / `--no-verify`**，不动 `stash@{0}`。
+
+### 复现与验证命令（PowerShell 5.1）
+```powershell
+npm.cmd run build:esbuild
+node -e "const fs=require('fs'),z=require('zlib');const b=fs.readFileSync('lib/marked.esm.js');console.log('ESM raw:',b.length,'gz6:',z.gzipSync(b,{level:6}).length,'gz9:',z.gzipSync(b,{level:9}).length);"
+npm.cmd run test
+node --test --test-concurrency=1 test/lab/differential-oracle.test.js test/lab/extensions-compat.test.js test/lab/spec-edge-cases.test.js test/lab/fuzz.test.js
+node --max-semi-space-size=64 --test --test-concurrency=1 test/lab/redos-regression.test.js
+node "C:\Users\hezha\.gemini\antigravity-cli\brain\bd209d96-b6c4-4587-a6a5-46e0c5c5541a\scratch\interleaved-check.mjs"
+node benchmarks/lab/small-doc-bench.js --candidates "baseline=C:\Users\hezha\.gemini\antigravity-cli\brain\bd209d96-b6c4-4587-a6a5-46e0c5c5541a\scratch\baseline-20e15f0,current=."
+node "C:\Users\hezha\.gemini\antigravity-cli\brain\635d80dd-edd0-4872-a7c2-564e22848955\scratch\diff-cm-1000-after-r5.mjs"
+```
+
+---
+
 ## 会话交接（2026-12-01 晚 · 千样本差分测试 + #4286 全闭环）
 
 ### 0. 仓库、分支与红线
