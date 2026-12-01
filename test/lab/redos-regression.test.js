@@ -1215,6 +1215,88 @@ describe('ReDoS time-complexity regression suite', () => {
         (n) => '[k]: /u\n' + '  \t '.repeat(n) + '[x',
         { sizes: [4000, 8000], maxMs: 80, maxRatio: 2.9 },
       );
+      assertLinearScaling(
+        'issue4286-nested-triple-star',
+        (n) => '***a '.repeat(n) + 'a***',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-deep-star-nest',
+        (n) => '*'.repeat(n) + 'a' + '*'.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-interleaved-openers-bottom',
+        (n) => '**a *b _c ~d '.repeat(n) + 'x',
+        { sizes: [1000, 2000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-open-und-email-fail',
+        (n) => '_' + 'a@b '.repeat(n) + '_',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      // Audit #4 Finding #1: fallback #delimSpan O(n) for pedantic and inline extensions
+      assertLinearScaling(
+        'issue4286-pedantic-spaced-stars',
+        (n) => '***a '.repeat(n) + 'a***',
+        { sizes: [1000, 2000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-pedantic-run-star',
+        (n) => '*'.repeat(n) + 'a*',
+        { sizes: [2000, 4000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
+      );
+      const noopExt = new Marked({
+        ...DEFAULT_GFM,
+        extensions: [{ name: 'noop', level: 'inline', start() { return -1; }, tokenizer() {} }],
+      });
+      assertLinearScaling(
+        'issue4286-ext-inline-spaced-stars',
+        (n) => '***a '.repeat(n) + 'a***',
+        { sizes: [1000, 2000], markedInstance: noopExt, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-ext-inline-spaced-tildes',
+        (n) => '~~a '.repeat(n) + 'b~',
+        { sizes: [1000, 2000], markedInstance: noopExt, maxMs: 80, maxRatio: 2.9 },
+      );
+      // Audit #4 Finding #2: open delimiter + non-email local chars before @
+      assertLinearScaling(
+        'issue4286-open-und-bracket-at',
+        (n) => '_a ' + '['.repeat(n) + '@a.b_',
+        { sizes: [10000, 20000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-open-und-bs-at',
+        (n) => '_a ' + '\\a'.repeat(n / 2) + '@a.b_',
+        { sizes: [10000, 20000], maxMs: 80, maxRatio: 2.9 },
+      );
+      // Audit #4 Re-Review Findings #1-#3: clipped prefix URL cache, repeated @, cached lastIndexOf
+      assertLinearScaling(
+        'issue4286-clipped-http-bang-star',
+        (n) => '*a ' + 'http://!'.repeat(n) + '*',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-clipped-xmpp-star',
+        (n) => '*a ' + 'xmpp:'.repeat(n) + 'x*',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-open-und-repeated-at',
+        (n) => '_a ' + 'a@'.repeat(n) + 'x_',
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-pedantic-trailing-x',
+        (n) => '*a '.repeat(n) + '* ' + 'x'.repeat(n * 10),
+        { sizes: [1500, 3000], options: PEDANTIC, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'issue4286-ext-inline-trailing-x',
+        (n) => '~a '.repeat(n) + 'x'.repeat(n * 10),
+        { sizes: [1500, 3000], markedInstance: noopExt, maxMs: 80, maxRatio: 2.9 },
+      );
     });
   });
 });

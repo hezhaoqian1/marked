@@ -9,9 +9,7 @@ import {
   decodeNumericCharacterReferences,
   trimTrailingBlankLines,
   lastCodePoint,
-  scanDelimClose,
   scanLinkSpans,
-  setEmSkip,
   withSaved,
   PED_LINK_TAIL_RE,
 } from './helpers.ts';
@@ -24,6 +22,7 @@ import {
   origGfmParagraph,
   origHr,
   origHrRegex,
+  origInlineSets,
   origList,
   origPedanticLink,
   origTable,
@@ -1327,9 +1326,107 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     return { type: isImage ? 'image' : 'link', raw: cap[0], href: link.href, title: link.title || null, text, tokens };
   }
 
-  #mkSpan<T extends 'em' | 'strong' | 'del'>(type: T, raw: string, d: number) {
-    const text = raw.slice(d, -d);
-    return { type, raw, text, tokens: this.lexer.inlineTokens(text) };
+  #delimSpan(
+    src: string,
+    maskedSrc: string,
+    lLength: number,
+    endReg: RegExp,
+    runLength = 0,
+    openerCanClose = false,
+    midRun = false,
+  ): Tokens.Em | Tokens.Strong | Tokens.Del | undefined {
+    const ch = src[0], srcStart = maskedSrc.length - src.length, windowStart = srcStart + lLength;
+    const isDel = ch === '~', rem = runLength % 3, st = this.lexer?.state;
+    const isBuiltIn = !!st && srcStart >= 0 && (!isDel || lLength <= 2)
+      && origInlineSets.some(s => endReg === s.emStrongRDelimAst || endReg === s.emStrongRDelimUnd || endReg === s.delRDelim);
+    const buildEv = (re: RegExp, target: string, lim: number) => {
+      const out: number[] = [];
+      re.lastIndex = 0;
+      for (let m: RegExpExecArray | null; (m = re.exec(target)) && m.index <= lim;) {
+        const r = m[1] || m[2] || m[3] || m[4] || m[5] || m[6];
+        if (r) out.push(m.index, m.index + m[0].length - r.length, r.length, m[3] || m[4] ? 0 : m[5] || m[6] ? 2 : 1);
+      }
+      return out;
+    };
+    let ev: number[], k = 0, baseOff = lLength;
+    if (isBuiltIn) {
+      const map = st._c?.[0] === maskedSrc ? st._c[1] : (st._c = [maskedSrc, new Map()])[1];
+      let entry = map.get(endReg);
+      if (!entry) {
+        const lastCloser = maskedSrc.lastIndexOf(ch);
+        let altRe: RegExp | null = null;
+        if (lastCloser > 0) {
+          const sRe = endReg.source, cut = sRe.startsWith('^[^_*]*?') ? sRe.indexOf('|') : -1;
+          const scanRe = cut > 0 ? new RegExp(sRe.slice(cut + 1), endReg.flags) : endReg;
+          altRe = cut > 0 && maskedSrc.includes(ch === '*' ? '__' : '**') ? new RegExp(sRe.slice(1, cut), 'y') : null;
+          ev = buildEv(scanRe, maskedSrc, lastCloser);
+        } else ev = [];
+        map.set(endReg, entry = [ev, [], altRe]);
+      }
+      ev = entry[0];
+      baseOff = -srcStart;
+      let scanStart = windowStart;
+      if (entry[2]) {
+        entry[2].lastIndex = windowStart;
+        scanStart += entry[2].exec(maskedSrc)?.[0].length ?? 0;
+      }
+      for (let hi = ev.length >> 2; k < hi;) {
+        const mid = (k + hi) >>> 1;
+        if (ev[mid << 2] < scanStart) k = mid + 1; else hi = mid;
+      }
+      const getMc = (cid: number) => {
+        let arr = entry![1][cid];
+        if (!arr) {
+          const n = ev.length >> 2, skipMod = !isDel && cid ? 3 - (cid >> 1) : -1, canClose = !!(cid & 1);
+          arr = new Array(n + 1);
+          let mc = 0;
+          arr[n] = 0;
+          for (let i = n - 1; i >= 0; i--) {
+            const o = i << 2, rLen = ev[o + 2], kind = ev[o + 3];
+            if (!isDel || rLen === cid + 1) {
+              if (!kind) mc = mc > rLen ? mc - rLen : 0;
+              else if (skipMod === -1 || !(kind === 2 || canClose) || rLen % 3 !== skipMod) mc += rLen;
+            }
+            arr[i] = mc;
+          }
+          entry![1][cid] = arr;
+        }
+        return arr[k];
+      };
+      const maxClose = getMc(isDel ? lLength - 1 : (rem ? (rem << 1) | +openerCanClose : 0));
+      if (lLength > maxClose) {
+        const skipLen = lLength - (this.options.pedantic && !isDel ? getMc(0) : maxClose);
+        if (!isDel && skipLen > 1 && maskedSrc.slice(srcStart, srcStart + skipLen) === src.slice(0, skipLen)) st._e = skipLen;
+        return;
+      }
+    } else {
+      const lastCloser = maskedSrc.lastIndexOf(ch);
+      if (lastCloser < windowStart) return;
+      ev = buildEv(endReg, maskedSrc.slice(windowStart), lastCloser - windowStart);
+    }
+
+    let delimTotal = lLength, midDelimTotal = 0, midOpen = 0;
+    for (let o = k << 2; o < ev.length; o += 4) {
+      const rStart = ev[o + 1] + baseOff, rLength = ev[o + 2], evKind = ev[o + 3];
+      if (isDel && rLength !== lLength) continue;
+      if (!evKind) delimTotal += rLength;
+      else if (!isDel && (evKind === 2 || openerCanClose) && rem && !((runLength + rLength) % 3)) {
+        if (midRun && evKind === 2) midOpen = Math.abs(midOpen - rLength);
+        midDelimTotal += rLength;
+      } else {
+        if (midOpen && delimTotal - rLength < lLength) {
+          if (rLength % 3 !== rem) return;
+          midOpen = 0;
+        }
+        if ((delimTotal -= rLength) <= 0) {
+          const used = Math.min(rLength, rLength + delimTotal + midDelimTotal);
+          const raw = src.slice(0, rStart + used);
+          const d = isDel ? lLength : (Math.min(lLength, used) & 1 ? 1 : 2);
+          const text = raw.slice(d, -d);
+          return { type: isDel ? 'del' : d === 1 ? 'em' : 'strong', raw, text, tokens: this.lexer.inlineTokens(text) } as Tokens.Em | Tokens.Strong | Tokens.Del;
+        }
+      }
+    }
   }
 
   emStrong(src: string, maskedSrc: string, prevChar = ''): Tokens.Em | Tokens.Strong | undefined {
@@ -1341,42 +1438,26 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const after = match[1] || match[2] || match[3] || match[4];
     const srcStart = maskedSrc.length - src.length;
     const lLength = after ? match[0].length - after.length : match[0].length;
-    const st = this.lexer.state;
-    const pedantic = !!this.options.pedantic;
-    if (!after) {
-      setEmSkip(st, maskedSrc, srcStart, lLength, first);
-      return;
-    }
+    const st = this.lexer.state, pedantic = !!this.options.pedantic;
+    const skip = () => { if (st && lLength > 1 && maskedSrc.slice(srcStart, srcStart + lLength) === src.slice(0, lLength)) st._e = lLength; };
+    if (!after) { skip(); return; }
 
     const midRun = prevChar.charCodeAt(0) === first;
     let runStart = srcStart;
-    if (!pedantic) {
-      while (runStart > 0 && maskedSrc.charCodeAt(runStart - 1) === first) {
-        runStart--;
-      }
-    }
+    if (!pedantic) while (runStart > 0 && maskedSrc.charCodeAt(runStart - 1) === first) runStart--;
     const runPrevChar = lastCodePoint(maskedSrc, runStart);
     const runPrevPunct = isPunct(runPrevChar, ri);
     const prevPunct = runStart < srcStart ? (prevChar = runPrevChar, runPrevPunct) : isPunct(prevChar, ri);
-
-    // _ can't be between two alphanumerics; punct-after-delim needs punct/start before it
     const nextChar = match[1] || match[3] || '';
     if ((match[4] && this.rules.other.unicodeAlphaNumeric.test(prevChar)) || (nextChar && prevChar && !prevPunct)) {
-      if (pedantic ? first === 95 : runPrevChar === prevChar) setEmSkip(st, maskedSrc, srcStart, lLength, first);
+      if (pedantic ? first === 95 : runPrevChar === prevChar) skip();
       return;
     }
 
-    const runLength = srcStart - runStart + lLength;
-    const openerCanClose = !pedantic && !!runPrevChar.trim()
-      && (!!nextChar || (first === 42 && !runPrevPunct));
-    const slot: 0 | 1 = first === 42 ? 0 : 1;
-    const hit = scanDelimClose(
-      this, maskedSrc, srcStart, slot, lLength, slot ? ri.emStrongRDelimUnd : ri.emStrongRDelimAst,
-      runLength, openerCanClose, midRun, pedantic, st,
-    );
-    if (!hit) return;
-    const isEm = Math.min(lLength, hit[1]) & 1;
-    return this.#mkSpan(isEm ? 'em' : 'strong', src.slice(0, hit[0]), isEm ? 1 : 2);
+    return this.#delimSpan(
+      src, maskedSrc, lLength, first === 42 ? ri.emStrongRDelimAst : ri.emStrongRDelimUnd,
+      srcStart - runStart + lLength, !pedantic && !!runPrevChar.trim() && (!!nextChar || (first === 42 && !runPrevPunct)), midRun,
+    ) as Tokens.Em | Tokens.Strong | undefined;
   }
 
   codespan(src: string): Tokens.Codespan | undefined {
@@ -1416,9 +1497,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
     let lLength = 1;
     while (lLength < match[0].length && match[0].charCodeAt(lLength) === 126) lLength++;
-    const hit = scanDelimClose(this, maskedSrc, maskedSrc.length - src.length, 2, lLength, ri.delRDelim);
-    if (!hit) return;
-    return this.#mkSpan('del', src.slice(0, hit[0]), lLength);
+    return this.#delimSpan(src, maskedSrc, lLength, ri.delRDelim) as Tokens.Del | undefined;
   }
 
   autolink(src: string): Tokens.Link | undefined {

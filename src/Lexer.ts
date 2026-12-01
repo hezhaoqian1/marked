@@ -13,7 +13,6 @@ import {
   origPedanticParagraph,
 } from './rules.ts';
 import {
-  cachedLastCloser,
   canMatchTagAt,
   decodeNumericCharacterReferences,
   findClosingBackticks,
@@ -22,7 +21,6 @@ import {
   normalizeLabel,
   rtrim,
   scanLinkSpans,
-  swapCloserFrame,
   withSaved,
 } from './helpers.ts';
 import type { BacktickState, HtmlCloserHints } from './helpers.ts';
@@ -31,7 +29,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 
 const BLK_KEYS = 'code,fences,heading,hr,blockquote,list,html,def'.split(',');
 const INL_KEYS = 'escape,link,reflink,tag,codespan,br,inlineText,emStrong,del,autolink,url'.split(',');
-const IR_KEYS = 'text,br,tag,code,autolink,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
+const IR_KEYS = 'text,br,tag,code,autolink,blockSkip,emStrongLDelim,url,emStrongRDelimAst,emStrongRDelimUnd,delRDelim'.split(',');
 const [origInGfm] = origInlineSets;
 function sameProps(a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]): boolean {
   for (let i = 0; i < keys.length; i++) if (a[keys[i]] !== b[keys[i]]) return false;
@@ -62,6 +60,11 @@ const lhSep: (RegExp | undefined)[] = [];
 let pedNoLh: RegExp | undefined;
 let lhLead: RegExp | undefined;
 
+const UNICODE_PUNCT_RE = /[\p{P}\p{S}]/u;
+
+/** Tuple `[ch, len, orig, flags(1=open|2=close), pos, node, prev, next]`. */
+type DelimNode = [number, number, number, number, number, number, number, number];
+
 function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic): void {
   const text = tok ? tok.text : (!escaped && decode ? decodeNumericCharacterReferences(raw) : raw);
   const lastToken = tokens.at(-1);
@@ -71,6 +74,97 @@ function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: bo
   } else {
     tokens.push(tok ?? { type: 'text', raw, text, escaped } as Tokens.Text);
   }
+}
+
+const delimCharClass = (s: string) => (!s || /\s/.test(s) ? 1 : UNICODE_PUNCT_RE.test(s) ? 2 : 0);
+const delimSlot = (ch: number, n: number) => ch === 42 ? 0 : ch === 95 ? 1 : 1 + n;
+const canCloseUrl = (f: number, ch: number, n: number, top?: DelimNode) =>
+  f === 2 || (f === 3 && (ch === 126 || !(n % 3) || top?.[0] !== ch || (top[2] + n) % 3));
+
+function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number, gfm: boolean): number {
+  if (ch === 126 && len > 2) return 0;
+  const before = lastCodePoint(fullSrc, pos), cp = fullSrc.codePointAt(pos + len);
+  const after = cp === undefined ? '' : String.fromCodePoint(cp);
+  const b = delimCharClass(before), a = delimCharClass(after), gfmStar = gfm && ch === 42;
+  const left = a !== 1 && (a < 2 || (gfmStar && after === '~') || !!b);
+  const right = b !== 1 && (b < 2 || (gfmStar && before === '~') || !!a);
+  return ch === 95
+    ? +(left && (!right || b === 2)) | (+(right && (!left || a === 2)) << 1)
+    : +left | (+right << 1);
+}
+
+function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fullSrc: string): void {
+  const nodes = tokens.slice(tokBase), prev = nodes.map((_, i) => i - 1), next = nodes.map((_, i) => i + 1);
+  next[nodes.length - 1] = -1;
+  let head = 0, ci = 0;
+
+  const pushNode = (out: Token[], tok: Token) => {
+    if ((tok as Tokens.Generic).type === 'delim') (tok as Tokens.Generic).type = 'text';
+    if (tok.type === 'text') pushRawText(out, tok.raw, false, false, tok as Tokens.Generic);
+    else out.push(tok);
+  };
+  const unlink = (i: number) => {
+    const p = delims[i][6], n = delims[i][7];
+    if (p >= 0) delims[p][7] = n;
+    if (n >= 0) delims[n][6] = p;
+    return n;
+  };
+  const bottom = new Int32Array(14).fill(-1);
+
+  while (ci >= 0) {
+    const c = delims[ci];
+    if (!(c[3] & 2)) { ci = c[7]; continue; }
+    const ch = c[0], cOrig = c[2], cOpen = c[3] & 1;
+    const slot = ch === 126 ? 11 + cOrig : (ch === 95 ? 6 : 0) + (cOpen ? 3 : 0) + (cOrig % 3);
+    const stop = bottom[slot];
+    let oi = c[6];
+    while (oi >= 0 && delims[oi][4] > stop) {
+      const o = delims[oi];
+      if ((o[3] & 1) && o[0] === ch
+        && (ch === 126 ? o[2] === cOrig : !(((o[3] & 2) || cOpen) && (cOrig % 3) && !((o[2] + cOrig) % 3)))) {
+        break;
+      }
+      oi = o[6];
+    }
+
+    if (oi < 0 || delims[oi][4] <= stop) {
+      bottom[slot] = c[6] >= 0 ? delims[c[6]][4] : -1;
+      ci = cOpen ? c[7] : unlink(ci);
+      continue;
+    }
+
+    const o = delims[oi], use = ch === 126 ? o[1] : (o[1] >= 2 && c[1] >= 2 ? 2 : 1);
+    const inner: Token[] = [];
+    for (let cur = next[o[5]]; cur !== c[5]; cur = next[cur]) pushNode(inner, nodes[cur]);
+    const innerStart = o[4] + o[1], wi = nodes.length;
+    nodes.push({
+      type: ch === 126 ? 'del' : use === 2 ? 'strong' : 'em',
+      raw: fullSrc.slice(innerStart - use, c[4] + use),
+      text: fullSrc.slice(innerStart, c[4]),
+      tokens: inner,
+    } as Token);
+
+    const trim = (d: DelimNode) => {
+      if (d[1] -= use) (nodes[d[5]] as Tokens.Text).raw = (nodes[d[5]] as Tokens.Text).text = nodes[d[5]].raw.slice(0, d[1]);
+    };
+    trim(o);
+    trim(c);
+    c[4] += use;
+
+    const L = o[1] ? o[5] : prev[o[5]], R = c[1] ? c[5] : next[c[5]];
+    prev.push(L);
+    next.push(R);
+    if (L >= 0) next[L] = wi; else head = wi;
+    if (R >= 0) prev[R] = wi;
+
+    o[7] = ci;
+    c[6] = oi;
+    if (!o[1]) unlink(oi);
+    if (!c[1]) ci = unlink(ci);
+  }
+
+  tokens.length = tokBase;
+  for (let cur = head; cur >= 0; cur = next[cur]) pushNode(tokens, nodes[cur]);
 }
 
 function runExtensions<P, R>(
@@ -148,6 +242,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     _u?: boolean;
     /** Cached `true` across `lex()` inline queue drain when all inline tokenizers/rules are stock. */
     _s?: boolean;
+    /** Per-run `#delimSpan` event & max-closeable cache for fallback/pedantic inline passes. */
+    _c?: [string, Map<RegExp, [number[], (number[] | undefined)[], RegExp | null]>];
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -523,16 +619,21 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     // quadratic backtracking over unterminated-link inputs like
     // `'[a](b'.repeat(n)`. Extension tokenizers can pass generated text to
     // nested runs, so each run must check its own source.
-    const hasDelimiter = /[*_~]/.test(src);
     const hasBrk = src.includes('[');
     const hm = hasBrk ? scanLinkSpans(src, ri, 0, !ped) : src;
-    const maskedSrc = hasDelimiter || maskHook || !stockInline ? this.#maskSrc(src, hm !== src) : src;
-    const prevLP = st.linkParenPossible, prevHM = st._h, prevUW = st._u;
+    const useDelimStack = stockInline && !ped;
+    const hasDel = ri.delLDelim === origInGfm.delLDelim;
+    const maskedSrc = (!useDelimStack || maskHook) && (maskHook || !stockInline || /[*_~]/.test(src)) ? this.#maskSrc(src, hm !== src) : src;
+    const prevLP = st.linkParenPossible, prevHM = st._h, prevUW = st._u, prevDC = st._c;
     st.linkParenPossible = src.includes(')');
     st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
-    const prevCloser = hasDelimiter ? swapCloserFrame(null, t, maskedSrc) : null;
+    st._c = undefined;
     try {
-      const fullSrc = src;
+      const fullSrc = src, dSrc = maskHook ? maskedSrc : fullSrc;
+      const tokBase = tokens.length;
+      let delims: DelimNode[] | null = null;
+      const open = [0, 0, 0, 0];
+      let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0;
       const trailingWsStart = stockInline && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
       let htmlHints: HtmlCloserHints | null = null;
       let btState: BacktickState | null = null;
@@ -585,19 +686,31 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             continue;
           }
 
-          // #4099 follow-up: for a run of `*`, `_`, or `~` with no possible closer
-          // anywhere ahead in maskedSrc, consume the whole run as literal text in
-          // one step while preserving raw-block escaping state.
           st._e = 0;
-          if (stockInline && (firstCode === 42 || firstCode === 95 || firstCode === 126)
-            && cachedLastCloser(t, maskedSrc, firstCode === 42 ? 0 : firstCode === 95 ? 1 : 2) <= pos) {
+          if (useDelimStack && (firstCode === 42 || firstCode === 95 || (hasDel && firstCode === 126))
+            && dSrc.charCodeAt(pos) === firstCode) {
             let n = 1;
-            while (src.charCodeAt(n) === firstCode) n++;
-            st._e = -n;
-          } else if (token = t.emStrong(src, maskedSrc, prevChar)
+            while (src.charCodeAt(n) === firstCode && dSrc.charCodeAt(pos + n) === firstCode) n++;
+            const flags = classifyDelimRun(fullSrc, pos, n, firstCode, hasDel);
+            if (flags) {
+              const run = src.slice(0, n), list = delims ??= [], idx = list.length;
+              if (idx) list[idx - 1][7] = idx;
+              list.push([firstCode, n, n, flags, pos, tokens.length - tokBase, idx - 1, -1]);
+              if (stockUrlGfm && hasUrlCue) {
+                const os = delimSlot(firstCode, n);
+                if (open[os] && canCloseUrl(flags, firstCode, n, list[idx - 1])) {
+                  if (!(open[os] = Math.max(0, open[os] - n))) openMask &= ~(1 << os);
+                } else if (flags & 1) { open[os] += n; openMask |= 1 << os; }
+              }
+              tokens.push({ type: 'delim', raw: run, text: run, escaped: st.inRawBlock } as unknown as Tokens.Text);
+              src = src.slice(n);
+              continue;
+            }
+            st._e = n;
+          } else if (token = (!useDelimStack ? t.emStrong(src, maskedSrc, prevChar) : undefined)
             || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) ? t.codespan(src) : undefined)
             || ((!stockInline || pos < trailingWsStart) ? t.br(src) : undefined)
-            || t.del(src, maskedSrc, prevChar)
+            || (!useDelimStack ? t.del(src, maskedSrc, prevChar) : undefined)
             || t.autolink(src)) {
             src = src.slice(token.raw.length);
             tokens.push(token);
@@ -606,19 +719,49 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
 
         // url (gfm)
-        if (!st.inLink && !(st._e! < 0) && (!stockUrlGfm || hasUrlCue)) {
+        if (!st.inLink && (!st._e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
           // GFM §6.9: an extended `www.` autolink may only start at line start,
           // after whitespace, or after `*`, `_`, `~`, or `(`. Non-text tokens
           // like `[` (failed reflink) or `\[`/`\"`/`\.` (escape) must not allow
           // a following `www.` to trigger an autolink.
           const lt = firstCode === 119 && pos && ri.url === origInGfm.url && src.startsWith('www.') ? tokens.at(-1)?.type : '';
           const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
-          const canUrl = !stockUrlGfm
-            || (!bw && URL_PREFIX_RE.test(src))
+          const isPfx = !bw && URL_PREFIX_RE.test(src);
+          const canUrl = !stockUrlGfm || isPfx
             || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
           if (canUrl) {
             st._u = bw;
-            token = t.url(src);
+            let urlSrc = src;
+            if (openMask && stockUrlGfm) {
+              if (isPfx && pos < noUrlEnd && !(openMask & ~noUrlMask) && (!noUrlClip || (openMask & noUrlClip))) {
+                if (noUrlClip) urlSrc = src.slice(0, noUrlEnd - pos);
+              } else {
+                let i = 0, sawAt = isPfx, clipBit = 0;
+                for (; i < src.length; i++) {
+                  const c = src.charCodeAt(i);
+                  if (isPfx ? (c <= 32 || c === 60 || (c >= 160 && /\s/.test(src[i]))) : ((sawAt || c !== 64) && NOT_EMAIL_LOCAL_RE.test(src[i]))) break;
+                  if (c === 64) sawAt = true;
+                  else if (sawAt && (c === 42 || c === 95 || (hasDel && c === 126)) && dSrc.charCodeAt(pos + i) === c) {
+                    let n = 1;
+                    while (src.charCodeAt(i + n) === c && dSrc.charCodeAt(pos + i + n) === c) n++;
+                    const os = delimSlot(c, n);
+                    if (open[os] && canCloseUrl(classifyDelimRun(fullSrc, pos + i, n, c, hasDel), c, n, delims!.at(-1))) {
+                      urlSrc = src.slice(0, i);
+                      clipBit = 1 << os;
+                      break;
+                    }
+                    i += n - 1;
+                  }
+                }
+                if (isPfx) {
+                  noUrlMask = pos < noUrlEnd && pos + i === noUrlEnd ? noUrlMask | openMask : openMask;
+                  noUrlEnd = pos + i;
+                  noUrlClip = clipBit;
+                }
+              }
+            }
+            token = t.url(urlSrc);
+            if (urlSrc !== src && token?.raw.length !== urlSrc.length) token = isPfx ? token : t.url(src);
             st._u = false;
             if (token) {
               st._e = 0;
@@ -637,7 +780,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         let raw: string;
         const emE = stockInline ? st._e : 0;
         if (emE) {
-          raw = src.slice(0, Math.abs(emE));
+          raw = src.slice(0, emE);
           st._e = 0;
           pushRawText(tokens, raw, st.inRawBlock);
         } else if (stockInline && pos >= trailingWsStart) {
@@ -660,13 +803,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         keepPrevChar = true;
       }
 
+      if (delims) processDelims(tokens, tokBase, delims, fullSrc);
       return tokens;
     } finally {
-      if (hasDelimiter) swapCloserFrame(prevCloser);
       // Restore the outer run's flag for the rest of its loop.
       st._u = prevUW;
       st.linkParenPossible = prevLP;
       st._h = prevHM;
+      st._c = prevDC;
     }
   }
 

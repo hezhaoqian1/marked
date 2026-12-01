@@ -1319,10 +1319,10 @@ describe('CommonMark §6.2 / GFM §6.5 astral Unicode surrogate-pair prevChar in
     // Pedantic receives full astral prevChar too (e.g. emoji symbol before _-em-_)
     assert.strictEqual(ped.parse('🚀_-a-_'), '<p>🚀<em>-a-</em></p>\n');
 
-    // Lone surrogates never throw and do not falsely match Unicode punctuation or alphanumeric
+    // Lone surrogates never throw and do not falsely match Unicode punctuation or whitespace (CommonMark §6.2)
     assert.strictEqual(cm.parse('\uDE80**!a!**'), '<p>\uDE80**!a!**</p>\n');
     assert.strictEqual(cm.parse('\uD83D**!a!**'), '<p>\uD83D**!a!**</p>\n');
-    assert.strictEqual(cm.parse('\uDC00_foo_'), '<p>\uDC00<em>foo</em></p>\n');
+    assert.strictEqual(cm.parse('\uDC00_foo_'), '<p>\uDC00_foo_</p>\n');
 
     // Custom tokenizer.emStrong and tokenizer.del receive full surrogate-pair prevChar
     const seen = [];
@@ -3366,5 +3366,84 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
       },
     });
     assert.strictEqual(frozenDef.parse('[frozen]: /f'), '');
+  });
+
+  it('CommonMark §6.2 / GFM §6.5 / #4286: iterative delimiter stack handles deep nesting, AST raw/text, GFM URL boundaries, and tokBase > 0', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    const brk = new Marked(GFM_BREAKS);
+    const ped = new Marked(PEDANTIC);
+
+    // Upstream #4286: deeply nested unmatched triple-star openers must not overflow stack or go quadratic
+    const deepHtml = gfm.parse('***a '.repeat(2500) + 'a***');
+    assert.ok(deepHtml.startsWith('<p>' + '***a '.repeat(2499) + '<em><strong>a a</strong></em></p>'));
+
+    // Exact AST shape (raw, text, tokens) and unmatched delimiter text merging
+    const emToks = gfm.Lexer.lexInline('***foo*** **a*b*c** ~~*x*~~ foo *bar', DEFAULT_GFM);
+    assert.strictEqual(emToks[0].type, 'em');
+    assert.strictEqual(emToks[0].raw, '***foo***');
+    assert.strictEqual(emToks[0].text, '**foo**');
+    assert.strictEqual(emToks[0].tokens[0].type, 'strong');
+    assert.strictEqual(emToks[0].tokens[0].raw, '**foo**');
+    assert.strictEqual(emToks[0].tokens[0].text, 'foo');
+    assert.strictEqual(emToks[2].type, 'strong');
+    assert.strictEqual(emToks[2].raw, '**a*b*c**');
+    assert.strictEqual(emToks[2].text, 'a*b*c');
+    assert.strictEqual(emToks[4].type, 'del');
+    assert.strictEqual(emToks[4].raw, '~~*x*~~');
+    assert.strictEqual(emToks[4].text, '*x*');
+    assert.strictEqual(emToks[5].type, 'text');
+    assert.strictEqual(emToks[5].raw, ' foo *bar');
+    assert.strictEqual(emToks[5].text, ' foo *bar');
+
+    // GFM email + underscore delimiter boundaries (including closed _x_ before mailto:a.b-c_d@a.b_)
+    for (const m of [gfm, brk]) {
+      assert.strictEqual(m.parse('__test@test.com__'), '<p><strong><a href="mailto:test@test.com">test@test.com</a></strong></p>\n');
+      assert.strictEqual(m.parse('__dev+ops@sub.example.com__'), '<p><strong><a href="mailto:dev+ops@sub.example.com">dev+ops@sub.example.com</a></strong></p>\n');
+      assert.strictEqual(m.parse('_x_ mailto:a.b-c_d@a.b_'), '<p><em>x</em> mailto:a.b-c_d@a.b_</p>\n');
+      assert.strictEqual(m.parse('__a@b.c-__'), '<p><strong>a@b.c-</strong></p>\n');
+      assert.strictEqual(m.parse('_a@b.c_d_'), '<p><em><a href="mailto:a@b.c_d">a@b.c_d</a></em></p>\n');
+      assert.strictEqual(m.parse('__a@b.c__中'), '<p>__a@b.c__中</p>\n');
+      assert.strictEqual(m.parse('__a@b.c__.'), '<p><strong><a href="mailto:a@b.c">a@b.c</a></strong>.</p>\n');
+      assert.strictEqual(m.parse('__a@b.c__😀'), '<p><strong><a href="mailto:a@b.c">a@b.c</a></strong>😀</p>\n');
+      assert.strictEqual(m.parse('(see **https://example.com**)'), '<p>(see <strong><a href="https://example.com">https://example.com</a></strong>)</p>\n');
+      // Audit #4 Finding #3: emphasized GFM URLs/emails before CJK, punctuation, brackets, and Rule 9/10
+      assert.strictEqual(m.parse('**https://example.com**を参照'), '<p><strong><a href="https://example.com">https://example.com</a></strong>を参照</p>\n');
+      assert.strictEqual(m.parse('**https://example.com**—see'), '<p><strong><a href="https://example.com">https://example.com</a></strong>—see</p>\n');
+      assert.strictEqual(m.parse('[*https://example.com*]'), '<p>[<em><a href="https://example.com">https://example.com</a></em>]</p>\n');
+      assert.strictEqual(m.parse('[_www.example.com_]'), '<p>[<em><a href="http://www.example.com">www.example.com</a></em>]</p>\n');
+      assert.strictEqual(m.parse('~~https://example.com~~を参照'), '<p><del><a href="https://example.com">https://example.com</a></del>を参照</p>\n');
+      assert.strictEqual(m.parse('_a !__! b@c.d_'), '<p><em>a !__! <a href="mailto:b@c.d">b@c.d</a></em></p>\n');
+      assert.strictEqual(m.parse('https://example.com/a*b*c'), '<p><a href="https://example.com/a*b*c">https://example.com/a*b*c</a></p>\n');
+      assert.strictEqual(m.parse('**https://example.com/a*b**'), '<p><strong><a href="https://example.com/a*b">https://example.com/a*b</a></strong></p>\n');
+      assert.strictEqual(m.parse('*a*b* https://example.com/x*y*'), '<p><em>a</em>b* <a href="https://example.com/x*y">https://example.com/x*y</a>*</p>\n');
+      assert.strictEqual(m.parse('__mailto:a.b-c_d@a.b__'), '<p><strong><a href="mailto:a.b-c_d@a.b">mailto:a.b-c_d@a.b</a></strong></p>\n');
+    }
+
+    // Audit #4 Finding #3b: hooks.emStrongMask masking `_` must prevent URL clipping
+    const katex = new Marked({
+      ...DEFAULT_GFM,
+      hooks: { emStrongMask(s) { return s.replace(/\$[^$]+\$/g, (m) => 'a'.repeat(m.length)); } },
+    });
+    assert.strictEqual(katex.parse('_em $a@b.c_$ end_'), '<p><em>em $a@b.c_$ end</em></p>\n');
+
+    // inRawBlock preserves escaped: true across unmatched delimiters
+    assert.strictEqual(cm.parse('x <pre>foo *&#10;</pre>'), '<p>x <pre>foo *&#10;</pre></p>\n');
+    assert.strictEqual(cm.parse('x <pre>foo *bar* &#10;</pre>'), '<p>x <pre>foo <em>bar</em> &#10;</pre></p>\n');
+
+    // inlineTokens with pre-populated tokens array (tokBase > 0)
+    const lx = new Lexer(COMMONMARK);
+    const seed = [{ type: 'codespan', raw: '`k`', text: 'k' }];
+    lx.inlineTokens(' *a* **b**', seed);
+    assert.strictEqual(seed.length, 5);
+    assert.strictEqual(seed[0].type, 'codespan');
+    assert.strictEqual(seed[2].type, 'em');
+    assert.strictEqual(seed[4].type, 'strong');
+
+    // Pedantic isolation preserves legacy fallback emphasis semantics
+    assert.strictEqual(
+      ped.parse('日本語***``*lit* papa ```val```***'),
+      '<p>日本語**<em>``</em>lit* papa <code>val</code>***</p>\n',
+    );
   });
 });

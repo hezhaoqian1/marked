@@ -147,264 +147,11 @@ export function findClosingBracket(str: string) {
   return level > 0 ? -2 : -1;
 }
 
-/** Tuple `[ev, mc, scanReg]` where `ev` holds stride-4 `[pos, rStart, len, kind]` delimiter events. */
-type DelimIndex = [number[], (Int32Array | undefined)[], RegExp];
-
-/**
- * Lazy closer hints and delimiter indices for one inline `maskedSrc`:
- * `[maskedSrc, lastAst, lastUnd, lastDel, hasDblUnd, hasDblAst, tokenizer, idx?]`.
- * Held only while that pass runs (#4099, P0-5).
- */
-export type EmStrongDelCloserHintFrame = [
-  string,
-  number,
-  number,
-  number,
-  number,
-  number,
-  object,
-  (DelimIndex | undefined)[]?,
-];
-
-const DELIMS = '*_~';
-const emStrongScanRegs = new WeakMap<RegExp, [RegExp, RegExp, 0 | 1]>();
-
-/**
- * Active closer-hint frame for the synchronous inline pass currently running.
- * Nested passes save and restore the outer frame via `begin/endEmStrongDelCloserScan`
- * so `maskedSrc` and `tokenizer` are never retained after parsing returns (#4099).
- */
-let activeCloserFrame: EmStrongDelCloserHintFrame | null = null;
-
-function getBuiltInEmStrongRegs(endReg: RegExp, slot: 0 | 1): [RegExp, RegExp, 0 | 1] | undefined {
-  let pair = emStrongScanRegs.get(endReg);
-  if (pair) return pair[2] === slot ? pair : undefined;
-  if (!origInlineSets.some(s => s[slot ? 'emStrongRDelimUnd' : 'emStrongRDelimAst'] === endReg)) return;
-  const src = endReg.source, bar = src.indexOf('|');
-  emStrongScanRegs.set(endReg, pair = [new RegExp(src.slice(bar + 1), 'gu'), new RegExp(src.slice(1, bar), 'y'), slot]);
-  return pair;
-}
-
-/**
- * Backward scan for the last `*`, `_`, or `~` run in `src` that is not preceded
- * by ASCII whitespace or the start of the string (#4099).
- */
-function findLastPossibleCloserBackward(src: string, slot: 0 | 1 | 2): number {
-  const ch = DELIMS[slot], code = DELIMS.charCodeAt(slot);
-  let i = src.length - 1;
-  while (i > 0 && (i = src.lastIndexOf(ch, i)) > 0) {
-    while (i > 0 && src.charCodeAt(i - 1) === code) i--;
-    if (!i) return -1;
-    if (!' \t\n\r\f'.includes(src[i - 1])) return i;
-    i--;
-  }
-  return -1;
-}
-
-function readDelimMatch(match: RegExpExecArray): string | undefined {
-  return match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
-}
-
-function readDelimKind(match: RegExpExecArray): number {
-  return match[3] || match[4] ? 0 : (match[5] || match[6] ? 2 : 1);
-}
-
-function getMaxCloseable(index: DelimIndex, classId: number, isDel?: boolean): Int32Array {
-  let arr = index[1][classId];
-  if (arr) return arr;
-  const ev = index[0], m = ev.length >> 2;
-  arr = new Int32Array(m + 1);
-  const skipMod = isDel || !classId ? -1 : 3 - (classId >> 1), canClose = classId & 1;
-  let mc = 0;
-  for (let i = m - 1; i >= 0; i--) {
-    const rLen = ev[(i << 2) + 2], k = ev[(i << 2) + 3];
-    if (isDel && rLen !== classId + 1) {
-      // ignore non-matching tilde run length
-    } else if (!k) mc = mc > rLen ? mc - rLen : 0;
-    else if (skipMod === -1 || !(k === 2 || canClose) || rLen % 3 !== skipMod) mc += rLen;
-    arr[i] = mc;
-  }
-  index[1][classId] = arr;
-  return arr;
-}
-
-export function setEmSkip(
-  state: { _e?: number } | undefined,
-  maskedSrc: string,
-  start: number,
-  len: number,
-  code: number,
-  skip = len,
-): void {
-  if (!state || skip <= 1 || start < 0 || start + len > maskedSrc.length) return;
-  for (let i = 0; i < len; i++) {
-    if (maskedSrc.charCodeAt(start + i) !== code) return;
-  }
-  state._e = skip;
-}
-
-/**
- * Unified linear-time closer scan for both `emStrong` (`slot 0 | 1`) and `del`
- * (`slot 2`), supporting both custom and built-in right-delimiter regexes (P0-5).
- * Returns `[rawLen, rLength]` on match, or `undefined` on miss.
- */
-export function scanDelimClose(
-  tokenizer: object,
-  maskedSrc: string,
-  srcStart: number,
-  slot: 0 | 1 | 2,
-  lLength: number,
-  endReg: RegExp,
-  runLength = 0,
-  openerCanClose = false,
-  midRun = false,
-  pedantic = false,
-  state?: { _e?: number },
-): [number, number] | undefined {
-  const frame = activeCloserFrame?.[6] === tokenizer && activeCloserFrame[0] === maskedSrc ? activeCloserFrame : null;
-  const lastCloser = cachedLastCloser(tokenizer, maskedSrc, slot, frame);
-  const windowStart = srcStart + lLength;
-  if (lastCloser < windowStart) return;
-
-  const isDel = slot === 2, code = DELIMS.charCodeAt(slot);
-  const builtIn = isDel || srcStart < 0 ? undefined : getBuiltInEmStrongRegs(endReg, slot);
-  const scanReg = isDel
-    ? (srcStart >= 0 && endReg === origInGfm.delRDelim && lLength <= 2 ? endReg : undefined)
-    : builtIn?.[0];
-
-  let scanStart = windowStart;
-  if (builtIn) {
-    const dSlot = (slot + 4) as 4 | 5;
-    let hasDbl = frame ? frame[dSlot] : -1;
-    if (hasDbl < 0 && (hasDbl = +maskedSrc.includes(slot ? '**' : '__'), frame)) frame[dSlot] = hasDbl;
-    if (hasDbl) {
-      builtIn[1].lastIndex = windowStart;
-      scanStart += builtIn[1].exec(maskedSrc)?.[0].length ?? 0;
-    }
-  }
-
-  let index = scanReg && frame?.[7]?.[slot]?.[2] === scanReg ? frame[7][slot] : undefined;
-  let k = 0, delimTotal = lLength, minDelim = lLength, midDelimTotal = 0, midOpen = 0, hops = 0, checkIndex = !!index;
-  const rem = runLength % 3, haystack = scanReg ? maskedSrc : maskedSrc.slice(windowStart), reg = scanReg ?? endReg, limit = scanReg ? lastCloser : lastCloser - windowStart, baseOffset = scanReg ? -srcStart : lLength;
-  if (!index) reg.lastIndex = scanReg ? scanStart : 0;
-
-  for (;;) {
-    if (checkIndex) {
-      checkIndex = false;
-      if (!index) {
-        const idxs = frame![7] ??= [], ev: number[] = [];
-        scanReg!.lastIndex = 0;
-        let m: RegExpExecArray | null;
-        while ((m = scanReg!.exec(maskedSrc))) {
-          const r = readDelimMatch(m);
-          if (r) ev.push(m.index, m.index + m[0].length - r.length, r.length, readDelimKind(m));
-        }
-        idxs[slot] = index = [ev, [], scanReg!];
-      }
-      const ev = index[0];
-      let hi = ev.length >> 2;
-      for (k = 0; k < hi;) {
-        const mid = (k + hi) >>> 1;
-        if (ev[mid << 2] < scanStart) k = mid + 1; else hi = mid;
-      }
-      const classId = isDel ? lLength - 1 : (rem ? (rem << 1) | (openerCanClose ? 1 : 0) : 0);
-      const maxClose = getMaxCloseable(index, classId, isDel)[k];
-      if (lLength > maxClose) {
-        if (!isDel) setEmSkip(state, maskedSrc, srcStart, lLength, code, lLength - (pedantic ? getMaxCloseable(index, 0)[k] : maxClose));
-        return;
-      }
-      delimTotal = minDelim = lLength;
-      midDelimTotal = midOpen = 0;
-    }
-    let rLength: number, evKind: number, rStart: number;
-    if (index) {
-      const ev = index[0], o = k++ << 2;
-      if (o >= ev.length) return;
-      rStart = ev[o + 1] - srcStart;
-      rLength = ev[o + 2];
-      evKind = ev[o + 3];
-    } else {
-      const match = reg.exec(haystack);
-      if (!match || match.index > limit) {
-        if (scanReg && frame && (lLength > 2 || maskedSrc.length >= 64)) {
-          checkIndex = true;
-          continue;
-        }
-        return;
-      }
-      const rDelim = readDelimMatch(match);
-      if (!rDelim) continue;
-      if (scanReg && frame && ++hops > 16) {
-        checkIndex = true;
-        continue;
-      }
-      rLength = rDelim.length;
-      evKind = readDelimKind(match);
-      rStart = baseOffset + match.index + match[0].length - rLength;
-    }
-    if (isDel && rLength !== lLength) continue;
-    if (evKind === 0) {
-      delimTotal += rLength;
-      continue;
-    }
-    if (!isDel && (evKind === 2 || openerCanClose) && rem && !((runLength + rLength) % 3)) {
-      if (midRun && evKind === 2) midOpen = Math.abs(midOpen - rLength);
-      midDelimTotal += rLength;
-      continue;
-    }
-    if (midOpen && delimTotal - rLength < lLength) {
-      if (rLength % 3 !== rem) {
-        if (!pedantic) setEmSkip(state, maskedSrc, srcStart, lLength, code, minDelim);
-        return;
-      }
-      midOpen = 0;
-    }
-    delimTotal -= rLength;
-    if (delimTotal > 0) {
-      if (delimTotal < minDelim) minDelim = delimTotal;
-      continue;
-    }
-    rLength = Math.min(rLength, rLength + delimTotal + midDelimTotal);
-    return [rStart + rLength, rLength];
-  }
-}
-
 export function lastCodePoint(str: string, end: number): string {
   if (end <= 0) return '';
   return (str.charCodeAt(end - 1) & 0xfc00) === 0xdc00 && end > 1 && (str.charCodeAt(end - 2) & 0xfc00) === 0xd800
     ? str.slice(end - 2, end)
     : str[end - 1];
-}
-
-/**
- * Swap the active closer-hint frame for the current inline pass's `maskedSrc`.
- * Pass `(null, tokenizer, maskedSrc)` to enter a pass and `(prev)` to restore on exit.
- */
-export function swapCloserFrame(
-  next: EmStrongDelCloserHintFrame | null,
-  tokenizer?: object,
-  maskedSrc?: string,
-): EmStrongDelCloserHintFrame | null {
-  const prev = activeCloserFrame;
-  activeCloserFrame = tokenizer ? [maskedSrc!, -2, -2, -2, -1, -1, tokenizer] : next;
-  return prev;
-}
-
-/**
- * Index in `maskedSrc` of the last `*`, `_`, or `~` run that can close
- * emphasis, strong, or strikethrough. Uses the active inline-pass frame when
- * `tokenizer` and `maskedSrc` match; otherwise scans backward and discards the result.
- */
-export function cachedLastCloser(
-  tokenizer: object,
-  maskedSrc: string,
-  slot: 0 | 1 | 2,
-  frame: EmStrongDelCloserHintFrame | null = activeCloserFrame?.[6] === tokenizer && activeCloserFrame[0] === maskedSrc ? activeCloserFrame : null,
-): number {
-  const i = (slot + 1) as 1 | 2 | 3, c = frame ? frame[i] : -2;
-  if (c !== -2) return c;
-  const v = findLastPossibleCloserBackward(maskedSrc, slot);
-  return frame ? (frame[i] = v) : v;
 }
 
 export function expandTabs(line: string, indent = 0) {
@@ -471,9 +218,9 @@ export type HtmlCloserHints = [number, number, number, number];
  * `lastIndexOf` closer hints so repeated unclosed `<!--`, `<?`, `<!a `,
  * `<![CDATA[`, or `<a ` fail without scanning to end-of-input.
  */
-export function canMatchTagAt(src: string, pos: number, hints: HtmlCloserHints): boolean {
-  const c1 = src.charCodeAt(pos + 1);
-  const k = c1 === 63 ? 1 : c1 === 33 ? (src.charCodeAt(pos + 2) === 45 && src.charCodeAt(pos + 3) === 45 ? 0 : src.charCodeAt(pos + 2) === 91 ? 2 : 3) : 3;
+export function canMatchTagAt(src: string, pos: number, hints: HtmlCloserHints, kind?: number): boolean {
+  const c1 = kind === undefined ? src.charCodeAt(pos + 1) : 0;
+  const k = kind ?? (c1 === 63 ? 1 : c1 === 33 ? (src.charCodeAt(pos + 2) === 45 && src.charCodeAt(pos + 3) === 45 ? 0 : src.charCodeAt(pos + 2) === 91 ? 2 : 3) : 3);
   return (hints[k] === -2 ? (hints[k] = src.lastIndexOf(TAG_CLOSERS[k])) : hints[k]) >= pos + 2;
 }
 
@@ -518,7 +265,7 @@ export function matchHtmlOrAutolinkLen(
   hints: HtmlCloserHints,
 ): number {
   const ct = ri.tag !== origInGfm.tag || canMatchTagAt(src, pos, hints);
-  const ca = ri.autolink !== origInGfm.autolink || (hints[3] < -1 ? (hints[3] = src.lastIndexOf('>')) : hints[3]) >= pos + 2;
+  const ca = ri.autolink !== origInGfm.autolink || canMatchTagAt(src, pos, hints, 3);
   const s = (ct || ca) ? src.slice(pos) : '';
   return s ? (((ct ? ri.tag.exec(s) : null) || (ca ? ri.autolink.exec(s) : null))?.[0].length ?? 0) : 0;
 }
