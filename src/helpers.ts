@@ -15,7 +15,7 @@ export function snapProto(p: object): Record<string, unknown> {
 /**
  * Helpers
  */
-const HTML_LABEL_SPECIAL_RE = /[\[\]`]/g;
+const HTML_LABEL_SPECIAL_RE = /[[\]`]/g;
 const ESC_MAP: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
 export function escapeHtmlEntities(html: string, encode?: boolean): string {
@@ -58,7 +58,7 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
   });
 }
 
-const CLEAN_URL_RE = /^[\w:/.\-?#&=]*$/;
+const CLEAN_URL_RE = /^[\w:/.?#&=-]*$/;
 
 export function cleanUrl(href: string) {
   if (CLEAN_URL_RE.test(href)) return href;
@@ -294,7 +294,7 @@ export function scanLinkSpans(
   mode: 0 | 1 | 2 | 3,
   skipHtml = true,
 ): string {
-  if (mode === 3 ? (!src.includes('\\') && !src.includes('``')) : mode === 2 ? !src.includes('\\') : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
+  if (mode > 1 ? (!src.includes('\\') && (mode < 3 || !src.includes('``'))) : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
   const stockCode = mode === 3 || ri.code === origInGfm.code, doHtml = mode < 3 && skipHtml && (mode < 2 || src.includes('<'));
   const skipLinkTail = mode < 2 && ri.link === (skipHtml ? origInGfm.link : origInPed.link);
   let bt: BacktickState | null = null, hints: HtmlCloserHints | null = null, out = '', last = 0, depth = 0, lastParen = -2;
@@ -308,14 +308,13 @@ export function scanLinkSpans(
           out += src.slice(last, i) + '+'.repeat(len);
           last = i + len;
           i += len - 1;
-        } else i++;
-      } else {
-        const n = src[i + 1];
-        if (mode === 2 && (n === '[' || n === ']')) {
-          out += src.slice(last, i) + n;
-          last = ++i + 1;
-        } else i++;
+          continue;
+        }
+      } else if (mode === 2 && (src[i + 1] === '[' || src[i + 1] === ']')) {
+        out += src.slice(last, i) + src[i + 1];
+        last = i + 2;
       }
+      i++;
     } else if (skipLinkTail && c === 91) {
       depth++;
     } else if (skipLinkTail && c === 93 && depth > 0) {

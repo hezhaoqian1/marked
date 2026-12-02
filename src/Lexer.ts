@@ -46,7 +46,7 @@ function isStockInlineCore(t: { rules: _Tokenizer['rules'] }): boolean {
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|(?:mailto|xmpp):)/i;
 const NOT_EMAIL_LOCAL_RE = /[^\w.+-]/;
 const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
-const FAST_TEXT_RE = /^(`+|~+|[^`~])[^\\<!\[`*~_]*/;
+const FAST_TEXT_RE = /^(`+|~+|[^`~])[^\\<![`*~_]*/;
 const mkMap = (s: string) => {
   const a: number[] = [];
   for (let i = 0; i < s.length; i++) a[s.charCodeAt(i)] = 1;
@@ -182,7 +182,7 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     const c = delims[ci];
     if (!(c[3] & 2)) { ci = c[7]; continue; }
     const ch = c[0], cOrig = c[2], cOpen = c[3] & 1;
-    const slot = ch === 126 ? 11 + cOrig : (ch === 95 ? 6 : 0) + (cOpen ? 3 : 0) + (cOrig % 3);
+    const slot = ch === 126 ? 11 + cOrig : +(ch === 95) * 6 + cOpen * 3 + (cOrig % 3);
     const stop = bottom[slot];
     let oi = c[6];
     while (oi >= 0 && delims[oi][4] > stop) {
@@ -654,7 +654,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             const hasBrk = src.includes('[');
             const hm = hasBrk ? scanLinkSpans(src, ri, 0, !ped) : src;
             fullSrc = src;
-            maskedSrc = (!useDelimStack || maskHook) && (maskHook || !stockInline || /[*_~]/.test(src)) ? this.#maskSrc(src, hm !== src) : src;
+            maskedSrc = maskHook || (!useDelimStack && (!stockInline || /[*_~]/.test(src))) ? this.#maskSrc(src, hm !== src) : src;
             st.linkParenPossible = src.includes(')');
             st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
             noEmailBefore = urlFailEnd = urlBadEnd = 0;
@@ -891,7 +891,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   #maskBlocks(src: string, findLink?: boolean): string | boolean {
     const ri = this.tokenizer.rules.inline;
     const { blockSkip } = ri;
-    if (!findLink && blockSkip === origBlockSkip && !/[`<\[]/.test(src)) {
+    if (!findLink && blockSkip === origBlockSkip && !/[`<[]/.test(src)) {
       return src;
     }
     let htmlHints: HtmlCloserHints | null = null, masked = '', last = 0, match: RegExpExecArray | null;
@@ -899,7 +899,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     while ((match = blockSkip.exec(src))) {
       const start = match.index, m0 = match[0];
       let end = start + m0.length;
-      if (src[start] === '<') {
+      if (m0[0] === '<') {
         const htmlLen = matchHtmlOrAutolinkLen(src, start, ri, htmlHints ??= [-2, -2, -2, -2]);
         blockSkip.lastIndex = end = start + (htmlLen || 1);
         if (!htmlLen || findLink) continue;

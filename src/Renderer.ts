@@ -149,9 +149,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
             i = 0;
             mode |= +!!isAuto;
             out = [];
-            continue;
-          }
-          out.push(t !== (token as Tokens.Text).text ? { ...token, text: t } : token);
+          } else out.push(t !== (token as Tokens.Text).text ? { ...token, text: t } : token);
         }
         const res = out;
         if (!stack?.length) { text = this.parser.parseInline(res, this.parser.textRenderer) as string; break; }

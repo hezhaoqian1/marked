@@ -46,7 +46,7 @@ const _fenceOpen = '(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)';
 export const other = {
   codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm,
   listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/,
-  outputLinkReplace: /\\([\[\]])/g,
+  outputLinkReplace: /\\([[\]])/g,
   indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/,
   beginningSpace: /^[ \t]{1,3}/,
   endingHash: /#$/,
@@ -99,7 +99,7 @@ export const other = {
   escapeReplace: /[&<>"']/g,
   escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
   escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
-  caret: /(^|[^\[])\^/g,
+  caret: /(^|[^[])\^/g,
   percentDecode: /%25(?=[a-fA-F0-9]{2})/g,
   findPipe: /\|/g,
   splitPipe: / \|/,
@@ -151,7 +151,7 @@ const createLheading = (tablePat: string, tableVal: string) => applyBlockInterru
 );
 const _paragraph = /^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/;
 // CommonMark §4.7: a link label can have at most 999 characters inside the brackets.
-const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^\[\]\\\n]|\n(?![ \t]*\n)){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
+const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^[\]\\\n]|\n(?![ \t]*\n)){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
 const _title = /"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\)/;
 const list = /^( {0,3}(?:[*+-]|\d{1,9}[.)]))([ \t][^\n]*?)?(?:\n|$)/;
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
@@ -298,7 +298,7 @@ const _punctuationGfmStrongEm = /(?!~)[\p{P}\p{S}]/u;
 const blockSkip = /\[[^[\]]*?\]\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)|(?<!`)(`+)[^`]+\1(?!`)|<(?! )/g;
 
 // edit() delimiter keys: J=notPunctSpace, K=punctSpace, M=punct.
-const emStrongLDelimCore = /^(?:\*+(?:((?!\*)M)|([^\s*]))?)|^_+(?:((?!_)M)|([^\s_]))?/;
+const emStrongLDelimCore = /^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/;
 
 const buildRDelim = (core: string, gfm?: boolean) => edit(
   core,
@@ -329,12 +329,12 @@ const emStrongRDelimAstCore = rDelimCore('*', '\\*', '\\*+', '__');
 const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(M)/, /M/g, _punctuation, 'gu');
 
 // One matched pair of brackets, holding no bracket of its own.
-const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
+const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^[\]\\])*\]/;
 // CommonMark lets the brackets in a link label nest to any depth, which a regex
 // cannot follow, so it stops at a fixed one. Two levels is what the spec suite
 // asks for: a third and a fourth flip no further example.
 const _inlineLabel = edit(
-  /(?:\[(?:J|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|[^\[\]\\])*?/,
+  /(?:\[(?:J|\\[\s\S]|[^[\]\\])*\]|\\[\s\S]|[^[\]\\])*?/,
   'J', _inlineLabelBrackets,
 );
 
@@ -361,9 +361,9 @@ for (let i = 0; i < 3; i++) {
 // `_boundedBlockLabel` limits the label itself to 999 items, which is every
 // label CommonMark allows: "A link label can have at most 999 characters
 // inside the square brackets."
-const _boundedBlockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
+const _boundedBlockLabel = /(?!\s*\])(?:\\[\s\S]|[^[\]\\]){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
 const _boundedInlineLabel = edit(
-  /(?:[^\[\]\\]*(?:\[(?:J|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S])){0,999}?[^\[\]\\]*?/,
+  /(?:[^[\]\\]*(?:\[(?:J|\\[\s\S]|[^[\]\\])*\]|\\[\s\S])){0,999}?[^[\]\\]*?/,
   'J', _inlineLabelBrackets,
 );
 
@@ -393,7 +393,7 @@ const inlineNormal = {
   emStrongRDelimAst: buildRDelim(emStrongRDelimAstCore),
   // Normal: no rule 6 for _ (a___a cannot close as emphasis).
   emStrongRDelimUnd: buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', false, false)),
-  escape: /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/,
+  escape: /^\\([!-/:-@[-`{-~])/,
   link: edit(
     /^!?\[(J)\]\([ \t\n]*(<(?:\\.|[^\n<>\\])*>|K|(?=\)))(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(M))?[ \t\n]*\)/,
     'J', _inlineLabel,
@@ -410,7 +410,7 @@ const inlineNormal = {
     'g',
   ),
   tag: /^(?:<!--(?:-?>|[\s\S]*?-->)|<\/[a-zA-Z][a-zA-Z0-9-]*\s*>|<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*?\s*\/?>|<\?[\s\S]*?\?>|<![a-zA-Z][^>]*>|<!\[CDATA\[[\s\S]*?\]\]>)/,
-  text: /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/,
+  text: /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<![`*_]|\b_|$)|[^ ](?= {2,}\n)))/,
   url: noopTest,
 };
 
@@ -438,7 +438,7 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
 
 const gfmBackpedal = /^(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)](?!$))+/;
 const inlineTextGfm = edit(
-  /^(?:[a-zA-Z0-9.+-]+(?=@)|(`+|~+|[^`~J])(?=[J]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|K|$)|[^ ](?= {2,}\n)|[^J](?=[J]+@))))/,
+  /^(?:[a-zA-Z0-9.+-]+(?=@)|(`+|~+|[^`~J])(?=[J]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<![`*~_]|\b_|K|$)|[^ ](?= {2,}\n)|[^J](?=[J]+@))))/,
   /J/g, '\\w.+-',
   // GFM §6.9: extended protocol/email-protocol autolinks cannot start mid-word (e.g. sftp://, foohttp://),
   // and `www.` may only start at line start, after whitespace, or after `*`, `_`, `~`, or `(`.
@@ -453,13 +453,13 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
   delLDelim: edit(/^~~?(?:((?!~)M)|[^\s~])/, /M/g, _punctuation, 'u'),
   delRDelim: buildRDelim(rDelimCore('~', '~', '~~?')),
   url: edit(
-    /^(?:mailto:J|xmpp:J(?:\/[a-zA-Z0-9@.]+)?)|^((?:K):\/\/|www\.)[a-zA-Z0-9-][\w.-]*(?![\w.-])(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))[^\s<]*|^M/,
+    /^(?:mailto:J|xmpp:J(?:\/[a-zA-Z0-9@.]+)?|((?:K):\/\/|www\.)[a-zA-Z0-9-][\w.-]*(?![\w.-])(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))[^\s<]*|M)/,
     /J/g, _extendedEmail,
     'K', _caseInsensitiveProtocol,
     'M', _extendedEmail.source.replace('@', '(@)'),
   ),
   _backpedal: gfmBackpedal,
-  del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/,
+  del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?!~)/,
   text: inlineTextGfm,
 };
 

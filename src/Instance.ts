@@ -98,10 +98,10 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       }
       const token = top[0][top[1]++];
       pushValues(values, callback.call(this, token));
-      const t = token as Tokens.Generic, cts = this.defaults.extensions?.childTokens?.[t.type], base = stack.length;
-      if (t.type === 'table') {
+      const t = token as Tokens.Generic, { type } = t, cts = this.defaults.extensions?.childTokens?.[type], base = stack.length;
+      if (type === 'table') {
         for (const r of [t.header, ...t.rows]) for (const c of r) walk(c.tokens);
-      } else if (t.type === 'list') {
+      } else if (type === 'list') {
         walk(t.items);
       } else if (cts) {
         for (const k of cts) if (t[k]) walk(t[k].flat(Infinity));

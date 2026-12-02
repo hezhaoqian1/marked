@@ -100,12 +100,8 @@ function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpa
   return text.split('\n').map(node => {
     const n = ro.beginningSpace.exec(node);
     if (!n) return node;
-    const ind = n[0], tab = ind.indexOf('\t');
-    if (tab !== -1 && tab < indent) {
-      if (canExpandTabs) return ' '.repeat(4 - indent) + node.slice(tab + 1);
-      if (raw[indent] === '~') return node;
-    }
-    return node.slice(Math.min(ind.length, indent));
+    const ind = n[0], tab = ind.indexOf('\t'), hit = tab !== -1 && tab < indent;
+    return hit && canExpandTabs ? ' '.repeat(4 - indent) + node.slice(tab + 1) : hit && raw[indent] === '~' ? node : node.slice(Math.min(ind.length, indent));
   }).join('\n');
 }
 
@@ -382,7 +378,7 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, hasNewline = 
       : c === 96 || c === 126
         ? ro.blockquoteFenceOpen.test(line)
         : ((c === 95 || c === 42 || c === 45) && (rules.block.hr === origHr ? isHrLine(line, 3) : rules.block.hr.test(line)))
-      || ((c === 42 || c === 45 || c === 43 || (c >= 48 && c <= 57)) && ro.blockquoteListItemStart.test(line));
+      || ((c === 42 || c === 45 || c === 43 || (c > 47 && c < 58)) && ro.blockquoteListItemStart.test(line));
 }
 
 function computeListItemIndent(item: Tokens.ListItem, pedantic: boolean): number {
@@ -398,11 +394,11 @@ function computeListItemIndent(item: Tokens.ListItem, pedantic: boolean): number
 
 function getItemLast(it: Tokens.ListItem, ci: number, pedantic: boolean, r: Rules): string {
   const cached = tailCache.get(it), rawLast = cached ? cached[0] : lastLineOf(it.raw);
-  const isFirst = !cached && rawLast.length === it.raw.length;
-  const b = isFirst ? (listBulletPrefix.exec(rawLast)?.[0].length ?? 0) : 0;
-  return isFirst
-    ? (pedantic ? expandTabs(rawLast.slice(b), b) : rawLast.slice(b))
-    : pedNorm(rawLast, r, pedantic).slice(pedantic ? ci : 0);
+  if (!cached && rawLast.length === it.raw.length) {
+    const b = listBulletPrefix.exec(rawLast)?.[0].length ?? 0, s = rawLast.slice(b);
+    return pedantic ? expandTabs(s, b) : s;
+  }
+  return pedNorm(rawLast, r, pedantic).slice(pedantic ? ci : 0);
 }
 
 type ListMatchers = [
@@ -452,9 +448,7 @@ function canLazyContinuePedantic(line: string, blankLine: boolean, m: ListMatche
 }
 
 function isBqLineInterrupted(line: string, stripDepth: number, rules: Rules, lazyOnly?: boolean): boolean {
-  if (!lazyOnly && !stripDepth) return false;
-  const bq = rules.other.blockquoteStart.test(line);
-  return lazyOnly ? bq || interruptsBlockquoteParagraph(line, rules) : !bq && interruptsBlockquoteParagraph(line, rules);
+  return !lazyOnly && !stripDepth ? false : rules.other.blockquoteStart.test(line) ? !!lazyOnly : interruptsBlockquoteParagraph(line, rules);
 }
 
 /**
@@ -604,10 +598,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         for (let i = offset; !needsRelex && i < dedentedLines.length && !isBlankLine(dedentedLines[i], this.rules); i++) {
           needsRelex = setextUnderlineWithTabs.test(dedentedLines[i]);
         }
-        if (needsRelex && this.#finishDef(toks)) {
-          needsRelex = isTextToken(toks.at(-1));
-        }
-        if (needsRelex) {
+        if (needsRelex && (!this.#finishDef(toks) || isTextToken(toks.at(-1)))) {
           const oldText = toks.pop() as Tokens.Text | Tokens.Paragraph;
           if (iq.at(-1)?.tokens === oldText.tokens) iq.pop();
           oldRaw = oldText.raw;
@@ -882,9 +873,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       } else {
         // expandBlockquoteTabs needs the marker's column, which is unknown inside a list item
         // or a block quote, where the outermost block quote has already expanded the markers
-        chunkText = chunkRaw;
+        chunkText = hasTab && outer && st.top && !st.inBlockquote ? expandBlockquoteTabs(chunkLines) : chunkRaw;
         if (hasTab) {
-          if (outer && st.top && !st.inBlockquote) chunkText = expandBlockquoteTabs(chunkLines);
           chunkText = chunkText.replace(
             ro.blockquoteMarkerWhitespace,
             (_: string, marker: string, whitespace: string) => marker + expandTabs(whitespace, marker.length),
@@ -1281,8 +1271,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       };
 
       runItems(bf);
-      if (!list.items.length) return;
-      return list;
+      if (list.items.length) return list;
     }
   }
 
