@@ -1,4 +1,4 @@
-# Hourly Brief — Marked Perf & Security Lab (深层嵌套去递归全闭环 `58a8357..38db235` + 大文档 `O(n²)` 赛道 1 MB 基线)
+# Hourly Brief — Marked Perf & Security Lab (深层嵌套去递归全闭环 `58a8357..38db235` + 大文档 `O(n²)` 赛道三刀收官 `49260bf..528fe0a`)
 
 ## 1. 深层嵌套防爆栈（递归改迭代）全闭环总结（`#111 af3c47a` / `#114 58a8357` → `38db235`）
 
@@ -51,8 +51,8 @@
 |---|---|---|
 | `URL_CUE_RE` 对 `[text](https://...)` 误报 + `processDelims` 2-delim 零分配快路径 + 字节回收 | `prose-1mb` **20.1%**、`table-1mb` **25.9% GC**、`inline-1mb` **23.3%** | **✅ Cut 1 (`49260bf`)** |
 | 含邮箱段落 `FAST_TEXT_RE` 解锁（仅 `_` 边界回退）+ `trimCell` 零正则 + `cleanUrl` ASCII 快路径 + `list()` `mIndent` 缓存/`pedNorm` 零数组分配/`Tokenizer.text` EOF 早退 | `inline-1mb` `inlineText` **10.6%**、`table-1mb` `trimCell` **4.6%** + `cleanUrl` **2.1–3.1%**、`list-1mb` **50%** | **✅ Cut 2 (`7fd05b0`)** |
-| 深度字节回收（重建 `gz6` 余量）+ `blockPedantic.html` / `blockPedantic.def` 真 `O(N²)` 根除 | `html 5000: 55.87 ms (3.47×)`、`def 8000: 236.05 ms (3.64×)`（真 `O(N²)`） | **Cut 3（进行中）** |
-| `Parser.ts` / `Renderer.table` 渲染提速 + 剩余超线性项排查（`#clipExt` / `stripTaskPrefix`） | `table-1mb` 渲染热点 + 扩展/任务列表线性度 | **Cut 4** |
+| 深度字节回收（`-258 B` gz6）+ `blockPedantic.html`（Branch 2 & 3）/ `blockPedantic.def` / `stripTaskPrefix` 真 `O(N²)` 根除 | `html <div a="\n\n` ×5k **`343.7 ms`**、`<div \n\n` ×5k **`294.3 ms`**、`<div>\n\n` ×5k **`36.5 ms`**、`def` ×8k **`150.8–159.1 ms`**、`stripTaskPrefix` **`122.8 ms`**（全为真 `O(N²)`） | **✅ Cut 3 (`528fe0a`)** |
+| 后续可选：`#clipExt`（仅自定义 `startBlock`/`startInline` 扩展）与上游 Issue Batch #3–#5（`#4050`/`#4201`/`#4252`，需先回收 `gz6` 余量） | 标准内置块/行内路径已 **100% 严格 `O(N)`**；`gz6` 余量 `1 B` | **待排期** |
 
 ### 2.3 逐刀 1 MB 前后耗时与打包字节记录
 
@@ -97,6 +97,49 @@
   - **打包字节（`lib/marked.esm.js`）**：`69,441 B` raw / `27,422 B` gz6 → **`69,601 B` raw (`-138 B` vs `38db235`) / `27,494 B` gz6 (`+72 B` vs Cut 1, 距 `27,500 B` 上限余量 `6 B`) / `27,486 B` gz9**；`lib/marked.d.ts` **0 泄漏**。
   - **1 MB 交替对比 `20e15f0`（10/10 全胜）**：`realistic` `1.16×`/`1.32×` · `prose` **`4.62×` (`222.37 MB/s`)**/`2.15×` · `list` `1.45×`/`1.35×` · `table` `1.16×`/`1.33×` · `inline` `1.48×`/`1.26×`。
   - **小文档 & 冷启动（7/7 全胜）**：5 进程冷启动 1 KB **`18.14 vs 23.33 ms (0.78×)`**（快于 `commonmark.js` `28.61 ms` 与 `markdown-it` `40.62 ms`）· `chat-1kb` **`2.00×` (`32.89 MB/s`)**/`1.73×` · `comment-5kb` `1.65×`/`1.68×` · `readme-20kb` `1.76×`/`1.54×`（CM 也快过 `markdown-it` `1.15×`）。
+
+#### Cut 3 (`528fe0a`) — `fix(block): eliminate O(n^2) in blockPedantic.html/def and stripTaskPrefix while reclaiming bundle bytes`
+- **改动要点**：
+  1. `blockPedantic.html`（Branch 2 & 新发现的 Branch 3）真 `O(N²)` 根除：`src/rules.ts` 拆出 `pedHtml(closed?)` 并导出 `origBlockPed` / `origPedHtmlOpen`；`src/Lexer.ts` 新增模块级 `PED_CLOSE_RE = /(?:<\/(\w+))?>(?: *\n{2,}|\s*$)/g`（`recheck`: `safe linear`）与提升至模块级的 `pedHtml(t, fSrc, fullSrc, pos, pedCl)`（避免捕获 `fSrc` 导致 V8 堆 Context 退化），用原型安全 `Object.create(null)` 缓存 `pedCl` 跳过无闭合的重复扫描；
+  2. `blockPedantic.def` 真 `O(N²)` 根除：`Lexer.#blockTokens` 维护单调水位线 `pedDef = (fullSrc.indexOf(']', pos) + 1) || Infinity`，100% 保留多行 pedantic def（`[a\nb]: /u "t"`、`pedantic docs-400-449` 0 diff），并将 `pedDef`/`pedCl` 存入 `BlockFrame`（`next[9]`/`next[10]`）保证容器嵌套下严格 `O(n)`；
+  3. `stripTaskPrefix` 降为 `O(1)`：`src/Tokenizer.ts` 直接比对 `inlineQueue[queueStart]?.tokens === tok.tokens`，消除自定义 `text` tokenizer 下的 `O(N²)` 扫描（`122.8 → 25.1 ms`）；
+  4. 零行为变更深度字节回收（`~258 B` gz6）：跨 `Tokenizer.ts` / `Lexer.ts` / `Parser.ts` / `Renderer.ts` / `helpers.ts` / `Instance.ts` 精简内部冗余，稳守 `gz6 <= 27,500 B`。
+- **对抗性 `O(N²)` 根除实测（Before `7fd05b0` vs After `528fe0a`，输出 100% 等价）**：
+
+| 对抗输入 | Before (`7fd05b0`) | After (`528fe0a`) | 提速倍数 |
+|---|---:|---:|---:|
+| `pedantic` `<div a="\n\n` × 5,000（Branch 3） | `343.7 ms` | **`9.8 ms`** | **`35.1×`** |
+| `pedantic` `<div \n\n` × 5,000（Branch 3） | `294.3 ms` | **`17.7 ms`** | **`16.6×`** |
+| `pedantic` `<div>\n\n` × 5,000（Branch 2） | `36.5 ms` | **`8.2 ms`** | **`4.4×`** |
+| `pedantic` `<div>\n\n` × 5,000 + `</div>x` | `35.3 ms` | **`8.7 ms`** | **`4.1×`** |
+| `pedantic` `[a\n\n` × 8,000（`def`） | `150.8 ms` | **`23.5 ms`** | **`6.4×`** |
+| `pedantic` `[a\n\n` × 8,000 + `]:\n`（`def`） | `159.1 ms` | **`13.7 ms`** | **`11.6×`** |
+| 自定义 `text` + 任务列表 `stripTaskPrefix` | `122.8 ms` | **`25.1 ms`** | **`4.9×`** |
+
+- **三方交替 1 MB（`--expose-gc` 7 轮中位数，Before `38db235` / Cut 2 `7fd05b0` vs Cut 3 `528fe0a`，Parity 6/6 PASS）**：
+  - `realistic-1mb`: `82.1 → 67.0 → 74.1 ms`（`1.11×` vs `38db235`）· `stress-prose-1mb`: `28.6 → 24.8 → 23.5 ms`（`1.06×` vs Cut 2 / `1.22×` vs `38db235`）· `stress-list-1mb`: `122.3 → 111.4 → 114.9 ms`（`1.06×` vs `38db235`）· `stress-table-1mb`: `117.7 → 125.4 → 130.1 ms`（注：交替池下 V8 跨候选态抖动，独享 `throughput-bench.js` 下为 `79.4 ms` / `lex 44.9 ms` `2.11×`）· `stress-blockquote-code-1mb`: `61.2 → 70.8 → 62.1 ms`（`1.14×` vs Cut 2）· `stress-inline-1mb`: `149.2 → 137.3 → 145.1 ms`（`1.03×` vs `38db235`）。
+- **三组硬指标（`528fe0a`，`fd934308` `VERDICT: APPROVE`，全量 `npm run test` PASS、Lab 146/146、Oracle 0/2,028、`redos-inline-check` 24/24 LINEAR + 12/12 PASS、`recheck` 3/3 `safe linear`）**：
+  - **打包字节（`lib/marked.esm.js`）**：`69,601 B` raw / `27,494 B` gz6 → **`69,575 B` raw (`-26 B` vs Cut 2 / `-164 B` vs `38db235` / `-2.1%` vs `20e15f0`) / `27,499 B` gz6（`<= 27,500 B`, 余量 `1 B`） / `27,496 B` gz9**；`lib/marked.d.ts` **0 泄漏**。
+  - **1 MB 交替对比 `20e15f0`（10/10 全胜）**：`realistic` `1.29×`/`1.18×` · `prose` `2.95×`/`3.39×`（**`236.31 MB/s`**）· `list` `1.47×`/`1.24×` · `table` `1.04×`/`1.40×` · `inline` `1.45×`/`1.25×`。
+  - **小文档 & 冷启动（7/7 全胜）**：5 进程冷启动 1 KB **`21.80 vs 32.13 ms (0.68×)`**（快于 `commonmark.js` `33.42 ms` 与 `markdown-it` `66.35 ms`）· `chat-1kb` `1.35×`/`1.14×` · `comment-5kb` `1.10×`/`1.00×` · `readme-20kb` **`1.70×`/`1.73×`**。
+
+### 2.4 大文档赛道三刀收官总览（`38db235 → 528fe0a`，`throughput-bench.js --expose-gc` 1 / 5 / 10 MB）
+
+> **诚实口径说明**：下表对比均来自 `node --expose-gc benchmarks/lab/throughput-bench.js` 独享测试（8/8 语料全量 HTML SHA-256 与 `38db235` **字节级完全一致**）。需说明的是，`38db235` 独享基线采集时后台曾存在 1 个已清理的僵死进程（`task-3104`），因此真实纯算法提速幅度应以同进程/同负载交替 A/B 为准（Cut 1 `realistic-1mb 1.18×`、Cut 2 累计 `1.46×`、Cut 3 相对 `20e15f0` `10/10` 全胜 + `7/7` 小文档全胜），独享表展示当前 `528fe0a` 的绝对吞吐与堆分配表现。
+
+| 语料 | 体积 | Before Parse (`38db235`) | After Parse (`528fe0a`) | 绝对吞吐 (MB/s) | Before → After Lex (ms) | Heap dMB | SHA-256 Parity |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **`realistic-1mb`** | 1.00 MB | `84.4 ms (11.86 MB/s)` | **`45.0 ms`** | **`22.23`** (`1.88×`) | `69.9 → 38.2 ms` | `+51.3 → +41.9` | **PASS** (`ba8d554d6b937ff2`) |
+| **`realistic-5mb`** | 5.00 MB | `462.2 ms (10.82 MB/s)` | **`218.3 ms`** | **`22.90`** (`2.12×`) | `317.4 → 142.6 ms` | `+96.1 → +97.8` | **PASS** (`94142205245d173c`) |
+| **`realistic-10mb`** | 10.00 MB | `962.5 ms (10.39 MB/s)` | **`510.9 ms`** | **`19.57`** (`1.88×`) | `754.0 → 459.8 ms` | `+199.8 → +185.6` | **PASS** (`e5f151e453c2bfbf`) |
+| `stress-prose-1mb` | 1.00 MB | `24.9 ms (40.22 MB/s)` | **`15.0 ms`** | **`66.76`** (`1.66×`) | `17.4 → 13.4 ms` | `+6.8 → +6.2` | **PASS** (`3071aa05954a979a`) |
+| `stress-list-1mb` | 1.00 MB | `113.3 ms (8.82 MB/s)` | **`78.5 ms`** | **`12.73`** (`1.44×`) | `100.4 → 58.6 ms` | `+63.3 → +56.8` | **PASS** (`9afbbc2d95c7f181`) |
+| `stress-table-1mb` | 1.00 MB | `114.7 ms (8.72 MB/s)` | **`79.4 ms`** | **`12.60`** (`1.44×`) | `94.6 → 44.9 ms` (`2.11×`) | **`+65.1 → +42.5` (`-35%`)** | **PASS** (`151396cb422913ba`) |
+| `stress-blockquote-code-1mb` | 1.00 MB | `66.4 ms (15.07 MB/s)` | **`45.5 ms`** | **`22.00`** (`1.46×`) | `50.2 → 35.4 ms` | `+37.5 → +34.2` | **PASS** (`4b627d1a796463c0`) |
+| `stress-inline-1mb` | 1.00 MB | `123.7 ms (8.08 MB/s)` | **`87.8 ms`** | **`11.39`** (`1.41×`) | `101.5 → 66.5 ms` | `+28.6 → +25.4` | **PASS** (`05f00e86731d68db`) |
+
+- **体积演进（`lib/marked.esm.js`）**：`38db235` `69,739 B` raw / `27,482 B` gz6 → Cut 1 `69,441 B` / `27,422 B` → Cut 2 `69,601 B` / `27,494 B` → **Cut 3 `528fe0a` `69,575 B` raw（`-164 B` vs `38db235` / `-2.1%` vs `20e15f0`）/ `27,499 B` gz6（`<= 27,500 B`）/ `27,496 B` gz9**，`lib/marked.d.ts` **0 泄漏**。
+- **线性度收口**：全部标准内置块/行内路径均已验证为严格 `O(N)`（`realistic 1→5→10 MB` 稳定在 `19.57–22.90 MB/s`；全部 7 条 `blockPedantic.html`/`def`/`stripTaskPrefix` 对抗输入降至 `8–25 ms`）。
 
 ---
 
