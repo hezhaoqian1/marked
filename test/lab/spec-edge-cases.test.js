@@ -4969,4 +4969,49 @@ describe('CommonMark §5.1/§4.3/§4.4: blockquote lazy 4-space continuation', (
     assert.ok(advHtml.startsWith('<blockquote>\n<p>a\nx</p>\n<pre><code>x\n'), 'adv separates first lazy line from code block');
     assert.ok(dt < 100, `lazy-blank-code adversarial took ${dt.toFixed(1)}ms (expected linear < 100ms)`);
   });
+
+  it('propagates list minIndent into nested lazy blockquotes/lists and strips EOF blank lines after lazy 4-space code', () => {
+    const gfm = new Marked({ gfm: true, breaks: false, pedantic: false });
+    const cm = new Marked({ gfm: false, breaks: false, pedantic: false });
+
+    const cases = [
+      ['list-bq-lazy-4sp-hash', '- > a\na\n    # h', '<ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-5sp-hash', '- > a\na\n     # h', '<ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-6sp-hash', '- > a\na\n      # h', '<ul>\n<li><blockquote>\n<p>a\na\n# h</p>\n</blockquote>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-4sp-list', '- > a\na\n    - b', '<ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-4sp-hr', '- > a\na\n    ---', '<ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<hr>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-4sp-fence', '- > a\na\n    ```', '<ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<pre><code></code></pre>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-4sp-bq', '- > a\na\n    > b', '<ul>\n<li><blockquote>\n<p>a\na\nb</p>\n</blockquote>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-2sp-b', '- > a\na\n  b', '<ul>\n<li><blockquote>\n<p>a\na\nb</p>\n</blockquote>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-tab-hash', '- > a\na\n\t# h', '<ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n'],
+      ['list-bq-lazy-tab-bq', '- > a\na\n\t> b', '<ul>\n<li><blockquote>\n<p>a\na\nb</p>\n</blockquote>\n</li>\n</ul>\n'],
+      ['list-list-bq-6sp-hash', '- - > a\na\n      # h', '<ul>\n<li><ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n</li>\n</ul>\n'],
+      ['list-list-bq-4sp-hash', '- - > a\na\n    # h', '<ul>\n<li><ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n</li>\n</ul>\n'],
+      ['list-list-list-bq-8sp', '- - - > a\na\n        # h', '<ul>\n<li><ul>\n<li><ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n'],
+      ['list-bq-list-4sp-hash', '- > - a\na\n    # h', '<ul>\n<li><blockquote>\n<ul>\n<li>a\na</li>\n</ul>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n'],
+      ['list-bq-list-4sp-list', '- > - a\na\n    - c', '<ul>\n<li><blockquote>\n<ul>\n<li>a\na</li>\n</ul>\n</blockquote>\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n'],
+      ['list-bq-bq-4sp-hash', '- > > a\na\n    # h', '<ul>\n<li><blockquote>\n<blockquote>\n<p>a\na</p>\n</blockquote>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n'],
+      ['bq-list-bq-4sp-hash', '> - > a\n> a\n>     # h', '<blockquote>\n<ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n</blockquote>\n'],
+      ['bq-list-bq-lazy-q4sp-hash', '> - > a\na\n>     # h', '<blockquote>\n<ul>\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ul>\n</blockquote>\n'],
+      ['ol-10-bq-4sp-hash', '10. > a\na\n    # h', '<ol start="10">\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ol>\n'],
+      ['ol-1000-bq-6sp-hash', '1000. > a\na\n      # h', '<ol start="1000">\n<li><blockquote>\n<p>a\na</p>\n</blockquote>\n<h1>h</h1>\n</li>\n</ol>\n'],
+      ['ol-1000-bq-5sp-hash-lazy', '1000. > a\na\n     # h', '<ol start="1000">\n<li><blockquote>\n<p>a\na\n     # h</p>\n</blockquote>\n</li>\n</ol>\n'],
+      ['bq-lazy-eof-5sp', '> a\n    b\n>      ', '<blockquote>\n<p>a\nb</p>\n</blockquote>\n'],
+      ['bq-lazy-eof-tab', '> a\n    b\n>   \t', '<blockquote>\n<p>a\nb</p>\n</blockquote>\n'],
+    ];
+
+    for (const [name, md, want] of cases) {
+      assert.strictEqual(gfm.parse(md), want, `${name} (gfm)`);
+      assert.strictEqual(cm.parse(md), want, `${name} (cm)`);
+    }
+
+    // Linear O(n) scaling on alternating lazy + 4-space quoted continuations inside a list item
+    const adv = '- > a\n' + 'x\n    > y\n'.repeat(2000);
+    gfm.parse(adv.slice(0, 200));
+    const t0 = performance.now();
+    const out = gfm.parse(adv);
+    const dt = performance.now() - t0;
+    assert.ok(out.startsWith('<ul>\n<li><blockquote>\n<p>a\nx\ny\n'), 'alternating list-bq lazy/4sp keeps single blockquote');
+    assert.ok(dt < 200, `list-bq lazy minIndent adversarial took ${dt.toFixed(1)}ms (expected linear < 200ms)`);
+  });
 });

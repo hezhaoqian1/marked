@@ -370,11 +370,14 @@ function isBlankLine(line: string, rules: Rules): boolean {
  * Single-line equivalent of the `blockquoteParagraph` interruption lookahead in `rules.ts`.
  * 4+ leading spaces remain allowed as lazy paragraph continuation (CommonMark Ex. 238).
  */
-function interruptsBlockquoteParagraph(line: string, rules: Rules, hasNewline = true): boolean {
+function interruptsBlockquoteParagraph(line: string, rules: Rules, hasNewline = true, minIndent = Infinity): boolean {
   if (isBlankLine(line, rules)) return hasNewline || !line;
   let pos = 0;
   while (pos < 4 && line.charCodeAt(pos) === 32) pos++;
-  if (pos > 3 || line.charCodeAt(pos) === 9) return false;
+  if (pos > 3 || line.charCodeAt(pos) === 9) {
+    return minIndent < Infinity && expandLeadingTabs(line, rules).search(rules.other.nonSpaceChar) >= minIndent;
+  }
+  if (pos >= minIndent) return true;
   const ro = rules.other, c = line.charCodeAt(pos);
   return c === 35
     ? ro.headingBeginRegex(4).test(line)
@@ -486,7 +489,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const ped = this.options.pedantic;
       let raw = ped ? cap[0] : trimTrailingBlankLines(cap[0]);
       if (!ped && r.block.code === origBlockNormal.code && isTextToken(this.lexer?.state.lastToken)) {
-        raw = raw.replace(/\n[ \t]*\n[\s\S]*/, '');
+        raw = raw.replace(/\n[ \t]*(?:\n[\s\S]*|$)/, '');
       }
       return {
         type: 'code',
@@ -754,7 +757,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     let d = isBq ? stripDepth + bqShift : stripDepth;
     if (this.#canContinue(!isBq)) {
       let cur: Tokens.Blockquote | Tokens.List = lc;
-      let aq = allowQuoted, min = minIndent;
+      let aq = allowQuoted;
       let curLine = stripQuoteMarkers(lines[idx], d, r);
       const chain: ([Tokens.Blockquote, number, boolean, boolean] | [Tokens.List, number, Tokens.ListItem, number])[] = [];
       for (;;) {
@@ -777,12 +780,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           chain.push([cur, d, item!, ci]);
           if (clt !== 'list') aq = false;
         }
-        if (clt === 'list') min = Infinity;
         cur = child as Tokens.Blockquote | Tokens.List;
       }
       let nextIdx = cur.type === 'blockquote'
-        ? this.#continueBlockquote(cur, lines, idx, d, aq, pull)
-        : this.#continueList(cur, lines, idx, d, min, pull, true);
+        ? this.#continueBlockquote(cur, lines, idx, d, aq, pull, false, undefined, undefined, minIndent)
+        : this.#continueList(cur, lines, idx, d, minIndent, pull, true);
       if (nextIdx === idx) return idx;
       const offs: number[][] = [];
       let childTd = cur.type === 'blockquote' ? '\n' + joinStrippedLines(lines, idx, nextIdx, d, r, offs) : '';
@@ -826,6 +828,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     outer?: boolean,
     bf?: BlockFrame[] | null,
     onDone?: (endIdx: number, fs: BlockFrame[]) => void,
+    minIndent = Infinity,
   ): number {
     let idx = startIdx;
     const r = this.rules;
@@ -841,7 +844,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       } else if (!(outer && !idx)) {
         const lastToken = bqToken.tokens.at(-1), lt = lastToken?.type;
         if (!lt || /^(?:code|heading|hr|html|table|space)$/.test(lt)
-          || (!outer && (isBlankLine(bqLast(bqToken), r) || interruptsBlockquoteParagraph(line, r)))) {
+          || (!outer && (isBlankLine(bqLast(bqToken), r) || interruptsBlockquoteParagraph(line, r, true, minIndent)))) {
           break;
         }
         if (isCont(lt)) {
@@ -865,7 +868,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (ro.blockquoteStart.test(stripped)) {
           if (!allowQuoted) break;
           inBq = true;
-        } else if (inBq || (!outer && ((!allowQuoted && setextUnderlineWithTabs.test(stripped)) || interruptsBlockquoteParagraph(stripped, r)))) {
+        } else if (inBq || (!outer && ((!allowQuoted && setextUnderlineWithTabs.test(stripped)) || interruptsBlockquoteParagraph(stripped, r, true, minIndent)))) {
           break;
         }
         chunkLines.push(stripped);
