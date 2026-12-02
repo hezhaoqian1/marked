@@ -202,7 +202,9 @@
 
 ---
 
-## 5. 安全结构体积回收 & Blockquote 懒 4 空格续行规范修复（`dd84504`、`a3d4eef`）
+## 5. 安全结构体积回收 & Blockquote 懒 4 空格续行规范修复 & Audit #6 双审全闭环（`1faf8a9..a3d4eef`）
+
+> **Audit #6 双审闭环结论**：`Pre-Commit Auditor` (`fd934308`) 逐笔 `VERDICT: APPROVE` + `Strict Retrospective Auditor` (`4478a01a`) 对全区间 `1faf8a9..a3d4eef`（`dd84504` + `a3d4eef`）完成 2,000 篇 4 预设差分（0/2,000 差异）、1,500 篇 blockquote 懒续行差分（30 处 CM 0.31.2 修复、0 回归）、`startBlock`/自定义规则/独立 `Tokenizer`/线性扩展复测与 exact `esbuild` 体积验证后给出最终 **`VERDICT: APPROVE`**（0 阻塞 / 0 回归；另附非阻塞信息备忘：`> a\n    b\n>      ` 无尾换行 EOF 空白行仍留尾空格，可后续顺手收口）。
 
 ### `dd84504` — `refactor: deduplicate container continuation loops and frame pops (-80 B gz6)`
 - **改动要点**：纯内部结构去重（`0` 公共 API / `.d.ts` / `rules.other` / Oracle 变更，将 D20 余量从 `5 B` 扩至 **`85 B`**）：`Tokenizer.#continueList` 将 3 处重复 6 步读行前导收口为零分配局部 `read()` + `do..while`（消除首行重复计算）；`Tokenizer.#continueChild` 统一 `blockquote`/`list` 两分支公共守卫与尾部更新、`joinStrippedLines` 内置单行短路；`Lexer.#blockTokens` 合并 5 元子帧与 11 元父帧带默认值弹栈解构；移除 `setDelimCache` 包装改用直接 `delimCache.set(this, ...)`；`helpers.expandBlockquoteTabs` 去除 `depth === 0` 冗余分支。
@@ -217,7 +219,7 @@
   2. `src/Lexer.ts` (`#blockTokens:456,511`)：非 pedantic 的 `clipped` 段落续行命中 `hasLh(pos, rb.lheading)` 时跳过 `t.code` 并允许 `t.lheading('\0' + fSrc)`，修复 `> a\n    b\n> ===`、`> ---`、`> -`、`\tb`、`> > a\n    b\n> > ===`、`- > a\n      b\n  > ===`，同时保留普通 `> a\n    b` (`<p>a\nb</p>`)、GFM 表格中断与 `startBlock` 语义。
   3. `src/Tokenizer.ts` (`list:1110`)：`listGuard` 补齐 `'paragraph'`（`isTextToken(lt) || lt?.type === 'def'`），修复 `> a\n    b\n> 2. x`、`> *`、`> 1.` 误打断段落。
   4. 新增官方 spec `test/specs/new/blockquote_lazy_indented_continuation.{md,html}` 与 `test/lab/spec-edge-cases.test.js` 26+ 用例及 2,000 块线性守卫；仅刷新 `test/lab/oracle-hashes.json` 中 `docs-300-349`（fuzz 文档 `#302` & `#348`，修复被吞入 `<p>` 的 `<pre><code>code line 3\n</code></pre>`，与 `commonmark.js` 一致）。
-- **三组硬指标（`fd934308` `VERDICT: APPROVE`，全量 `npm run test` + 146/146 Lab + `recheck` SAFE + `redos-inline-check` 24/24 LINEAR；Audit #6 `4478a01a` 复审进行中）**：
+- **三组硬指标（`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，全量 `npm run test` + 146/146 Lab + `recheck` SAFE + `redos-inline-check` 24/24 LINEAR）**：
   - **打包体积 (`lib/marked.esm.js`)**：**`69,496 B` raw (`-181 B` vs `1faf8a9`) / `27,472 B` gz6 (`-23 B` vs `1faf8a9`, 余量 `28 B` `<= 27,500 B`) / `27,460 B` gz9**；`.d.ts` **0 泄漏**。
   - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `99.2 → 72.3 ms (12.38 MB/s, 1.37×)` / `60.0 → 45.9 ms (19.49 MB/s, 1.31×)`、`prose` `3.70×`/`2.95×`、`list` `1.17×`/`1.40×`、`table` `1.19×`/`1.33×`、`inline` `1.61×`/`1.22×`）；5 轮小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`27.70 → 16.77 ms (0.61×)`**、`chat-1kb` `1.42×`/`1.52×`、`comment-5kb` `1.22×`/`1.12×`、`readme-20kb` `1.32×`/`1.26×`）。
   - **1 MB 交替对比 `38db235`（7 轮）**：`realistic-1mb` **`44.9 → 41.4 ms (24.15 MB/s, 1.08×)`** · `stress-prose-1mb` `12.1 → 9.1 ms (110.16 MB/s, 1.33×)` · `stress-table-1mb` **`68.5 → 49.9 ms (1.37×)`** · `stress-inline-1mb` `87.1 → 75.9 ms (1.15×)`。

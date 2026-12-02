@@ -1,12 +1,12 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-02 · 结构去重 `-80 B` `dd84504` + Blockquote 懒 4 空格续行修复 `a3d4eef`）
+## 当前主线状态（2026-12-02 · Audit #6 `1faf8a9..a3d4eef` 双审全闭环 `VERDICT: APPROVE`）
 
-- **HEAD**: `a3d4eef`（+ 紧随文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
+- **HEAD**: `a3d4eef`（+ Audit #6 闭环文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
 - **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `a3d4eef`：**`69,496 B` raw** / **`27,472 B` gz6** / `27,460 B` gz9，余量 **`28 B`**，较 `1faf8a9` 净降 `-23 B`，`.d.ts` 0 泄漏）。
-- **最新两笔提交（均获 `fd934308` `VERDICT: APPROVE`，Audit #6 `1faf8a9..a3d4eef` 由 `4478a01a` 独立复审中）**:
-  - **`dd84504`**: `refactor: deduplicate container continuation loops and frame pops (-80 B gz6)`（`#continueList` 零分配 `read()` + `do..while`、`#continueChild` 统一分支 + `joinStrippedLines` 单行短路、`#blockTokens` 弹栈默认值解构、直接 `delimCache.set`、`expandBlockquoteTabs` 简化；`69,346 B` raw / `27,415 B` gz6 余量 `85 B`；0/2,028 Oracle；10/10 1 MB & 7/7 小文档胜 `20e15f0`、6/6 1 MB 胜 `38db235`）。
-  - **`a3d4eef`**: `fix: handle lazy 4-space blockquote continuations before setext, blank code, and lists`（`Tokenizer.code` 文本后首个空行截断 `recheck: safe` + `Lexer.#blockTokens` `clipped && hasLh` 懒缩进 Setext 守卫 + `Tokenizer.list` `listGuard` 补齐 `'paragraph'`；4,000 样本三方共识结构差分 **`73 → 1`** `0` 回归；新增 `blockquote_lazy_indented_continuation.{md,html}` 与 26+ 用例；仅刷新 Oracle `#302/#348` 与 `commonmark.js` 一致；冷启动 1 KB **`16.77 vs 27.70 ms (0.61×)`**、`27,472 B` gz6 余量 `28 B`）。
+- **严格回溯审计 #6 (`1faf8a9..a3d4eef`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，0 阻塞 / 0 回归)**:
+  - **`dd84504`**: `refactor: deduplicate container continuation loops and frame pops (-80 B gz6)`（`#continueList` 零分配 `read()` + `do..while`、`#continueChild` 统一分支 + `joinStrippedLines` 单行短路、`#blockTokens` 弹栈默认值解构、直接 `delimCache.set`、`expandBlockquoteTabs` 简化；`69,346 B` raw / `27,415 B` gz6 余量 `85 B`；0/2,028 Oracle；`4478a01a` 2,000 篇 4 预设差分 0 差异；10/10 1 MB & 7/7 小文档胜 `20e15f0`、6/6 1 MB 胜 `38db235`）。
+  - **`a3d4eef`**: `fix: handle lazy 4-space blockquote continuations before setext, blank code, and lists`（`Tokenizer.code` 文本后首个空行截断 `recheck: safe` + `Lexer.#blockTokens` `clipped && hasLh` 懒缩进 Setext 守卫 + `Tokenizer.list` `listGuard` 补齐 `'paragraph'`；4,000 样本三方共识结构差分 **`73 → 1`** `0` 回归；`4478a01a` 1,500 篇 blockquote 懒续行差分 30 修复 0 回归；新增 `blockquote_lazy_indented_continuation.{md,html}` 与 26+ 用例；仅刷新 Oracle `#302/#348` 与 `commonmark.js` 一致；冷启动 1 KB **`16.77 vs 27.70 ms (0.61×)`**、`27,472 B` gz6 余量 `28 B`）。
 - **严格回溯审计 #5 (`f9e8f17..1faf8a9`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`)**:
   - **`20bc81f`**: `fix: stop paragraphs before whitespace-only blank lines at EOF`（CommonMark §4.8，`src/rules.ts:152` `_paragraph` `[ \t]+\n` → `[ \t]+(?:\n|$)`，同步修正 oracle fuzz #200/#337 各 `-3 B` 与 `commonmark.js` 逐字节一致）。
   - **`eb26f79`**: `fix: enforce CommonMark §4.7 999-character link label limit`（`src/rules.ts:154,364` `_blockLabel`/`_boundedBlockLabel` 后置 lookbehind `{1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})`，0/2,028 Oracle 差异，未闭合 `[` `#maskSrc` 优于 `20e15f0`）。
@@ -27,15 +27,15 @@
   - 保留 `blockPedantic.def` 的 `[^\]]+`（`pedantic docs-400-449` 依赖多行 def）、`Tokenizer.table` 的 `!tableRule.source`（`Lexer.test.js:339` mock）与 `Instance.ts` `pushValues` 索引循环（`marked.test.js:1403`）。
 - **递归防爆栈赛道已闭环（双审 `VERDICT: APPROVE`）**:
   - `fd934308` 逐笔 `APPROVE` `461cb03..38db235`；`4478a01a` 对全区间 `0efbcd3..38db235` 给出最终 `VERDICT: APPROVE`。
-- **下一步候选方向（当前余量 `28 B` gz6，另有 `#continueChild` `chain` 未读槽位 `e[2]` 可顺手回收）**:
-  1. **等待 Audit #6 (`1faf8a9..a3d4eef`) `4478a01a` 终裁并闭环**。
-  2. **检查剩余 `<= 28 B` CommonMark/GFM 真实规范边界**（如 4,000 样本最后 1 例 `- > a\na\n    # h`、GFM §6.9 域名下划线验证、更深 10,000 样本 GFM+CommonMark 差分）。
+- **下一步候选方向（当前余量 `28 B` gz6，Audit #6 已双审闭环，`b51c8b09` 正在调研以下 3 项）**:
+  1. **清零 4,000 样本三方共识最后 1 例差异**：`- > a\na\n    # h` 等 `#continueBlockquote` 丢弃 `minIndent` 问题 + 清理 `#continueChild` `chain` 未读槽位 `e[2]` + 顺手评估 `4478a01a` 备注 `> a\n    b\n>      ` EOF 空白行。
+  2. **零热路径代价安全空间回收（`~30–60 B` gz6）+ GFM §6.9 域名下划线（`www.a_b.com` / `http://a.b_c`）规范核查**。
   3. **`#4050`（CommonMark §2.2 列表内代码块保留 `\t`）**：`Option E2-slim`（43/43 非启发式）需 `+266 B` gz6，待用户决定是否放宽 D20 至 `27,750 B`。
   4. **上游高价值独立 PR 拆分清单与 Demo 链接就绪文档**（`#4286`/`#4298`/`#4297`/`#4236`/`#4295`/`#4267`/`#4252`/`#1471`/`#1462`/pedantic `O(n²)`/§4.8/§4.7/blockquote 懒 4 空格续行）。
   5. *(注：`#4201` 改变 `html.text` 尾 `\n` 与官方 `Lexer.test.js:1664` 单测及 6 份 `renderExact` spec 冲突，暂不硬改；`#clipExt` 用户 `start()` 回调不可缓存；`br()` 不可在非失配分支做 `src + 'a'` 以防 ConsString `O(n²)`；微型提取 helper 会打断 LZ77 反而增大 `gz6`。)*
 - **活跃长会话角色（复用勿重开）**:
   - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382`..`a3d4eef`，全 `APPROVE`）。
-  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 Audit #4 & #5 最终 `VERDICT: APPROVE`，正在审 Audit #6 `1faf8a9..a3d4eef`）。
+  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 Audit #4、#5、#6 最终 `VERDICT: APPROVE`）。
   - **Spec and Size Researcher (`research`, 只读)**: `b51c8b09-d878-406d-bc15-e54ebb245557`（首轮即交付 `-80 B` gz6 安全结构去重与 Blockquote 懒 4 空格续行 `73→1` 方案）。
   - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-5037`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
 
