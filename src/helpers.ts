@@ -33,7 +33,6 @@ let unescRe: RegExp | undefined;
  * resolved in a single left-to-right pass per CommonMark §2.4/§2.5.
  */
 export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp): string {
-  if (!text) return text;
   const isStock = anyPunct === origInGfm.anyPunctuation, hasBs = !isStock || text.includes('\\');
   if (!text.includes('&') || !text.includes(';') || (!(anyPunct && hasBs) && !other.numericCharacterReference.test(text))) {
     return anyPunct && hasBs ? text.replace(anyPunct, '$1') : text;
@@ -43,7 +42,7 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
     ? ncr
     : isStock
       ? (unescRe ??= new RegExp(anyPunct.source + '|' + ncr.source, 'gu'))
-      : new RegExp(anyPunct.source + '|' + ncr.source, anyPunct.flags.replace('y', '') + (anyPunct.global ? '' : 'g'));
+      : new RegExp(anyPunct.source + '|' + ncr.source, anyPunct.flags.replace(/[yg]/g, '') + 'g');
   // A decoded character or escaped `&` must not join its neighbours into a new reference,
   // so every `&` that is not already one is escaped here.
   return text.replace(re, (m: string, ...args: unknown[]) => {
@@ -120,7 +119,7 @@ export function trimTrailingBlankLines(str: string, keep = 1): string {
   for (;;) {
     const c = str.charCodeAt(end - 1);
     if (end && c !== 10 && c !== 32 && c !== 9) break;
-    const nl = end > 0 ? str.lastIndexOf('\n', end - 1) : -1;
+    const nl = end ? str.lastIndexOf('\n', end - 1) : -1;
     if (rtrim(str.slice(nl + 1, end), ' \t')) break;
     blanks++;
     if (nl < 0) return blanks <= keep ? str : '';
@@ -207,7 +206,7 @@ export function expandBlockquoteTabs(lines: string[]) {
         col += n;
       }
       rest = line.slice(i);
-      content = ' '.repeat(Math.max(0, col - contentCol)) + rest;
+      content = ' '.repeat(col - contentCol) + rest;
     }
     if (fence && fDepth !== depth) fence = undefined;
     if (fence) {
@@ -232,8 +231,7 @@ export type HtmlCloserHints = [number, number, number, number];
  * `<![CDATA[`, or `<a ` fail without scanning to end-of-input.
  */
 export function canMatchTagAt(src: string, pos: number, hints: HtmlCloserHints, kind?: number): boolean {
-  const c1 = kind === undefined ? src.charCodeAt(pos + 1) : 0;
-  const k = kind ?? (c1 === 63 ? 1 : c1 === 33 ? (src.charCodeAt(pos + 2) === 45 && src.charCodeAt(pos + 3) === 45 ? 0 : src.charCodeAt(pos + 2) === 91 ? 2 : 3) : 3);
+  const k = kind ?? (src.charCodeAt(pos + 1) === 63 ? 1 : src.startsWith('!--', pos + 1) ? 0 : src.startsWith('![', pos + 1) ? 2 : 3);
   return (hints[k] === -2 ? (hints[k] = src.lastIndexOf(TAG_CLOSERS[k])) : hints[k]) >= pos + 2;
 }
 

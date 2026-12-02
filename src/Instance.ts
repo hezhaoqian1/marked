@@ -222,9 +222,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const parse: overloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
       const opt = { ...this.defaults, ...options };
-      const silent = !!opt.silent;
-      const isAsync = !!opt.async;
-      const err = (e: unknown) => this.#onError(e as Error, silent, isAsync);
+      const { silent, async: isAsync, hooks: h } = opt;
+      const err = (e: unknown) => this.#onError(e as Error, !!silent, !!isAsync);
 
       // throw error if an extension set async to true but parse was called with async: false
       if (this.defaults.async === true && opt.async === false) {
@@ -237,7 +236,6 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           + (src == null ? 'undefined or null' : 'of type ' + {}.toString.call(src) + ', string expected')));
       }
 
-      const h = opt.hooks;
       if (h) {
         h.options = opt;
         h.block = blockType;

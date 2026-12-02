@@ -4574,3 +4574,55 @@ describe('Large-doc Cut 2: email-adjacent FAST_TEXT_RE, zero-regex trimCell, cle
     );
   });
 });
+
+describe('Large-doc Cut 3: exact O(n) blockPedantic.html/def, O(1) stripTaskPrefix, and bundle reclamation', () => {
+  it('preserves pedantic HTML/def edge cases and stays strictly linear O(n) across adversarial inputs', () => {
+    const ped = new Marked(PEDANTIC);
+    // Pedantic HTML Branch 2 & Branch 3 parity (incl. prototype-named tags, quoted '>' across blank lines, comments, unclosed attrs)
+    assert.strictEqual(ped.parse('<div>\n\n</div>\n\n'), '<div>\n\n</div>');
+    assert.strictEqual(ped.parse('<div>\n\n</div>x'), '<div><p></div>x</p>\n');
+    assert.strictEqual(ped.parse('<div \n\n'), '<p>&lt;div </p>\n');
+    assert.strictEqual(ped.parse('<div a="\n\n'), '<p>&lt;div a=&quot;</p>\n');
+    assert.strictEqual(ped.parse('<__proto__>\n\n<constructor>\n\n'), '<__proto__><constructor>');
+    assert.strictEqual(ped.parse('<div title="foo>\n\nbar">\n\n'), '<div title="foo>\n\nbar">');
+    assert.strictEqual(ped.parse('<div</div>\n\n'), '<p>&lt;div</div></p>\n');
+    assert.strictEqual(ped.parse('<!--\n\n'), '<!--');
+    // Pedantic multiline link reference definitions & empty-label / bad-close recovery
+    assert.strictEqual(ped.parse('[a\nb]: /u "t"\n\n[a b]'), '<p><a href="/u" title="t">a b</a></p>\n');
+    assert.strictEqual(ped.parse('[]\n\n[a]: /u\n\n[a]'), '<p>[]</p>\n<p><a href="/u">a</a></p>\n');
+    assert.strictEqual(ped.parse('[a\n\n]:\n\n[b]: /ok\n\n[b]'), '<p>[a</p>\n<p>]:</p>\n<p><a href="/ok">b</a></p>\n');
+    // Adversarial O(n) scaling: pedantic HTML Branch 2/3, pedantic def, interleaved blockquotes, and custom-text stripTaskPrefix
+    for (const [label, fn, md, maxMs] of [
+      ['ped-html-div', s => ped.parse(s), '<div>\n\n'.repeat(5000), 100],
+      ['ped-html-badclose', s => ped.parse(s), '<div>\n\n'.repeat(5000) + '</div>x', 100],
+      ['ped-html-open-space', s => ped.parse(s), '<div \n\n'.repeat(5000), 100],
+      ['ped-html-open-quote', s => ped.parse(s), '<div a="\n\n'.repeat(5000), 100],
+      ['ped-html-bq', s => ped.parse(s), '<div>\n\n> a\n\n'.repeat(2000), 120],
+      ['ped-def-unclosed', s => ped.parse(s), '[a\n\n'.repeat(8000), 100],
+      ['ped-def-badclose', s => ped.parse(s), '[a\n\n'.repeat(8000) + ']:\n', 100],
+      ['ped-def-bq', s => ped.parse(s), '[a\n\n> b\n\n'.repeat(2000), 120],
+    ]) {
+      fn(md.slice(0, 200));
+      const t0 = performance.now();
+      fn(md);
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${label} took ${dt.toFixed(1)}ms (expected linear < ${maxMs}ms)`);
+    }
+    const customTask = new Marked(DEFAULT_GFM);
+    customTask.use({
+      tokenizer: {
+        text(src) {
+          const m = /^[^\n]+/.exec(src);
+          return m ? { type: 'text', raw: m[0], text: m[0], tokens: [] } : false;
+        },
+      },
+    });
+    const taskMd = '- [x] a\n  # h\n'.repeat(4000);
+    customTask.parse(taskMd.slice(0, 200));
+    const t0 = performance.now();
+    const taskHtml = customTask.parse(taskMd);
+    const dt = performance.now() - t0;
+    assert.ok(taskHtml.includes('type="checkbox"'));
+    assert.ok(dt < 120, `custom-text stripTaskPrefix took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
+  });
+});

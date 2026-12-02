@@ -29,14 +29,6 @@ function parseTokens<P, R>(
   let out = '';
   let cur = tokens, idx = 0, frameStart = -1;
   let stack: ([Token[], number, number] | string)[] | undefined;
-  const pushFrame = (nextCur: Token[], close?: string) => {
-    const st = stack ??= [];
-    if (idx < cur.length) st.push([cur, idx, frameStart]);
-    if (close) st.push(close);
-    cur = nextCur;
-    idx = 0;
-    frameStart = out.length;
-  };
 
   for (;;) {
     while (idx < cur.length) {
@@ -51,7 +43,7 @@ function parseTokens<P, R>(
         }
       }
 
-      if (type === 'text') {
+      if (type === 'text' || (isIn && type === 'escape')) {
         out += renderer.text(token as Tokens.Text);
       } else if (builtins.has(type)) {
         const isWrap = type === 'em' || type === 'strong' || type === 'del';
@@ -69,16 +61,24 @@ function parseTokens<P, R>(
           if (type === 'blockquote' || isWrap) {
             const nl = type === 'blockquote' ? '\n' : '';
             out += `<${type}>${nl}`;
-            pushFrame((token as Tokens.Blockquote).tokens, `</${type}>${nl}`);
+            const st = stack ??= [];
+            if (idx < cur.length) st.push([cur, idx, frameStart]);
+            st.push(`</${type}>${nl}`);
+            cur = (token as Tokens.Blockquote).tokens;
+            idx = 0;
+            frameStart = out.length;
             continue;
           }
         } else if (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type]
           && (isWrap || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens) {
-          pushFrame((token as Tokens.Generic).tokens!);
+          const st = stack ??= [];
+          if (idx < cur.length) st.push([cur, idx, frameStart]);
+          cur = (token as Tokens.Generic).tokens!;
+          idx = 0;
+          frameStart = out.length;
           continue;
         }
-        const method = type === 'escape' ? 'text' : type;
-        out += (renderer[method as keyof _TextRenderer] as (t: MarkedToken) => R)(token);
+        out += (renderer[type as keyof _TextRenderer] as (t: MarkedToken) => R)(token);
       } else {
         const errMsg = 'Token with "' + type + '" type was not found.';
         if (parser.options.silent) {

@@ -259,18 +259,19 @@ const pedanticParagraph = edit(
   'W', lheading, // last, so the replacements above do not match inside it
 );
 
+const pedHtml = (closed?: boolean) => edit(
+  `^ *(?:M(?: *\\n|\\s*$)${closed ? '|<(Q)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)' : ''}|<Q(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))`,
+  'M', _comment,
+  /Q/g, '(?!(?:'
+    + 'a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub'
+    + '|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)'
+    + '\\b)\\w+(?!:|[^\\w\\s@]*@)\\b',
+);
+const pedHtmlOpen = pedHtml();
+
 const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
-  html: edit(
-    '^ *(?:M(?: *\\n|\\s*$)'
-    + '|<(Q)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)' // closed tag
-    + '|<Q(?:"[^"]*"|\'[^\']*\'|\\s[^\'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))',
-    'M', _comment,
-    /Q/g, '(?!(?:'
-      + 'a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub'
-      + '|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)'
-      + '\\b)\\w+(?!:|[^\\w\\s@]*@)\\b',
-  ),
+  html: pedHtml(true),
   def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/,
   heading: /^(#{1,6})(.*)(?:\n+|$)/,
   fences: noopTest, // fences not supported
@@ -476,6 +477,7 @@ const inlineBreaks: Record<InlineKeys, RegExp> = {
  * guards cannot be bypassed by in-place mutations on `rules.*`.
  */
 export const origBlockNormal = { ...blockNormal };
+export const origBlockPed = { ...blockPedantic };
 export const origInlineSets = [
   { ...inlineGfm },
   { ...inlineNormal },
@@ -491,7 +493,7 @@ export {
   lheadingGfm as origLheadingGfm,
   gfmTable as origTable,
   gfmParagraph as origGfmParagraph,
-  pedanticParagraph as origPedanticParagraph,
+  pedHtmlOpen as origPedHtmlOpen,
   blockquoteStart as origBlockquoteStart,
   blockquoteSetextReplace2 as origBlockquoteSetextReplace2,
   hrRegex as origHrRegex,
