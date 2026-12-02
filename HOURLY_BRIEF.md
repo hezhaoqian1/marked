@@ -264,6 +264,30 @@
 
 ---
 
+## 7. CommonMark §2.2 引用块列表前 Tab + `www._`×N `O(N²)` 安全闭环 + GFM 失败表头 Setext 合并 & Audit #8 双审全闭环（`10a10b4..45bafa4`）
+
+> **Audit #8 双审闭环结论**：`Pre-Commit Auditor` (`fd934308`) 逐笔 `VERDICT: APPROVE` + `Strict Retrospective Auditor` (`4478a01a`) 对全区间 `10a10b4..45bafa4`（`c8cdb6d` + `1762648` + `45bafa4`）完成 2,000 篇引用块 Tab 差分（611 处 CommonMark 修复 / 0 回归）、25,000 篇 `urlBadEnd`/`isWww` 纯优化不变式核验（0/20,000 stock + 0/5,000 `mExt` 差异）、8 条 `N=8,000` `O(n)` 压测（`www._`×8000 `322.86 → 10.12 ms`，32× 加速）、2,000 篇 GFM 表格+Setext 差分（20 修复 / 0 回归）、Oracle `doc #6` 逐字节核验与 exact `esbuild` 体积验证后给出最终 **`VERDICT: APPROVE`**（0 阻塞 / 0 回归）。
+
+### `c8cdb6d` — `fix: preserve expanded tab indentation before list markers in blockquotes (CommonMark §2.2)`
+- **改动要点**：`src/helpers.ts` (`expandBlockquoteTabs:181,213-214`) 在首个命中 `other.blockquoteListItemStart` 的引用块行不再直接丢弃已展开的 `prefix + indent` 返回原始 `line`，而是返回 `prefix + indent + rest`（同时置 `inList = true` 且跳过外层围栏开启，后续行继续走 `if (inList) return line;` 以保护列表嵌套围栏内的字面 Tab），解决 `> \t*`、`> \t-`、`>  \t*`、`>a\n> \t- d`、`>\tfoo\n> \t-`、`> \t- - -`、`>> \t*`、` > \t*` 误判为缩进代码块；新增 `test/specs/new/blockquote_tab_before_list.{md,html}`（16 用例，`renderExact: true`）与 `spec-edge-cases.test.js` 全预设用例；5,000 篇随机引用块+Tab 差分 vs `commonmark@0.31.2`：**422 精确 / 445 结构修复、0 回归**（`4478a01a` 独立 2,000 篇 611 修复 / 0 回归）。
+- **三组硬指标（`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，全量 build/types+attw/lint/specs/unit/umd/cjs + Lab `0/2,028` Oracle + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,428 B` raw (`-2 B`) / `27,479 B` gz6 (`-1 B`, 余量 `21 B <= 27,500 B`) / `27,464 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `126.0 → 93.9 ms (9.53 MB/s, 1.34×)` / `90.0 → 61.6 ms (14.53 MB/s, 1.46×)`、`prose` `2.62×`/`3.33× (190.29 MB/s)`、`list` `1.55×`/`1.45×`、`table` `1.39×`/`1.49×`、`inline` `1.54×`/`1.28×`）；5 轮小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`30.18 → 21.87 ms (0.72×)`**，`chat-1kb` `1.20×`/`1.25×`、`comment-5kb` `1.33×`/`1.33×`、`readme-20kb` `1.09×`/`1.15×`）；7 轮 1 MB vs `38db235` **6/6 全胜**（`realistic` `59.7 → 53.0 ms (1.13×, 18.87 MB/s)`、`prose` `1.65× (93.31 MB/s)`、`table` `1.33×`、`inline` `1.09×`，6/6 SHA-256 PASS）。
+
+### `1762648` — `fix(security): eliminate O(n^2) email-branch rescan on www._, www.._, and mixed-case wWW. prefixes`
+- **改动要点**：彻底关闭 Audit #7 顺带发现的既有 L0/ReDoS：`src/Lexer.ts` (`URL_PREFIX_RE:46`, `inlineTokens:768-771,815`) 将 `www\.` 移出忽略大小写的 `URL_PREFIX_RE`，把 `isWww` 收紧为 `firstCode === 119 && /^www\.[a-zA-Z0-9-]/.test(src)` 并令 `isPfx = !bw && (isWww || URL_PREFIX_RE.test(src))`，同时删去已冗余的 `&& !'._'.includes(urlSrc[4])`。非合法域名前缀 `www._` / `www..` / 混写 `wWW.` / `Www.` 不再绕过 `noEmailBefore`/`lastAt` 或污染 `noUrlEnd` 缓存（修复 `wWW.__@http://wWW.__` 等），`N=8,000` 对抗耗时大幅线性化（`www._`×8000 `239.4 → 12.95 ms`、`www.._`×8000 `313.7 → 17.68 ms`、`wWW.a_`×8000+cue `354.0 → 7.01 ms`、`Www.a_`×8000+cue `428.5 → 3.19 ms`、`www._`×4000+`a@!` `61.6 → 6.12 ms`）；纯优化不变式核验 **0/20,000 stock + 0/5,000 `mExt` 差异**，`recheck` 全 `safe`。
+- **三组硬指标（`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，全量门禁 + `0/2,028` Oracle + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,412 B` raw (`-16 B`) / `27,487 B` gz6 (`+8 B`, 余量 `13 B <= 27,500 B`) / `27,472 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `165.4 → 132.4 ms (6.76 MB/s, 1.25×)` / `104.2 → 83.4 ms (10.74 MB/s, 1.25×)`、`prose` `2.53×`/`2.27×`、`list` `1.69×`/`1.45×`、`table` `1.31×`/`1.35×`、`inline` `1.56×`/`1.20×`）；5 轮冷启动 1 KB **`33.47 → 23.50 ms (0.70×)`**（`chat-1kb` `1.08×`/`1.14×`、`comment-5kb` `1.12×`/p95 `425.4→301.9 µs`、`readme-20kb` `1.19×`/`1.07×`）；7 轮 1 MB vs `38db235`（`realistic` `61.2 → 50.3 ms (1.22×, 19.88 MB/s)`、`prose` `1.22×`、`table` `1.23×`、`inline` `1.20×`，6/6 SHA-256 PASS）。
+
+### `45bafa4` — `fix: merge GFM rejected table headers into following setext headings (§4.10/§4.3)`
+- **改动要点**：`src/Lexer.ts` (`#blockTokens:507,518,560`) 提取 `const mergePara = lt === 'paragraph' && (clipped > 0 || (lastToken === lastParagraph && mergeAdjacentParagraphs));` 并同时用于 `lheading` 合并（保留 `!ped`、`token.type === 'heading'`、`t.lheading === p.lheading` 与 `iq.at(-2)?.tokens === lastToken!.tokens` 守卫）和段落合并，修复 GFM 失败表头接 Setext 下划线（`a | b\n--- | --- | ---\nc\n---`、`| a|b |\n| :---\nc\n---` 等）误裂为 `<p>...</p>\n<h2>...</h2>` 的缺陷；5,000 篇随机表格+Setext 差分 vs `markdown-it`：**66 修复 / 0 回归**；新增 `test/specs/new/gfm_failed_table_setext_heading.{md,html}`（8 用例，`renderExact: true`）与多预设/自定义覆盖/`O(n)` Lab 用例；仅刷新 `test/lab/oracle-hashes.json` 中 `gfm docs-0-49` 与 `breaks docs-0-49`（各 `+8 B`，严格对应 fuzz `doc #6` 合并为单个 `<h2>` 并正确解析跨行 `[...][ref2]`，与 `markdown-it` 逐字节一致）。
+- **三组硬指标（`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，全量门禁 + Oracle 6/6 + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,409 B` raw (`-3 B`) / `27,490 B` gz6 (`+3 B`, 余量 `10 B <= 27,500 B`) / `27,475 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `129.2 → 86.8 ms (10.31 MB/s, 1.49×)` / `78.6 → 75.8 ms (11.82 MB/s, 1.04×)`、`prose` `3.27×`/`2.25× (104.72/128.50 MB/s)`、`list` `1.42×`/`1.40×`、`table` `1.30×`/`1.33×`、`inline` `1.49×`/`1.39×`）；5 轮小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`30.97 → 21.99 ms (0.71×)`**，`chat-1kb` `1.29×`/`1.69×`、`comment-5kb` `1.62×`/`1.48×`、`readme-20kb` `1.22×`/`1.51×`）；7 轮 1 MB vs `38db235` **6/6 全胜**（`realistic` `68.7 → 64.9 ms (1.06×, 15.41 MB/s)`、`prose` `1.38× (80.51 MB/s)`、`list` `1.04×`、`table` `1.34×`、`blockquote-code` `1.10×`、`inline` `1.02×`，6/6 SHA-256 PASS）。
+
+---
+
 # 历史归档：CommonMark 千样本差分闭环 `#105–#112` + 上游 `#4286` 迭代栈 + 上游 5 Bug `#99–#103`
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，并随 `#111 af3c47a` 根治上游 `#4286` 递归栈溢出与 O(n²) 退化；现维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**，由回归门禁长期守护。
