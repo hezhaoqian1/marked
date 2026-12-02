@@ -2323,4 +2323,16 @@ paragraph
       assert.deepEqual(tokensA, tokensB);
     });
   });
+
+  describe('NUL character replacement (CommonMark §2.3 / issue #4252)', () => {
+    it('should replace U+0000 with U+FFFD in lex and lexInline', () => {
+      const block = Lexer.lex('a\0b\r\n\0\r`c\0d`');
+      assert.strictEqual(block[0].raw, 'a\uFFFDb\n\uFFFD\n`c\uFFFDd`');
+      assert.strictEqual(block[0].text, 'a\uFFFDb\n\uFFFD\n`c\uFFFDd`');
+
+      const inline = Lexer.lexInline('a\0b `\0`');
+      assert.strictEqual(inline[0].text, 'a\uFFFDb ');
+      assert.strictEqual(inline[1].text, '\uFFFD');
+    });
+  });
 });

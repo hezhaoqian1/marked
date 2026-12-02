@@ -4626,3 +4626,51 @@ describe('Large-doc Cut 3: exact O(n) blockPedantic.html/def, O(1) stripTaskPref
     assert.ok(dt < 120, `custom-text stripTaskPrefix took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
   });
 });
+
+describe('CommonMark §2.3 insecure NUL character replacement (#4252)', () => {
+  it('replaces U+0000 with U+FFFD across block, inline, presets, hooks, and scales linearly O(n)', () => {
+    const presets = [DEFAULT_GFM, COMMONMARK, GFM_BREAKS, PEDANTIC];
+    for (const opts of presets) {
+      const m = new Marked(opts);
+      const nl = opts === GFM_BREAKS ? '<br>' : '\n';
+      assert.strictEqual(m.parse('a\0b'), '<p>a\uFFFDb</p>\n');
+      assert.strictEqual(m.parse('\0'), '<p>\uFFFD</p>\n');
+      assert.strictEqual(m.parse('a\r\n\0\rb'), `<p>a${nl}\uFFFD${nl}b</p>\n`);
+      assert.strictEqual(m.parse('# h\0e'), '<h1>h\uFFFDe</h1>\n');
+      assert.strictEqual(m.parse('a\0b\n==='), '<h1>a\uFFFDb</h1>\n');
+      assert.strictEqual(m.parse('`\0`'), '<p><code>\uFFFD</code></p>\n');
+      assert.strictEqual(m.parse('    a\0b\n'), '<pre><code>a\uFFFDb\n</code></pre>\n');
+      assert.strictEqual(m.parse('*\0*'), '<p><em>\uFFFD</em></p>\n');
+      assert.strictEqual(m.parse('<div>\0</div>\n'), '<div>\uFFFD</div>\n');
+      assert.strictEqual(m.parse('<span>\0</span>'), '<p><span>\uFFFD</span></p>\n');
+      assert.strictEqual(m.parseInline('a\0b `\0`'), 'a\uFFFDb <code>\uFFFD</code>');
+    }
+
+    // Non-pedantic fenced code, links, reflinks, defs, autolinks, tables, and afterDef setext sentinel
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    assert.strictEqual(cm.parse('```js\0x\na\0b\n```'), '<pre><code class="language-js\uFFFDx">a\uFFFDb\n</code></pre>\n');
+    assert.strictEqual(cm.parse('[a\0b](/u\0v "t\0w")'), '<p><a href="/u%EF%BF%BDv" title="t\uFFFDw">a\uFFFDb</a></p>\n');
+    assert.strictEqual(cm.parse('[a\0b]\n\n[a\uFFFDb]: /u'), '<p><a href="/u">a\uFFFDb</a></p>\n');
+    assert.strictEqual(cm.parse('<http://a.com/\0b>'), '<p><a href="http://a.com/%EF%BF%BDb">http://a.com/\uFFFDb</a></p>\n');
+    assert.strictEqual(cm.parse('[a]: /u\n\0b\n==='), '<h1>\uFFFDb</h1>\n');
+    assert.strictEqual(cm.parse('[a]: /u\n2. b\n==='), '<h1>2. b</h1>\n');
+    assert.strictEqual(cm.parse('[a]: /u\n    b\n==='), '<h1>b</h1>\n');
+    assert.strictEqual(gfm.parse('| a\0b |\n| - |\n| c\0d |'), '<table>\n<thead>\n<tr>\n<th>a\uFFFDb</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>c\uFFFDd</td>\n</tr>\n</tbody></table>\n');
+
+    // Hook-introduced NUL is still sanitized before lexing
+    const hooked = new Marked({ hooks: { preprocess: s => s + '\0' } });
+    assert.strictEqual(hooked.parse('ok'), '<p>ok\uFFFD</p>\n');
+    assert.strictEqual(hooked.parseInline('ok'), 'ok\uFFFD');
+
+    // Linear O(n) on 100k NUL bytes
+    const nul100k = 'a\0'.repeat(50000);
+    gfm.parse(nul100k.slice(0, 200));
+    const t0 = performance.now();
+    const out = gfm.parse(nul100k);
+    const dt = performance.now() - t0;
+    assert.ok(!out.includes('\0'));
+    assert.strictEqual(out.length, 100008);
+    assert.ok(dt < 100, `100k NUL parse took ${dt.toFixed(1)}ms (expected linear < 100ms)`);
+  });
+});

@@ -53,7 +53,7 @@ const mkMap = (s: string) => {
 };
 const IS_TOK = mkMap('\\<![*_`~');
 const IS_BLK = mkMap(' \t\n`~#>_*-+0123456789<[');
-const normCr = (s: string) => s.includes('\r') ? s.replace(other.carriageReturn, '\n') : s;
+const normSrc = (s: string) => (s.includes('\r') ? s.replace(other.carriageReturn, '\n') : s).replaceAll('\0', '\uFFFD');
 const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
 const PED_CLOSE_RE = /(?:<\/(\w+))?>(?: *\n{2,}|\s*$)/g;
 const lhSep: (RegExp | undefined)[] = [];
@@ -308,14 +308,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Static Lex Inline Method
    */
   static lexInline<ParserOutput = string, RendererOutput = string>(src: string, options?: MarkedOptions<ParserOutput, RendererOutput>): Token[] {
-    return withSaved(options?.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normCr(src)));
+    return withSaved(options?.tokenizer, ['options', 'rules', 'lexer'], () => new _Lexer<ParserOutput, RendererOutput>(options).inlineTokens(normSrc(src)));
   }
 
   /**
    * Preprocessing
    */
   lex(src: string) {
-    this.blockTokens(normCr(src), this.tokens);
+    this.blockTokens(normSrc(src), this.tokens);
 
     const st = this.state, q = this.inlineQueue;
     st._s = (!this.options.hooks?.emStrongMask && isStockInlineCore(this.tokenizer)) || undefined;
