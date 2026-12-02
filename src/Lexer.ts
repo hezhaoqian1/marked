@@ -87,7 +87,22 @@ function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number,
     : +left | (+right << 1);
 }
 
+const DELIM_BOTTOM = new Int32Array(14);
+
 function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fullSrc: string): void {
+  if (delims.length === 2) {
+    const o = delims[0], c = delims[1], use = o[1];
+    if ((o[3] & 1) && (c[3] & 2) && o[0] === c[0] && use === c[1] && use <= 2) {
+      const oi = tokBase + o[5], ci = tokBase + c[5];
+      tokens.splice(oi, ci - oi + 1, {
+        type: o[0] === 126 ? 'del' : use === 2 ? 'strong' : 'em',
+        raw: fullSrc.slice(o[4], c[4] + use),
+        text: fullSrc.slice(o[4] + use, c[4]),
+        tokens: tokens.slice(oi + 1, ci),
+      } as Token);
+      return;
+    }
+  }
   const nodes = tokens.slice(tokBase), nLen = nodes.length, prev: number[] = [], next: number[] = [];
   for (let i = 0; i < nLen; i++) { prev[i] = i - 1; next[i] = i + 1; }
   next[nLen - 1] = -1;
@@ -104,7 +119,7 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     if (n >= 0) delims[n][6] = p;
     return n;
   };
-  const bottom = new Int32Array(14).fill(-1);
+  const bottom = DELIM_BOTTOM.fill(-1);
 
   while (ci >= 0) {
     const c = delims[ci];
@@ -529,9 +544,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       st.top = next[3];
       st.inBlockquote = next[4];
       if (typeof c === 'boolean') {
-        fSrc = ped ? next[0].replace(other.spaceLine, '') : next[0];
+        fSrc = fullSrc = ped ? next[0].replace(other.spaceLine, '') : next[0];
         clipped = c;
-        fullSrc = fSrc;
         nextSetext = nextBlank = pedEnd = -1;
       } else {
         fToks.push(c);
@@ -575,20 +589,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     type InlineFrame = [
       string, Token[], string, string, boolean, [string, string, string] | undefined,
       number, number, Token, ReturnType<typeof delimCache.get>,
-      boolean, boolean, boolean, boolean, number, HtmlCloserHints | null, BacktickState | null,
+      boolean, boolean, boolean, number, HtmlCloserHints | null, BacktickState | null,
     ];
     let iFrames: InlineFrame[] | undefined;
-    let fullSrc = src, maskedSrc = src, noEmailBefore = 0, lastAt = -2, resumed = false;
-    let hasHardBr = false, hasUrlCue = false, useFastText = false, hasEntity = false, trailingWsStart = 0;
+    let fullSrc = src, maskedSrc = src, noEmailBefore = 0, lastAt = -2, urlFailEnd = 0, resumed = false;
+    let fastNoBr = false, hasUrlCue = false, hasEntity = false, trailingWsStart = 0;
     let htmlHints: HtmlCloserHints | null = null, btState: BacktickState | null = null;
     try {
       for (;;) {
         if (!resumed) {
-          hasHardBr = stockInline && src.includes(ri.br === origInGfm.br ? '  \n' : '\n');
+          fastNoBr = stockInline && !src.includes(ri.br === origInGfm.br ? '  \n' : '\n');
           hasUrlCue = stockUrlGfm && URL_CUE_RE.test(src);
-          useFastText = stockInline && !hasHardBr && !hasUrlCue;
-          hasEntity = useFastText && src.includes('&#');
-          if (useFastText && !maskHook && src && !IS_TOK[src.charCodeAt(0)] && FAST_TEXT_RE.exec(src)![0].length === src.length) {
+          hasEntity = fastNoBr && src.includes('&#');
+          if (fastNoBr && !hasUrlCue && !maskHook && src && !IS_TOK[src.charCodeAt(0)] && FAST_TEXT_RE.exec(src)![0].length === src.length) {
             pushRawText(tokens, src, st.inRawBlock, hasEntity);
             src = '';
           } else {
@@ -598,7 +611,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             maskedSrc = (!useDelimStack || maskHook) && (maskHook || !stockInline || /[*_~]/.test(src)) ? this.#maskSrc(src, hm !== src) : src;
             st.linkParenPossible = src.includes(')');
             st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
-            noEmailBefore = 0;
+            noEmailBefore = urlFailEnd = 0;
             lastAt = -2;
             trailingWsStart = stockInline && !st._b && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
             htmlHints = btState = null;
@@ -607,7 +620,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const dSrc = maskHook ? maskedSrc : fullSrc;
         const tokBase = tokens.length;
         let delims: DelimNode[] | null = null;
-        const open = [0, 0, 0, 0];
+        let open: number[] | undefined;
         let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0;
         let keepPrevChar = false;
         let prevChar = '';
@@ -638,7 +651,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
 
           const firstCode = src.charCodeAt(0);
-          if (!stockInline || IS_TOK[firstCode] || (hasHardBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
+          if (!stockInline || IS_TOK[firstCode] || (!fastNoBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
             if (st._h) st._h[2] = src;
             // escape, tag, link
             if (token = t.escape(src)
@@ -668,10 +681,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 if (idx) list[idx - 1][7] = idx;
                 list.push([firstCode, n, n, flags, pos, tokens.length - tokBase, idx - 1, -1]);
                 if (stockUrlGfm && hasUrlCue) {
-                  const os = firstCode === 42 ? 0 : firstCode === 95 ? 1 : 1 + n;
-                  if (open[os] && canCloseUrl(flags, firstCode, n, list[idx - 1])) {
-                    if (!(open[os] = Math.max(0, open[os] - n))) openMask &= ~(1 << os);
-                  } else if (flags & 1) { open[os] += n; openMask |= 1 << os; }
+                  const op = open ??= [0, 0, 0, 0], os = firstCode === 42 ? 0 : firstCode === 95 ? 1 : 1 + n;
+                  if (op[os] && canCloseUrl(flags, firstCode, n, list[idx - 1])) {
+                    if (!(op[os] = Math.max(0, op[os] - n))) openMask &= ~(1 << os);
+                  } else if (flags & 1) { op[os] += n; openMask |= 1 << os; }
                 }
                 tokens.push({ type: 'delim', raw: run, text: run, escaped: st.inRawBlock } as unknown as Tokens.Text);
                 src = src.slice(n);
@@ -693,7 +706,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                   (iFrames ??= []).push([
                     src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
                     noEmailBefore, lastAt, token, delimCache.get(this),
-                    hasHardBr, hasUrlCue, useFastText, hasEntity, trailingWsStart, htmlHints, btState,
+                    fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
                   ]);
                   src = sub[0];
                   tokens = sub[1];
@@ -731,7 +744,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                       let n = 1;
                       while (src.charCodeAt(i + n) === c && dSrc.charCodeAt(pos + i + n) === c) n++;
                       const os = c === 42 ? 0 : c === 95 ? 1 : 1 + n;
-                      if (open[os] && canCloseUrl(classifyDelimRun(fullSrc, pos + i, n, c, hasDel), c, n, delims!.at(-1))) {
+                      if (open![os] && canCloseUrl(classifyDelimRun(fullSrc, pos + i, n, c, hasDel), c, n, delims!.at(-1))) {
                         urlSrc = src.slice(0, i);
                         clipBit = 1 << os;
                         break;
@@ -763,8 +776,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
 
           // text
-          let raw: string;
-          const clipSrc = !useFastText && !stockInline ? this.#clipExt(src, ext?.startInline) : src;
+          let raw = '';
+          const clipSrc = !stockInline ? this.#clipExt(src, ext?.startInline) : src;
           const emE = st._e && (stockInline || clipSrc.length >= st._e) ? st._e : 0;
           if (emE) {
             raw = src.slice(0, emE);
@@ -773,8 +786,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           } else if (stockInline && pos >= trailingWsStart) {
             pushRawText(tokens, src, st.inRawBlock);
             break;
-          } else if (useFastText) {
-            raw = FAST_TEXT_RE.exec(src)![0];
+          } else if (fastNoBr && (!hasUrlCue || (pos >= urlFailEnd
+            && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos >= lastAt)
+            && (!URL_CUE_RE.test(raw = FAST_TEXT_RE.exec(src)![0]) || ((urlFailEnd = pos + raw.length), false))))) {
+            if (!hasUrlCue) raw = FAST_TEXT_RE.exec(src)![0];
             pushRawText(tokens, raw, st.inRawBlock, hasEntity);
           } else if (token = t.inlineText(clipSrc)) {
             raw = token.raw;
@@ -797,7 +812,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         [
           src, tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
           noEmailBefore, lastAt, tok, dc,
-          hasHardBr, hasUrlCue, useFastText, hasEntity, trailingWsStart, htmlHints, btState,
+          fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
         ] = iFrames.pop()!;
         tokens.push(tok);
         setDelimCache(this, dc);

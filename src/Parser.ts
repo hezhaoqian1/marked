@@ -7,10 +7,8 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 
 const ORIG_R = snapProto(_Renderer.prototype);
 const ORIG_T = snapProto(_TextRenderer.prototype);
-const BUILTIN_INLINE_TYPES = new Set([...Object.keys(ORIG_T), 'escape']);
-BUILTIN_INLINE_TYPES.delete('constructor');
-const BUILTIN_BLOCK_TYPES = new Set(Object.keys(ORIG_R).filter(k =>
-  k !== 'constructor' && k !== 'listitem' && k !== 'tablerow' && k !== 'tablecell' && (k === 'html' || k === 'checkbox' || k === 'text' || !BUILTIN_INLINE_TYPES.has(k))));
+const BUILTIN_INLINE_TYPES = new Set('strong,em,codespan,del,html,text,link,image,br,checkbox,escape'.split(','));
+const BUILTIN_BLOCK_TYPES = new Set('space,code,blockquote,html,def,heading,hr,list,checkbox,paragraph,table,text'.split(','));
 
 function parseTokens<P, R>(
   parser: _Parser<P, R>,
@@ -24,9 +22,10 @@ function parseTokens<P, R>(
   if (!rendererExt && tokens.length === 1 && tokens[0].type === 'text') {
     return ('' + renderer.text(tokens[0] as Tokens.Text)) as P;
   }
-  const stockP = builtins === BUILTIN_BLOCK_TYPES ? parser.parse === origParse : parser.parseInline === origParseInline;
+  const isIn = builtins === BUILTIN_INLINE_TYPES;
+  const stockP = isIn ? parser.parseInline === origParseInline : parser.parse === origParse;
   const stockR = stockP && renderer === pr;
-  const stockT = stockP && builtins === BUILTIN_INLINE_TYPES && (renderer as _TextRenderer<R>).parser === parser;
+  const stockT = stockP && isIn && (renderer as _TextRenderer<R>).parser === parser;
   let out = '';
   let cur = tokens, idx = 0, frameStart = -1;
   let stack: ([Token[], number, number] | string)[] | undefined;

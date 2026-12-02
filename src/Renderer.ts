@@ -47,16 +47,17 @@ function imageTextTokens(tokens: Token[], mode = 0): Token[] {
     }
     const res = copy || cur;
     if (!stack?.length) return res;
-    const [pCur, pi, pMode, pCopy, pText] = stack.pop()!;
-    const pTok = pCur[pi], pCh = (pTok as Tokens.Generic).tokens;
-    cur = pCur;
-    i = pi + 1;
-    mode = pMode;
-    copy = pCopy;
-    if (pText !== (pTok as Tokens.Text).text || res !== pCh) {
-      copy ??= cur.slice(0, pi);
-      copy.push({ ...pTok, ...(pText !== (pTok as Tokens.Text).text ? { text: pText } : {}), ...(res !== pCh ? { tokens: res } : {}) });
+    let pText: string | undefined;
+    [cur, i, mode, copy, pText] = stack.pop()!;
+    const pTok = cur[i], pCh = (pTok as Tokens.Generic).tokens, oText = (pTok as Tokens.Text).text;
+    if (pText !== oText || res !== pCh) {
+      copy ??= cur.slice(0, i);
+      const next = { ...pTok } as Tokens.Generic;
+      if (pText !== oText) next.text = pText;
+      if (res !== pCh) next.tokens = res;
+      copy.push(next);
     } else copy?.push(pTok);
+    i++;
   }
 }
 

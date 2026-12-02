@@ -91,7 +91,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       else stack.push([ts, 0]);
     };
     while (stack.length) {
-      const top = stack[stack.length - 1];
+      const top = stack.at(-1)!;
       if (top[1] >= top[0].length) {
         stack.pop();
         continue;
@@ -108,11 +108,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       } else if (t.tokens) {
         walk(t.tokens);
       }
-      for (let i = base, j = stack.length - 1; i < j; i++, j--) {
-        const tmp = stack[i];
-        stack[i] = stack[j];
-        stack[j] = tmp;
-      }
+      for (let i = base, j = stack.length - 1; i < j; i++, j--) [stack[i], stack[j]] = [stack[j], stack[i]];
     }
     return values;
   }
@@ -132,7 +128,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     for (const pack of args) {
       const d = this.defaults;
       // copy options to new object and keep async if set earlier
-      const opts = { ...pack, async: d.async || pack.async || false } as MarkedOptions<ParserOutput, RendererOutput>;
+      const opts = { ...pack, async: !!(d.async || pack.async) } as MarkedOptions<ParserOutput, RendererOutput>;
 
       // ==-- Parse "addon" extensions --== //
       if (pack.extensions) {
@@ -175,14 +171,11 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         applyOverrides(h as unknown as Record<string, unknown>, pack.hooks as Record<string, unknown>, 'hook', ['options', 'block'], (prop, fn, prev) => {
           const isPT = _Hooks.passThroughHooks.has(prop);
           return (...a: unknown[]) => {
+            const done = (r: unknown) => isPT ? prev.call(h, r) : (r === false ? prev.apply(h, a) : r);
             if (h.options.async && (!isPT || _Hooks.passThroughHooksRespectAsync.has(prop))) {
-              return (async() => {
-                const r = await fn.apply(h, a);
-                return isPT ? prev.call(h, r) : (r === false ? prev.apply(h, a) : r);
-              })();
+              return (async() => done(await fn.apply(h, a)))();
             }
-            const r = fn.apply(h, a);
-            return isPT ? prev.call(h, r) : (r === false ? prev.apply(h, a) : r);
+            return done(fn.apply(h, a));
           };
         });
       }
@@ -231,16 +224,17 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       const opt = { ...this.defaults, ...options };
       const silent = !!opt.silent;
       const isAsync = !!opt.async;
+      const err = (e: unknown) => this.#onError(e as Error, silent, isAsync);
 
       // throw error if an extension set async to true but parse was called with async: false
       if (this.defaults.async === true && opt.async === false) {
-        return this.#onError(new Error('marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise.'), silent, isAsync);
+        return err(new Error('marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise.'));
       }
 
       // throw error in case of non string input
       if (typeof src !== 'string') {
-        return this.#onError(new Error('marked(): input parameter is '
-          + (src == null ? 'undefined or null' : 'of type ' + Object.prototype.toString.call(src) + ', string expected')), silent, isAsync);
+        return err(new Error('marked(): input parameter is '
+          + (src == null ? 'undefined or null' : 'of type ' + {}.toString.call(src) + ', string expected')));
       }
 
       const h = opt.hooks;
@@ -257,7 +251,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
           if (opt.walkTokens) await Promise.all(this.walkTokens(tokens, opt.walkTokens));
           const html = await (h ? await h.provideParser(blockType) : defParse)(tokens, opt);
           return h ? h.postprocess(html) : html;
-        })().catch((e: Error) => this.#onError(e, silent, true));
+        })().catch(err);
       }
 
       try {
@@ -268,7 +262,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         const html = (h ? h.provideParser(blockType) : defParse)(tokens, opt);
         return h ? h.postprocess(html) : html;
       } catch(e) {
-        return this.#onError(e as Error, silent, false);
+        return err(e);
       }
     };
 

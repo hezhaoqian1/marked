@@ -4500,3 +4500,40 @@ describe('Audit remediation #7: iterative alternating blockquote-list lazy conti
     }
   });
 });
+
+describe('Large-doc Cut 1: URL_CUE_RE fast text & zero-alloc 2-delim processDelims', () => {
+  it('preserves GFM autolinks, entities, underscore emails, and 2-delim/multi-delim isolation', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    // Paragraph with link https:// + numeric entity (must decode entity on URL_CUE_RE fast text path)
+    assert.strictEqual(
+      gfm.parse('Note &#8212; see [spec](https://example.com/a "t") &amp; *fast* **path**.'),
+      '<p>Note — see <a href="https://example.com/a" title="t">spec</a> &amp; <em>fast</em> <strong>path</strong>.</p>\n',
+    );
+    // Email with underscore after text must still autolink (lastAt > pos skips FAST_TEXT_RE)
+    assert.strictEqual(
+      gfm.parse('hello foo_bar@baz.com world'),
+      '<p>hello <a href="mailto:foo_bar@baz.com">foo_bar@baz.com</a> world</p>\n',
+    );
+    // Email followed by link + entity + underscore/protocol/www URL boundaries
+    assert.strictEqual(
+      gfm.parse('a@b.com &#8212; [x](https://y.z) foo_http://a.com a_bwww.a.com foo_www.a.com [x](y)www.a.com `a`www.a.com HTTP://a.b myhttp://a.b foomailto:a@b.com ````http://a.com'),
+      '<p><a href="mailto:a@b.com">a@b.com</a> — <a href="https://y.z">x</a> foo_<a href="http://a.com">http://a.com</a> a_bwww.a.com foo_<a href="http://www.a.com">www.a.com</a> <a href="y">x</a><a href="http://www.a.com">www.a.com</a> <code>a</code><a href="http://www.a.com">www.a.com</a> <a href="HTTP://a.b">HTTP://a.b</a> myhttp://a.b foomailto:<a href="mailto:a@b.com">a@b.com</a> ````<a href="http://a.com">http://a.com</a></p>\n',
+    );
+    // Monotonic nextCue cursor must stay strictly O(n) on repeated URL cues
+    for (const [label, md] of [
+      ['a mailto:', 'a mailto:'.repeat(8000)],
+      ['a http:// ', 'a http:// '.repeat(8000)],
+      ['awww.', 'awww.'.repeat(8000)],
+    ]) {
+      const t0 = performance.now();
+      gfm.parse(md);
+      const dt = performance.now() - t0;
+      assert.ok(dt < 100, `${label} took ${dt.toFixed(1)}ms (expected linear < 100ms)`);
+    }
+    // 2-delim fast path & DELIM_BOTTOM reuse across consecutive paragraphs
+    assert.strictEqual(
+      gfm.parse('*a*\n\n**b**\n\n~~c~~\n\n~d~\n\na **e** f\n\n***g***\n\n*unmatched'),
+      '<p><em>a</em></p>\n<p><strong>b</strong></p>\n<p><del>c</del></p>\n<p><del>d</del></p>\n<p>a <strong>e</strong> f</p>\n<p><em><strong>g</strong></em></p>\n<p>*unmatched</p>\n',
+    );
+  });
+});

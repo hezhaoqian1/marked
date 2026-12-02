@@ -112,10 +112,8 @@ export function rtrim(str: string, c = ' \t\n') {
 export function trimTrailingBlankLines(str: string, keep = 1): string {
   let end = str.length, blanks = 0;
   for (;;) {
-    if (end > 0) {
-      const c = str.charCodeAt(end - 1);
-      if (c !== 10 && c !== 32 && c !== 9) break;
-    }
+    const c = str.charCodeAt(end - 1);
+    if (end && c !== 10 && c !== 32 && c !== 9) break;
     const nl = end > 0 ? str.lastIndexOf('\n', end - 1) : -1;
     if (rtrim(str.slice(nl + 1, end), ' \t')) break;
     blanks++;
