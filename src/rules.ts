@@ -150,7 +150,8 @@ const createLheading = (tablePat: string, tableVal: string) => applyBlockInterru
   tablePat, tableVal,
 );
 const _paragraph = /^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/;
-const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
+// CommonMark §4.7: a link label can have at most 999 characters inside the brackets.
+const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^\[\]\\\n]|\n(?![ \t]*\n)){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
 const _title = /"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\)/;
 const list = /^( {0,3}(?:[*+-]|\d{1,9}[.)]))([ \t][^\n]*?)?(?:\n|$)/;
 const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
@@ -360,7 +361,7 @@ for (let i = 0; i < 3; i++) {
 // `_boundedBlockLabel` limits the label itself to 999 items, which is every
 // label CommonMark allows: "A link label can have at most 999 characters
 // inside the square brackets."
-const _boundedBlockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
+const _boundedBlockLabel = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
 const _boundedInlineLabel = edit(
   /(?:[^\[\]\\]*(?:\[(?:J|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S])){0,999}?[^\[\]\\]*?/,
   'J', _inlineLabelBrackets,

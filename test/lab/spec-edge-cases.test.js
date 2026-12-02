@@ -4783,3 +4783,78 @@ describe('CommonMark §4.8: paragraph stops before whitespace-only blank lines a
     assert.strictEqual(mExt.parse('a\n@ext\n'), '<p>a</p>\n<EXT>\n');
   });
 });
+
+describe('CommonMark §4.7: 999-character link label limit', () => {
+  it('enforces the 999-char boundary across defs, reflinks, images, escapes, and #maskSrc in linear time', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const cm = new Marked(COMMONMARK);
+
+    const cases = [
+      ['def-999-ascii', '[' + 'a'.repeat(999) + ']\n\n[' + 'a'.repeat(999) + ']: /u', true],
+      ['def-1000-ascii', '[' + 'a'.repeat(1000) + ']\n\n[' + 'a'.repeat(1000) + ']: /u', false],
+      ['def-499-esc+1', '[' + '\\a'.repeat(499) + 'a]\n\n[' + '\\a'.repeat(499) + 'a]: /u', true],
+      ['def-500-esc', '[' + '\\a'.repeat(500) + ']\n\n[' + '\\a'.repeat(500) + ']: /u', false],
+      ['def-499-escRB+1', '[' + '\\]'.repeat(499) + 'a]\n\n[' + '\\]'.repeat(499) + 'a]: /u', true],
+      ['def-500-escRB', '[' + '\\]'.repeat(500) + ']\n\n[' + '\\]'.repeat(500) + ']: /u', false],
+      ['def-997a+2bs', '[' + 'a'.repeat(997) + '\\\\]\n\n[' + 'a'.repeat(997) + '\\\\]: /u', true],
+      ['def-998a+2bs', '[' + 'a'.repeat(998) + '\\\\]\n\n[' + 'a'.repeat(998) + '\\\\]: /u', false],
+      ['def-998-sp+a', '[a]\n\n[' + ' '.repeat(998) + 'a]: /u', true],
+      ['def-999-sp+a', '[a]\n\n[' + ' '.repeat(999) + 'a]: /u', false],
+      ['def-multiline-999', '[' + 'a'.repeat(500) + '\n' + 'a'.repeat(498) + ']\n\n[' + 'a'.repeat(500) + '\n' + 'a'.repeat(498) + ']: /u', true],
+      ['def-multiline-1000', '[' + 'a'.repeat(500) + '\n' + 'a'.repeat(499) + ']\n\n[' + 'a'.repeat(500) + '\n' + 'a'.repeat(499) + ']: /u', false],
+      ['ref-full-1000sp', '[x][' + ' '.repeat(999) + 'a]\n\n[a]: /u', false],
+      ['ref-full-998sp', '[x][' + ' '.repeat(998) + 'a]\n\n[a]: /u', true],
+      ['ref-col-1000sp', '[' + ' '.repeat(999) + 'a][]\n\n[a]: /u', false],
+      ['ref-col-998sp', '[' + ' '.repeat(998) + 'a][]\n\n[a]: /u', true],
+      ['ref-short-1000sp', '[' + ' '.repeat(999) + 'a]\n\n[a]: /u', false],
+      ['ref-short-998sp', '[' + ' '.repeat(998) + 'a]\n\n[a]: /u', true],
+      ['ref-text-2000-ok', '[' + 'x'.repeat(2000) + '][a]\n\n[a]: /u', true],
+      ['image-1000-def', '![' + 'a'.repeat(1000) + ']\n\n[' + 'a'.repeat(1000) + ']: /i', false],
+      ['image-999-def', '![' + 'a'.repeat(999) + ']\n\n[' + 'a'.repeat(999) + ']: /i', true],
+      ['def-in-list-1000', '- [' + 'a'.repeat(1000) + ']: /u\n\n[' + 'a'.repeat(1000) + ']', false],
+    ];
+    for (const [label, md, wantLink] of cases) {
+      const hGfm = gfm.parse(md), hCm = cm.parse(md);
+      assert.strictEqual(hGfm, hCm, `${label}: GFM/CM mismatch`);
+      assert.strictEqual(/<(?:a|img) /.test(hGfm), wantLink, `${label}: expected link=${wantLink}`);
+    }
+
+    // Over-limit second bracket is not a valid link label, so shortcut fallback resolves [x]
+    assert.strictEqual(
+      cm.parse('[x][' + 'a'.repeat(1000) + ']\n\n[x]: /other\n[a]: /u'),
+      '<p><a href="/other">x</a>[' + 'a'.repeat(1000) + ']</p>\n',
+    );
+    assert.strictEqual(
+      cm.parse('[x][' + 'a'.repeat(999) + ']\n\n[x]: /other'),
+      '<p>[x][' + 'a'.repeat(999) + ']</p>\n',
+    );
+    assert.strictEqual(
+      cm.parse('[`x`][' + 'a'.repeat(1000) + ']\n\n[`x`]: /other'),
+      '<p><a href="/other"><code>x</code></a>[' + 'a'.repeat(1000) + ']</p>\n',
+    );
+
+    // #maskSrc parity with inline extension on 999-atom / 1000-char escaped label
+    const mExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{ name: 'noop', level: 'inline', tokenizer() { return undefined; }, renderer() { return ''; } }],
+    });
+    const s1000 = '*[\\a' + ' '.repeat(997) + 'a]*\n\n[\\a a]: /u';
+    assert.strictEqual(mExt.parse(s1000), gfm.parse(s1000));
+    assert.ok(mExt.parse(s1000).startsWith('<p><em>[\\a'));
+
+    // Linear O(n) scaling on adversarial 1000-char def / escaped-bracket / unclosed-bracket inputs
+    for (const [label, md, maxMs, inst] of [
+      ['def-1000-rep', ('[' + 'a'.repeat(1000) + ']: /u\n\n').repeat(200), 100, gfm],
+      ['ref-escRB-rep', ('[x][' + '\\]'.repeat(500) + '] ').repeat(200) + '\n\n[x]: /other', 150, gfm],
+      ['ref-bs-rep', ('[' + '\\'.repeat(499) + '] ').repeat(200) + '\n\n[x]: /other', 150, gfm],
+      ['unclosed-bracket-a', '[a'.repeat(25000) + '\n\n[a]: /u', 80, mExt],
+      ['unclosed-bracket-escRB', '[\\]'.repeat(15000) + '\n\n[a]: /u', 80, mExt],
+    ]) {
+      inst.parse(md.slice(0, 200));
+      const t0 = performance.now();
+      inst.parse(md);
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${label} took ${dt.toFixed(1)}ms (expected linear < ${maxMs}ms)`);
+    }
+  });
+});
