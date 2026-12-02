@@ -504,6 +504,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
         }
 
+        const mergePara = lt === 'paragraph' && (clipped > 0 || (lastToken === lastParagraph && mergeAdjacentParagraphs));
+
         // table (gfm), lheading
         if (token = t.table(fSrc)
             || ((!stockLheading || hasLh(pos, rb.lheading))
@@ -513,7 +515,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             token.text = iq.at(-1)!.src = token.text.slice(1).trim();
           }
           fSrc = fSrc.slice(token.raw.length);
-          if (!ped && clipped && lt === 'paragraph' && token.type === 'heading'
+          if (!ped && mergePara && token.type === 'heading'
               && t.lheading === p.lheading && iq.at(-2)?.tokens === lastToken!.tokens) {
             lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
             Object.assign(lastToken!, { type: 'heading', depth: token.depth, text: iq.at(-1)!.src = lastToken!.text.trim() });
@@ -555,7 +557,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // A table-shaped header rejected by the table tokenizer is still
           // paragraph continuation, not a new block. Keep custom paragraph
           // tokenizers' choice to emit separate paragraphs unchanged.
-          if ((clipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lt === 'paragraph') {
+          if (mergePara) {
             lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
             lastParagraph = lastToken;
           } else {

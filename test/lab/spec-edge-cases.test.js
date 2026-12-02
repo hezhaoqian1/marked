@@ -5216,3 +5216,83 @@ describe('CommonMark §2.2: expanded tabs before list markers in blockquotes', (
     );
   });
 });
+
+describe('GFM §4.10/§4.3: failed table followed by setext heading merges into single heading', () => {
+  it('merges rejected table headers with subsequent setext headings across presets while preserving pedantic, blank lines, and custom overrides', () => {
+    const gfm = new Marked({ gfm: true, breaks: false, pedantic: false });
+    const brk = new Marked({ gfm: true, breaks: true, pedantic: false });
+    const cm = new Marked({ gfm: false, breaks: false, pedantic: false });
+    const ped = new Marked({ gfm: false, breaks: false, pedantic: true });
+
+    const cases = [
+      ['pipe-mismatch-c', 'a | b\n--- | --- | ---\nc\n---', '<h2>a | b\n--- | --- | ---\nc</h2>\n'],
+      ['pipe-mismatch-direct', 'a | b\n--- | --- | ---\n---', '<h2>a | b\n--- | --- | ---</h2>\n'],
+      ['leading-pipe-c', '| a|b |\n| :---\nc\n---', '<h2>| a|b |\n| :---\nc</h2>\n'],
+      ['leading-pipe-direct', '| a|b |\n| :---\n---', '<h2>| a|b |\n| :---</h2>\n'],
+      ['para-before-mismatch', 'a\n--- | --- | ---\n---', '<h2>a\n--- | --- | ---</h2>\n'],
+      ['bq-mismatch-c', '> a | b\n> --- | --- | ---\n> c\n> ---', '<blockquote>\n<h2>a | b\n--- | --- | ---\nc</h2>\n</blockquote>\n'],
+      ['blank-separates', 'a | b\n--- | --- | ---\n\nc\n---', '<p>a | b\n--- | --- | ---</p>\n<h2>c</h2>\n'],
+    ];
+    for (const [name, md, want] of cases) {
+      assert.strictEqual(gfm.parse(md), want, `${name} (gfm)`);
+      assert.strictEqual(cm.parse(md), want, `${name} (cm)`);
+      assert.strictEqual(brk.parse(md), want.replace(/\n(?!<|$)/g, '<br>'), `${name} (breaks)`);
+    }
+
+    // Valid GFM table + HR remains table + HR
+    assert.strictEqual(
+      gfm.parse('a | b\n--- | ---\nc\n---'),
+      '<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>c</td>\n<td></td>\n</tr>\n</tbody></table>\n<hr>\n',
+    );
+
+    // Pedantic mode does not merge multi-line paragraphs into setext headings
+    assert.strictEqual(
+      ped.parse('a | b\n--- | --- | ---\nc\n---'),
+      '<p>a | b</p>\n<p>--- | --- | ---</p>\n<h2>c</h2>\n',
+    );
+
+    // Custom tokenizer.lheading override keeps its own separate heading token
+    let customLhCalls = 0;
+    const mCustomLh = new Marked({
+      gfm: true,
+      tokenizer: {
+        lheading(src) {
+          customLhCalls++;
+          return this.lexer.tokenizer.rules.block.lheading.test(src)
+            ? { type: 'heading', raw: src, depth: 2, text: 'CUSTOM', tokens: [{ type: 'text', raw: 'CUSTOM', text: 'CUSTOM' }] }
+            : false;
+        },
+      },
+    });
+    assert.strictEqual(
+      mCustomLh.parse('a | b\n--- | --- | ---\nc\n---'),
+      '<p>a | b\n--- | --- | ---</p>\n<h2>CUSTOM</h2>\n',
+    );
+    assert.ok(customLhCalls > 0);
+
+    // Custom tokenizer.paragraph override is not merged into setext headings
+    const mCustomPara = new Marked({
+      gfm: true,
+      tokenizer: {
+        paragraph(src) {
+          const cap = this.rules.block.paragraph.exec(src);
+          if (cap) return { type: 'paragraph', raw: cap[0], text: cap[1], tokens: this.lexer.inline(cap[1]) };
+          return false;
+        },
+      },
+    });
+    assert.strictEqual(
+      mCustomPara.parse('a | b\n--- | --- | ---\nc\n---'),
+      '<p>a | b\n--- | --- | ---</p>\n<h2>c</h2>\n',
+    );
+
+    // O(n) scaling guard on repeated rejected table lines before setext heading
+    const adv = 'a | b\n--- | --- | ---\n'.repeat(1000) + 'c\n---';
+    gfm.parse(adv.slice(0, 120));
+    const t0 = performance.now();
+    const out = gfm.parse(adv);
+    const dt = performance.now() - t0;
+    assert.ok(out.startsWith('<h2>a | b\n') && out.endsWith('\nc</h2>\n'), 'merges entire rejected-table run into one h2');
+    assert.ok(dt < 120, `rejected-table setext adversarial took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
+  });
+});
