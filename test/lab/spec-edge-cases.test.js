@@ -4674,3 +4674,74 @@ describe('CommonMark §2.3 insecure NUL character replacement (#4252)', () => {
     assert.ok(dt < 100, `100k NUL parse took ${dt.toFixed(1)}ms (expected linear < 100ms)`);
   });
 });
+
+describe('Retrospective Audit #4 remediation: pedHtml Branch 3 O(n) & no-mutation, delim token, task queue & listTaskCheckbox', () => {
+  it('fixes all 4 audit findings (P1-1..P2-4) with exact parity and linear O(n) scaling', () => {
+    const ped = new Marked(PEDANTIC);
+
+    // P1-1: pedHtml Branch 3 parity (inline tag skip, Branch 2 after failed Branch 3, quoted '<', tight-list Type 7, frozen rules)
+    assert.strictEqual(ped.parse('<a b\n\n<div >\n\n'), '<p>&lt;a b</p>\n<div >');
+    assert.strictEqual(ped.parse('<div a\n\n<section>x\n\n</section>\n\n'), '<p>&lt;div a</p>\n<section>x\n\n</section>');
+    assert.strictEqual(ped.parse('<div a="foo\n\n<div >\n\n"'), '<p>&lt;div a=&quot;foo</p>\n<div ><p>&quot;</p>\n');
+    assert.strictEqual(ped.parse('<div=1\n\n<div >\n\n'), '<p>&lt;div=1</p>\n<div >');
+    assert.strictEqual(ped.parse('- text\n<custom>\n\n<custom>\n\n'), '<ul>\n<li>text\n<custom></li>\n</ul>\n<custom>');
+
+    // Frozen block rules object must not throw TypeError on Branch 3
+    const lxFrozen = new Lexer(PEDANTIC);
+    lxFrozen.tokenizer.rules = { ...lxFrozen.tokenizer.rules, block: Object.freeze({ ...Lexer.rules.block.pedantic }) };
+    assert.strictEqual(ped.parser(lxFrozen.lex('<div a="1">')), '<div a="1">');
+
+    // P1-1: O(n) scaling on all Branch 3 residual bypasses (trailing '>', quotes, mixed quotes)
+    for (const [label, md, maxMs] of [
+      ['ped-html-b3-p', '<div a\n\n'.repeat(8000) + '<p>ok</p>', 150],
+      ['ped-html-b3-hr-q', '<div a\n---\n'.repeat(4000) + '"\n>', 150],
+      ['ped-html-b3-h-gt', '<div a\n# h\n'.repeat(4000) + 'a>b\n>', 150],
+      ['ped-html-b3-dquote', '<div "\n\n'.repeat(5000) + '"\n>', 100],
+      ['ped-html-b3-squote', "<div '\n\n".repeat(5000) + "'\n>", 100],
+      ['ped-html-b3-mixed-q', '<div "\n\n<div \'\n\n'.repeat(2500) + '"\'\n>', 100],
+    ]) {
+      ped.parse(md.slice(0, 200));
+      const t0 = performance.now();
+      ped.parse(md);
+      const dt = performance.now() - t0;
+      assert.ok(dt < maxMs, `${label} took ${dt.toFixed(1)}ms (expected linear < ${maxMs}ms)`);
+    }
+
+    // P1-2: custom inline extension named 'delim' must not be rewritten to 'text'
+    const mDelim = new Marked(DEFAULT_GFM);
+    mDelim.use({
+      extensions: [{ name: 'delim', level: 'inline', renderer(t) { return `<D>${t.text}</D>`; } }],
+      tokenizer: { inlineText(src) { return { type: 'delim', raw: src, text: src }; } },
+    });
+    assert.strictEqual(mDelim.parse('hello'), '<p><D>hello</D></p>\n');
+
+    // P2-3: custom tokenizer.text queuing extra inline() still strips task prefix while staying O(n) on alternating task/non-task lists
+    const mExtra = new Marked({ ...DEFAULT_GFM, tokenizer: { text() { this.lexer.inline('extra'); return false; } } });
+    assert.strictEqual(mExtra.parse('- [x] hello'), '<ul>\n<li><input checked="" disabled="" type="checkbox"> hello</li>\n</ul>\n');
+    const altTask = new Marked({
+      ...DEFAULT_GFM,
+      tokenizer: {
+        text(src) {
+          const m = /^[^\n]+/.exec(src);
+          return m ? { type: 'text', raw: m[0], text: m[0], tokens: [] } : false;
+        },
+      },
+    });
+    const altMd = '- [x] a\n  # h\n- b\n  # h\n'.repeat(2000);
+    altTask.parse(altMd.slice(0, 200));
+    const t0 = performance.now();
+    const altHtml = altTask.parse(altMd);
+    const dt = performance.now() - t0;
+    assert.ok(altHtml.includes('type="checkbox"'));
+    assert.ok(dt < 120, `alternating custom-text stripTaskPrefix took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
+
+    // P2-4: custom rules.other.listTaskCheckbox is honored
+    const lxCb = new Lexer(DEFAULT_GFM);
+    lxCb.tokenizer.rules = {
+      ...lxCb.tokenizer.rules,
+      other: { ...lxCb.tokenizer.rules.other, listIsTask: /^\[ok\] /, listReplaceTask: /^\[ok\] /, listTaskCheckbox: /\[ok\]/ },
+    };
+    const cbToks = lxCb.lex('- [ok] done');
+    assert.deepStrictEqual(cbToks[0].items[0].tokens[0], { type: 'checkbox', raw: '[ok] ', checked: true });
+  });
+});

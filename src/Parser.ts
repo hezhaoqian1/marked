@@ -7,14 +7,15 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 
 const ORIG_R = snapProto(_Renderer.prototype);
 const ORIG_T = snapProto(_TextRenderer.prototype);
-const BUILTIN_INLINE_TYPES = new Set('strong,em,codespan,del,html,text,link,image,br,checkbox,escape'.split(','));
-const BUILTIN_BLOCK_TYPES = new Set('space,code,blockquote,html,def,heading,hr,list,checkbox,paragraph,table,text'.split(','));
+const isBuiltin = (type: string, isIn: boolean) => isIn
+  ? type === 'escape' || (type !== 'constructor' && type in ORIG_T)
+  : type in ORIG_R && (type === 'html' || type === 'checkbox' || type === 'text' || !(type in ORIG_T || type === 'listitem' || type === 'tablerow' || type === 'tablecell'));
 
 function parseTokens<P, R>(
   parser: _Parser<P, R>,
   tokens: Token[],
   renderer: _Renderer<P, R> | _TextRenderer<R>,
-  builtins: Set<string>,
+  isIn: boolean,
 ): P {
   const pr = parser.renderer;
   pr.parser = parser;
@@ -22,7 +23,6 @@ function parseTokens<P, R>(
   if (!rendererExt && tokens.length === 1 && tokens[0].type === 'text') {
     return ('' + renderer.text(tokens[0] as Tokens.Text)) as P;
   }
-  const isIn = builtins === BUILTIN_INLINE_TYPES;
   const stockP = isIn ? parser.parseInline === origParseInline : parser.parse === origParse;
   const stockR = stockP && renderer === pr;
   const stockT = stockP && isIn && (renderer as _TextRenderer<R>).parser === parser;
@@ -37,7 +37,7 @@ function parseTokens<P, R>(
       // Run any renderer extensions
       if (rendererExt && Object.hasOwn(rendererExt, type) && rendererExt[type]) {
         const ret = rendererExt[type].call({ parser }, token as Tokens.Generic);
-        if (ret !== false || !builtins.has(type)) {
+        if (ret !== false || !isBuiltin(type, isIn)) {
           out += ret === false ? '' : ret ?? '';
           continue;
         }
@@ -45,7 +45,7 @@ function parseTokens<P, R>(
 
       if (type === 'text' || (isIn && type === 'escape')) {
         out += renderer.text(token as Tokens.Text);
-      } else if (builtins.has(type)) {
+      } else if (isBuiltin(type, isIn)) {
         const isWrap = type === 'em' || type === 'strong' || type === 'del';
         if (stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type]) {
           if (type === 'list' && pr.listitem === ORIG_R.listitem) {
@@ -139,14 +139,14 @@ export class _Parser<ParserOutput = string, RendererOutput = string> {
    * Parse Loop
    */
   parse(tokens: Token[]): ParserOutput {
-    return parseTokens(this, tokens, this.renderer, BUILTIN_BLOCK_TYPES);
+    return parseTokens(this, tokens, this.renderer, false);
   }
 
   /**
    * Parse Inline Tokens
    */
   parseInline(tokens: Token[], renderer: _Renderer<ParserOutput, RendererOutput> | _TextRenderer<RendererOutput> = this.renderer): ParserOutput {
-    return parseTokens(this, tokens, renderer, BUILTIN_INLINE_TYPES);
+    return parseTokens(this, tokens, renderer, true);
   }
 }
 

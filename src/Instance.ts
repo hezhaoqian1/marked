@@ -128,7 +128,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     for (const pack of args) {
       const d = this.defaults;
       // copy options to new object and keep async if set earlier
-      const opts = { ...pack, async: !!(d.async || pack.async) } as MarkedOptions<ParserOutput, RendererOutput>;
+      const opts = { ...d, ...pack, async: !!(d.async || pack.async) } as MarkedOptions<ParserOutput, RendererOutput>;
 
       // ==-- Parse "addon" extensions --== //
       if (pack.extensions) {
@@ -191,7 +191,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         };
       }
 
-      this.defaults = { ...d, ...opts };
+      this.defaults = opts;
     }
 
     return this;

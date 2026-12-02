@@ -128,11 +128,11 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
 
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
     if (tokens) {
-      let cur = tokens, i = 0, mode = this.options.pedantic ? 2 : 0, copy: Token[] | undefined;
-      let stack: [Token[], number, number, Token[] | undefined, string | undefined][] | undefined;
+      let cur = tokens, i = 0, mode = this.options.pedantic ? 2 : 0, out: Token[] = [];
+      let stack: [Token[], number, number, Token[], string | undefined][] | undefined;
       for (;;) {
         while (i < cur.length) {
-          const token = cur[i], { type } = token;
+          const token = cur[i++], { type } = token;
           const isAuto = type === 'link' && token.autolink;
           const esc = type === 'codespan' || type === 'escape' || isAuto || (!!(mode & 1) && type === 'text');
           let t = esc ? escapeHtmlEntities(token.text, true) : (token as Tokens.Text).text;
@@ -144,32 +144,22 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
           }
           const ch = (token as Tokens.Generic).tokens;
           if (ch && (!esc || isAuto)) {
-            (stack ??= []).push([cur, i, mode, copy, t]);
+            (stack ??= []).push([cur, i, mode, out, t]);
             cur = ch;
             i = 0;
             mode |= +!!isAuto;
-            copy = undefined;
+            out = [];
             continue;
           }
-          if (t !== (token as Tokens.Text).text) {
-            copy ??= cur.slice(0, i);
-            copy.push({ ...token, text: t });
-          } else copy?.push(token);
-          i++;
+          out.push(t !== (token as Tokens.Text).text ? { ...token, text: t } : token);
         }
-        const res = copy || cur;
+        const res = out;
         if (!stack?.length) { text = this.parser.parseInline(res, this.parser.textRenderer) as string; break; }
         let pText: string | undefined;
-        [cur, i, mode, copy, pText] = stack.pop()!;
-        const pTok = cur[i], pCh = (pTok as Tokens.Generic).tokens, oText = (pTok as Tokens.Text).text;
-        if (pText !== oText || res !== pCh) {
-          copy ??= cur.slice(0, i);
-          const next = { ...pTok } as Tokens.Generic;
-          if (pText !== oText) next.text = pText;
-          if (res !== pCh) next.tokens = res;
-          copy.push(next);
-        } else copy?.push(pTok);
-        i++;
+        [cur, i, mode, out, pText] = stack.pop()!;
+        const pTok = cur[i - 1], next = { ...pTok, tokens: res } as Tokens.Generic;
+        if (pText !== (pTok as Tokens.Text).text) next.text = pText;
+        out.push(next);
       }
     }
     const cleanHref = cleanUrl(href);

@@ -329,8 +329,7 @@ export function scanLinkSpans(
           ? (linkTailRe ??= new RegExp(origInGfm.link.source.slice(origInGfm.link.source.indexOf('\\]\\(') + 2), 'y'))
           : PED_LINK_TAIL_RE;
         lt.lastIndex = i + 1;
-        const tm = lt.exec(src);
-        if (tm) i += tm[0].length;
+        i += lt.exec(src)?.[0].length ?? 0;
       }
     } else if (c === 96 || (doHtml && c === 60)) {
       let start = i;

@@ -12,7 +12,7 @@ import {
   origInlineSets,
   origLheading,
   origLheadingGfm,
-  origPedHtmlOpen,
+  origPedTag,
   origPunct,
 } from './rules.ts';
 import {
@@ -24,6 +24,7 @@ import {
   normalizeLabel,
   rtrim,
   scanLinkSpans,
+  trimTrailingBlankLines,
   withSaved,
 } from './helpers.ts';
 import type { BacktickState, HtmlCloserHints } from './helpers.ts';
@@ -56,6 +57,7 @@ const IS_BLK = mkMap(' \t\n`~#>_*-+0123456789<[');
 const normSrc = (s: string) => (s.includes('\r') ? s.replace(other.carriageReturn, '\n') : s).replaceAll('\0', '\uFFFD');
 const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
 const PED_CLOSE_RE = /(?:<\/(\w+))?>(?: *\n{2,}|\s*$)/g;
+const PED_ATTR_RE = /"[^"]*"|'[^']*'|(\s[^'"/>\s]*)|(\/?>(?: *\n{2,}|\s*$))/y;
 const lhSep: (RegExp | undefined)[] = [];
 let pedNoLh: RegExp | undefined;
 let lhLead: RegExp | undefined;
@@ -81,18 +83,31 @@ function pedHtml(
   fullSrc: string,
   pos: number,
   pedCl: Record<string, number>,
+  lt?: string,
 ): Tokens.HTML | undefined {
-  const pm = /^ *<(\w+)/.exec(fSrc);
+  const pm = origPedTag.exec(fSrc);
   if (!pm) return t.html(fSrc);
-  if (pedCl[''] === undefined) {
-    pedCl[''] = -1;
+  if (!('' in pedCl)) {
+    pedCl[''] = 0;
     PED_CLOSE_RE.lastIndex = 0;
     for (let m: RegExpExecArray | null; (m = PED_CLOSE_RE.exec(fullSrc));) pedCl[''] = pedCl[m[1] || ''] = m.index;
   }
   if (!(pos < pedCl[''])) return;
-  const rb = t.rules.block, sw = !(pedCl[pm[1]] > pos + pm[0].length);
-  if (sw) rb.html = origPedHtmlOpen;
-  try { return t.html(fSrc); } finally { if (sw) rb.html = origBlockPed.html; }
+  const end = pos + pm[0].length;
+  if (pedCl[pm[1]] > end) return t.html(fSrc);
+  if (pedCl['>' + (end - pm[1].length - 1)] || ((lt === 'text' || lt === 'paragraph') && !t.rules.other.htmlBeginRegex(4).test(fSrc))) return;
+  for (let i = end, m: RegExpExecArray | null; (PED_ATTR_RE.lastIndex = i, m = PED_ATTR_RE.exec(fullSrc)); i += m[0].length) {
+    if (m[2]) {
+      const raw = trimTrailingBlankLines(fullSrc.slice(pos, i + m[0].length));
+      return { type: 'html', block: true, raw, pre: false, text: raw };
+    }
+    if (m[1]) {
+      for (let j = -1; (j = m[1].indexOf('<', j + 1)) !== -1;) {
+        if (pedCl['>' + (i + j)]) return;
+        pedCl['>' + (i + j)] = 1;
+      }
+    }
+  }
 }
 
 /** Tuple `[ch, len, orig, flags(1=open|2=close), pos, node, prev, next]`. */
@@ -109,8 +124,8 @@ function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: bo
   }
 }
 
-function pushNode(out: Token[], tok: Token): void {
-  if ((tok as Tokens.Generic).type === 'delim') (tok as Tokens.Generic).type = 'text';
+function pushNode(out: Token[], tok: Token, fromDelim?: boolean): void {
+  if (fromDelim && (tok as Tokens.Generic).type === 'delim') (tok as Tokens.Generic).type = 'text';
   if (tok.type === 'text') pushRawText(out, tok.raw, false, false, tok as Tokens.Generic);
   else out.push(tok);
 }
@@ -188,7 +203,7 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
 
     const o = delims[oi], use = ch === 126 ? o[1] : (o[1] >= 2 && c[1] >= 2 ? 2 : 1);
     const inner: Token[] = [];
-    for (let cur = next[o[5]]; cur !== c[5]; cur = next[cur]) pushNode(inner, nodes[cur]);
+    for (let cur = next[o[5]]; cur !== c[5]; cur = next[cur]) pushNode(inner, nodes[cur], true);
     const innerStart = o[4] + o[1], wi = nodes.length;
     nodes.push(mkDelimTok(ch, use, fullSrc, innerStart, c[4], inner));
 
@@ -209,7 +224,7 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
   }
 
   tokens.length = tokBase;
-  for (let cur = head; cur >= 0; cur = next[cur]) pushNode(tokens, nodes[cur]);
+  for (let cur = head; cur >= 0; cur = next[cur]) pushNode(tokens, nodes[cur], true);
 }
 
 function runExtensions<P, R>(
@@ -381,7 +396,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const canDefer = this.blockTokens === origBlockTokens;
     const canDeferList = canDefer && t.list === p.list, canDeferBq = canDefer && t.blockquote === p.blockquote;
     let fSrc = src, fToks = tokens, clipped = lastParagraphClipped;
-    let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, pedDef = 0, lastEndsNl = false;
+    let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, pedDef = 0, lastEndsNl: boolean;
     let pedCl: Record<string, number> | null = null;
     const hasLh = (pos0: number, re: RegExp) => {
       if (nextSetext < pos0) { SETEXT_RE.lastIndex = pos0; nextSetext = SETEXT_RE.exec(fullSrc)?.index ?? Infinity; }
@@ -454,11 +469,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           if (token = t.fences(fSrc) || t.heading(fSrc) || t.hr(fSrc)
               || (canDeferBq && (activeDefer[1] = pending ??= []), token = t.blockquote(fSrc), activeDefer[1] = null, token)
               || (canDeferList && (activeDefer[1] = pending ??= []), token = t.list(fSrc), activeDefer[1] = null, token)
-              || (ped && t.html === p.html && rb.html === origBlockPed.html ? pedHtml(t, fSrc, fullSrc, pos, pedCl ??= Object.create(null)) : t.html(fSrc))) {
+              || (ped && t.html === p.html && rb.html === origBlockPed.html ? pedHtml(t, fSrc, fullSrc, pos, pedCl ??= Object.create(null), lt) : t.html(fSrc))) {
             if (pending?.length) {
               const fs = frames ??= [];
               fs.push([fSrc, fToks, token, st.top, st.inBlockquote, fullSrc, nextSetext, nextBlank, pedEnd, pedDef, pedCl]);
-              for (let i = 0; i < pending.length; i++) fs.push(pending[i]);
+              for (const f of pending) fs.push(f);
               pending.length = 0;
               break;
             }
@@ -571,19 +586,18 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       while (frames?.length && typeof frames.at(-1) === 'function') (frames.pop() as (fs: BlockFrame[]) => void)(frames);
       if (!frames?.length) break;
-      const next = frames.pop() as Exclude<BlockFrame, (fs: BlockFrame[]) => void>, c = next[2];
-      fToks = next[1];
-      st.top = next[3];
-      st.inBlockquote = next[4];
+      const next = frames.pop() as Exclude<BlockFrame, (fs: BlockFrame[]) => void>;
+      let s0: string, c: boolean | Token;
+      [s0, fToks, c, st.top, st.inBlockquote] = next;
       if (typeof c === 'boolean') {
-        fSrc = fullSrc = ped ? next[0].replace(other.spaceLine, '') : next[0];
+        fSrc = fullSrc = ped ? s0.replace(other.spaceLine, '') : s0;
         clipped = c;
         nextSetext = nextBlank = pedEnd = -1;
         pedDef = 0;
         pedCl = null;
       } else {
         fToks.push(c);
-        fSrc = next[0].slice(c.raw.length);
+        fSrc = s0.slice(c.raw.length);
         clipped = false;
         [, , , , , fullSrc, nextSetext, nextBlank, pedEnd, pedDef, pedCl] = next as [string, Token[], Token, boolean, boolean, string, number, number, number, number, Record<string, number> | null];
       }
@@ -623,9 +637,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       boolean, boolean, boolean, number, HtmlCloserHints | null, BacktickState | null,
     ];
     let iFrames: InlineFrame[] | undefined;
-    let fullSrc = src, maskedSrc = src, noEmailBefore = 0, lastAt = -2, urlFailEnd = 0, resumed = false;
-    let fastNoBr = false, hasUrlCue = false, hasEntity = false, trailingWsStart = 0;
-    let htmlHints: HtmlCloserHints | null = null, btState: BacktickState | null = null;
+    let fullSrc!: string, maskedSrc!: string, noEmailBefore!: number, lastAt!: number, urlFailEnd!: number, resumed = false;
+    let fastNoBr!: boolean, hasUrlCue!: boolean, hasEntity!: boolean, trailingWsStart!: number;
+    let htmlHints!: HtmlCloserHints | null, btState!: BacktickState | null;
     try {
       for (;;) {
         if (!resumed) {
@@ -805,7 +819,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
 
           // text
-          let raw = '';
+          let raw: string;
           const clipSrc = ext?.startInline ? this.#clipExt(src, ext.startInline) : src;
           const emE = st._e && clipSrc.length >= st._e ? st._e : 0;
           if (emE) {
