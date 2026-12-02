@@ -143,7 +143,7 @@
 
 ---
 
-## 3. 体积余量回收与上游规范修复（`e510382`、`fe1ebc2`）
+## 3. 体积余量回收、上游 `#4252` 与严格回溯审计 #4 全闭环（`e510382` → `fe1ebc2` → `f9e8f17`）
 
 ### `e510382` — `refactor: hoist block appendTok and deduplicate container helpers`
 - **改动要点**：将 `#blockTokens` 内 `appendTok` 提升至模块级并内联 3 处 `push`（释放 `fToks`/`lastEndsNl`/`iq` 脱离 V8 堆 Context）；在 `blockTokens` `try` 统一初始化 `activeDefer[0]`/`[1]`；提取 `mkDelimTok` / `INL_DEF_KEYS` / `maskRefs` `sub` / `isCont` / `bqLast` 并合并 `computeListItemIndent` 缓存查找；`isBqLineInterrupted` 顶层列表早退。
@@ -157,6 +157,19 @@
   - **打包体积 (`lib/marked.esm.js`)**：**`69,438 B` raw (`-137 B` vs `528fe0a`) / `27,469 B` gz6（余量 `31 B` `<= 27,500 B`） / `27,460 B` gz9**；`.d.ts` **0 泄漏**。
   - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `1.24×`/`1.26×`、`prose` `4.30×`/`2.45×`、`list` `1.58×`/`1.47×`、`table` `1.27×`/`1.32×`、`inline` `1.47×`/`1.42×`）；小文档 & 冷启动 **7/7 全胜**（5 进程冷启动 1 KB **`21.10 vs 26.23 ms (0.80×)`**、`chat-1kb` `1.69×`/`1.43×`、`comment-5kb` `1.59×`/`1.50×`、`readme-20kb` `1.10×`/`1.50×`）。
   - **1 MB 交替对比 `528fe0a`（`--expose-gc` 7 轮，6/6 SHA-256 PASS）**：`realistic-1mb` `65.1 → 70.7 ms (14.15 MB/s)` · `stress-prose-1mb` `15.8 → 16.2 ms (61.64 MB/s)` · `stress-list-1mb` `74.5 → 78.3 ms (12.76 MB/s)` · `stress-table-1mb` `81.5 → 78.6 ms (1.04×)` · `stress-blockquote-code-1mb` `50.4 → 52.6 ms` · `stress-inline-1mb` `88.8 → 83.8 ms (1.06×)`。
+
+### `f9e8f17` — `fix: close Audit #4 findings in pedHtml, pushNode, and task lists while reclaiming bundle bytes`（双审全闭环 `38db235..f9e8f17`）
+- **双审结论**：`Pre-Commit Auditor`（`fd934308`）逐笔 `VERDICT: APPROVE`；`Strict Retrospective Auditor`（`4478a01a`）对全区间 `38db235..f9e8f17` 完成 5,000 篇 pedantic HTML 高危差分模糊（0 差异）与全量复测后给出最终 **`VERDICT: APPROVE`**。
+- **全部 4 条审计发现一次清零**：
+  1. **P1-1 (`src/rules.ts`, `src/Lexer.ts`)**：彻底移除 `rb.html` 原地写（`Object.freeze(Lexer.rules.block.pedantic)` 安全），用单趟 sticky `PED_ATTR_RE = /"[^"]*"|'[^']*'|(\s[^'"/>\s]*)|(\/?>(?: *\n{2,}|\s*$))/y`（`recheck: safe`）+ 引号外 `<` 失败标记根除 Branch 3 残余 `O(N²)`（`div-a-p N=8000`：**`851.8 ms → 19.41 ms`** `44×`，`N=16,000` 仅 `34.00 ms`；单/双/混引号与嵌套引用全严格 `O(n)`）；
+  2. **P1-2 (`src/Lexer.ts`)**：`pushNode` 增加 `fromDelim?: boolean` 守卫，仅在 `processDelims` 内部转换 `'delim' -> 'text'`，保护自定义 `{ type: 'delim' }` token（`inlineText` 与 `reflink` 均验证一致）；
+  3. **P2-3 (`src/Tokenizer.ts`)**：`list()` `finalize()` 倒序维护互不相交的 `[qs, qEnd)` 区间，兼顾自定义 `tokenizer.text` 额外入队 `inline()` 与交替自定义任务列表严格 `O(n)`；
+  4. **P2-4 (`src/Tokenizer.ts`)**：恢复 `ro.listTaskCheckbox.exec(item.raw)` 兼容自定义复选框规则。
+- **配套安全字节回收**：结合 `fae404f4` 实测方案（`Renderer.image()` 不可变 `out[]`、`Parser.ts` 无原型 `ORIG_R`/`ORIG_T` 推导 `isBuiltin`、`Instance.ts` `use()` 单次展开、`Lexer.ts`/`Tokenizer.ts`/`helpers.ts` 死初始化与局部清理），净减 `-9 B` gz6。
+- **三组硬指标（`f9e8f17`，全量 `npm run test` + 148/148 Lab + 0/2,028 Oracle + 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,546 B` raw（`-193 B` vs `38db235` / `-2.2%` vs `20e15f0`） / `27,460 B` gz6（`-9 B` vs `fe1ebc2`，余量 `40 B` `<= 27,500 B`） / `27,450 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` **`1.51×`**/`1.21×`、`prose` `3.04×`/`2.70×`、`list` **`1.49×`/`1.56×`**、`table` **`1.44×`/`1.45×`**、`inline` `1.39×`/`1.31×`）；小文档 & 冷启动 **7/7 全胜**（5 进程冷启动 1 KB **`28.54 vs 33.12 ms (0.86×)`**、`chat-1kb` `1.62×`/`1.42×`、`comment-5kb` `1.35×`/`1.29×`、`readme-20kb` `1.24×`/`1.39×`）。
+  - **1 MB 交替复测 vs `528fe0a`（`--expose-gc` 11 轮）**：`realistic-1mb` `49.7 → 52.5 ms (19.05 MB/s)` · `stress-prose-1mb` `12.6 → 13.2 ms (75.76 MB/s)` · `stress-list-1mb` `60.6 → 61.3 ms (0.99×)` · `stress-table-1mb` `1.01×` · `stress-inline-1mb` `1.02×`。
 
 ---
 
