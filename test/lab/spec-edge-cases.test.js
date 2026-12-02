@@ -5134,6 +5134,20 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
       ['bang-www-und-email', 'a!www._a@b.com', '<p>a!<a href="mailto:www._a@b.com">www._a@b.com</a></p>\n'],
       ['star-www-und-email', '*www._a@b.com*', '<p><em><a href="mailto:www._a@b.com">www._a@b.com</a></em></p>\n'],
       ['noUrlEnd-wWW-unpoisoned', 'wWW.__@http://wWW.__', '<p>wWW.<strong>@<a href="http://wWW">http://wWW</a>.</strong></p>\n'],
+      // `+` immediately after rejected www. domain must keep valid URLs/emails intact while avoiding O(n^2) email rescans
+      ['www-plus-valid', 'www.a.b+foo', '<p><a href="http://www.a.b+foo">www.a.b+foo</a></p>\n'],
+      ['www-plus-3rd-und-valid', 'www.a_b.c.d+foo', '<p><a href="http://www.a_b.c.d+foo">www.a_b.c.d+foo</a></p>\n'],
+      ['www-plus-bad-tail-ok', 'www.a_b+_www.ok.com', '<p>www.a_b+_<a href="http://www.ok.com">www.ok.com</a></p>\n'],
+      ['www-plus-bad-email', 'www.a_b+c@d.com', '<p><a href="mailto:www.a_b+c@d.com">www.a_b+c@d.com</a></p>\n'],
+      ['www-plus-bad-em-email', '_www.a_b+c@d.com_', '<p><em><a href="mailto:www.a_b+c@d.com">www.a_b+c@d.com</a></em></p>\n'],
+      // Clipped urlSrc must not poison noEmailBefore past '@'
+      ['clipped-noEmail-plain', '_www.a_b_+_www.x_y+z@ok.com', '<p><em>www.a_b</em><a href="mailto:+_www.x_y+z@ok.com">+_www.x_y+z@ok.com</a></p>\n'],
+      ['clipped-noEmail-dot', '_www.a_b_._www.x_y+z@ok.com', '<p><em>www.a_b</em><a href="mailto:._www.x_y+z@ok.com">._www.x_y+z@ok.com</a></p>\n'],
+      ['clipped-noEmail-strong', '__www.a_b__+_www.x_y+z@ok.com', '<p><strong>www.a_b</strong><a href="mailto:+_www.x_y+z@ok.com">+_www.x_y+z@ok.com</a></p>\n'],
+      ['clipped-noEmail-em-tail', '_www.a_b_+_www.x_y+z@ok.com_', '<p><em>www.a_b</em>+<em><a href="mailto:www.x_y+z@ok.com">www.x_y+z@ok.com</a></em></p>\n'],
+      ['clipped-noEmail-em-bang', '_www.a_b_+_www.x_y+z@ok.com_!', '<p><em>www.a_b</em>+<em><a href="mailto:www.x_y+z@ok.com">www.x_y+z@ok.com</a></em>!</p>\n'],
+      ['clipped-noEmail-em-dot', '_www.a_b_._www.x_y+z@ok.com_', '<p><em>www.a_b</em>.<em><a href="mailto:www.x_y+z@ok.com">www.x_y+z@ok.com</a></em></p>\n'],
+      ['plus-em-email', '+_foo@ok.com_', '<p>+<em><a href="mailto:foo@ok.com">foo@ok.com</a></em></p>\n'],
     ];
     for (const [name, md, want] of p1Cases) {
       assert.strictEqual(gfm.parse(md), want, `${name} (stock gfm)`);
@@ -5150,6 +5164,12 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
       ['mixed-wWW-cue-repeat', 'wWW.a_'.repeat(8000) + ' www.ok.com', '<a href="http://www.ok.com">www.ok.com</a>'],
       ['mixed-Www-cue-repeat', 'Www.a_'.repeat(8000) + ' http://x', '<a href="http://x">http://x</a>'],
       ['www-und-invalid-at-repeat', 'www._'.repeat(8000) + 'a@!', null],
+      ['www-ab-plus-und-repeat', 'www.a_b+_'.repeat(8000), null],
+      ['www-ab-plus-und-at-bang', 'www.a_b+_'.repeat(8000) + 'a@!', null],
+      ['www-ab-plus-und-tail-email', 'www.a_b+_'.repeat(8000) + ' foo@bar.com', '<a href="mailto:foo@bar.com">foo@bar.com</a>'],
+      ['clipped-em-www-ab-plus-at-bang', '_www.a_b_+'.repeat(8000) + '@!', null],
+      ['clipped-em-www-ab-plus-und-at-bang', '_www.a_b_+_'.repeat(8000) + '@!', null],
+      ['clipped-strong-em-www-ab-plus-at-bang', '__' + '_www.a_b_+'.repeat(8000) + '@!', null],
       ['www-a-und-repeat', 'www.a_'.repeat(3000), '<a href="http://www.a">www.a</a>_'],
       ['www-a-dot-und-repeat', 'www.a._'.repeat(3000), '<a href="http://www.a">www.a</a>'],
       ['www-a-em-bc-repeat', 'www.a._www.b_c_.'.repeat(3000), null],
@@ -5169,6 +5189,8 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
       ['mExt-www-dot-und-repeat', 'www.._'.repeat(8000), null],
       ['mExt-mixed-wWW-cue-repeat', 'wWW.a_'.repeat(8000) + ' www.ok.com', '<a href="http://www.ok.com">www.ok.com</a>'],
       ['mExt-www-und-invalid-at', 'www._'.repeat(8000) + 'a@!', null],
+      ['mExt-www-ab-plus-und', 'www.a_b+_'.repeat(8000), null],
+      ['mExt-www-ab-plus-und-at-bang', 'www.a_b+_'.repeat(8000) + 'a@!', null],
     ]) {
       mExt.parse(input.slice(0, 120));
       const t0 = performance.now();

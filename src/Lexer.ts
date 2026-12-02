@@ -667,7 +667,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const tokBase = tokens.length;
         let delims: DelimNode[] | null = null;
         let open: number[] | undefined;
-        let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0, urlBadEndU = 0;
+        let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0, urlBadEndU = 0, noEmailBeforeU = 0;
         let keepPrevChar = false;
         let prevChar = '';
         let srcLength = Infinity;
@@ -768,12 +768,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // url (gfm)
           if (!st.inLink && (!st._e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
             const isWww = firstCode === 119 && /^www\.[a-zA-Z0-9-]/.test(src);
-            const lt = isWww && pos && ri.url === origInGfm.url ? tokens.at(-1)?.type : '';
+            let lt: string | undefined = isWww && pos && ri.url === origInGfm.url ? tokens.at(-1)?.type : '';
             const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
             const isPfx = !bw && (isWww || URL_PREFIX_RE.test(src));
-            const canUrl = !stockUrlGfm || (isPfx && pos >= (openMask & 2 ? urlBadEndU : urlBadEnd))
-              || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
-            if (canUrl) {
+            const uEm = openMask & 2;
+            const canUrl = stockUrlGfm && pos >= (uEm ? noEmailBeforeU : noEmailBefore) && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt);
+            if (!stockUrlGfm || (isPfx && pos >= (uEm ? urlBadEndU : urlBadEnd)) || canUrl) {
               st._u = bw;
               let urlSrc = src;
               if (openMask && stockUrlGfm) {
@@ -804,8 +804,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                   }
                 }
               }
-              token = t.url(urlSrc);
-              if (!isPfx && urlSrc !== src && token?.raw.length !== urlSrc.length) token = t.url(src);
+              lt = stockUrlGfm && isPfx && isWww ? /^[\w.-]+/.exec(urlSrc)![0] : '';
+              if (!lt || canUrl || urlSrc[lt.length] !== '+' || ri.url.test(lt + '+')) {
+                token = t.url(urlSrc);
+                if (!isPfx && urlSrc !== src && token?.raw.length !== urlSrc.length) token = t.url(src);
+              }
               st._u = false;
               if (token) {
                 st._e = 0;
@@ -814,13 +817,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 continue;
               }
               if (stockUrlGfm) {
-                if (isPfx && isWww) {
-                  const end = pos + rtrim(/^[\w.-]+/.exec(urlSrc)![0], '._').lastIndexOf('_');
-                  if (openMask & 2) urlBadEndU = end; else urlBadEnd = end;
+                if (lt) {
+                  const end = pos + rtrim(lt, '._').lastIndexOf('_');
+                  if (uEm) urlBadEndU = end; else urlBadEnd = end;
                 }
-                if (pos >= noEmailBefore) {
-                  const m = NOT_EMAIL_LOCAL_RE.exec(src);
-                  noEmailBefore = pos + (m ? m.index + 1 : src.length);
+                if (pos >= (uEm ? noEmailBeforeU : noEmailBefore)) {
+                  const m = NOT_EMAIL_LOCAL_RE.exec(urlSrc);
+                  const next = pos + (m ? m.index + 1 : urlSrc.length);
+                  if (uEm) noEmailBeforeU = next; else noEmailBefore = next;
                 }
               }
             }
