@@ -1,10 +1,13 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-02 · 大文档 `O(n²)` 与吞吐三刀收官 `49260bf..528fe0a`）
+## 当前主线状态（2026-12-02 · 大文档三刀收官 + 体积余量回收 `e510382` + 上游 `#4252` `fe1ebc2`）
 
-- **HEAD**: `528fe0a`（+ 紧随文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
-- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `528fe0a`：**`69,575 B` raw** `-164 B` vs `38db235` / **`27,499 B` gz6** / `27,496 B` gz9，余量 **`1 B`**；任何后续 `src/` 提交必须先回收 `gz6` 余量或保持 `gz6` 净减/持平）。
-- **大文档总体耗时与 `O(n²)` 赛道已三刀落地（均获 `fd934308` `VERDICT: APPROVE`）**:
+- **HEAD**: `fe1ebc2`（+ 紧随文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
+- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `fe1ebc2`：**`69,438 B` raw** `-137 B` vs `528fe0a` / **`27,469 B` gz6** / `27,460 B` gz9，余量 **`31 B`**）。
+- **最新落地提交（均获 `fd934308` `VERDICT: APPROVE`）**:
+  - **`e510382`**: `refactor: hoist block appendTok and deduplicate container helpers`（`69,410 B` raw / `27,450 B` gz6，回收 `-49 B` gz6 腾出 `50 B` 余量，释放 `#blockTokens` 堆 Context）。
+  - **`fe1ebc2`**: `fix: replace NUL characters with U+FFFD per CommonMark §2.3 (#4252)`（`normSrc` `.replaceAll('\0', '\uFFFD')`，`69,438 B` raw / `27,469 B` gz6 余量 `31 B`，`20/20` CM 0.31.2 字节一致，`0/2,028` Oracle，147/147 Lab，10/10 1 MB & 7/7 小文档全胜 `20e15f0`）。
+- **大文档总体耗时与 `O(n²)` 赛道已三刀落地（均获 `fd934308` `VERDICT: APPROVE`，`4478a01a` 正对 `38db235..fe1ebc2` 做严格回溯审计）**:
   - **Cut 1 (`49260bf`, brief `e9a4685`)**: `URL_CUE_RE` 互斥区间水位线 `urlFailEnd` + 非全局 `.test()`（消除 `[text](https://...)` 误报且严格 `O(n)`）、`processDelims` 模块级 `DELIM_BOTTOM` + 零分配 2-delim 快路径 + 字节回收（`27,422 B` gz6，交替 `realistic-1mb 1.18×`）。
   - **Cut 2 (`7fd05b0`, brief `848c3e7`)**: 含邮箱段落 `FAST_TEXT_RE` 解锁（仅 `_` 边界回退）、零正则 `trimCell`、`cleanUrl` 保守 ASCII 快路径 `CLEAN_URL_RE`、`list()` `mIndent` 缓存与 `pedNorm` 零元组分配、`Tokenizer.text` EOF 早退（`27,494 B` gz6，独立进程 1 MB `realistic 1.46×` vs `38db235`）。
   - **Cut 3 (`528fe0a`)**: 根除 `blockPedantic.html`（Branch 2 & 3，`4.1×–35.1×`，模块级 `PED_CLOSE_RE` + 提升 `pedHtml` 防 V8 堆 Context 退化 + `Object.create(null)` `pedCl`）、`blockPedantic.def`（单调 `pedDef` 水位线，`6.4×–11.6×`，100% 保留多行 def，`BlockFrame` `next[9..10]` 保存/恢复）与 `stripTaskPrefix`（`O(1)` 队列头比对，`4.9×`）真 `O(N²)`，同步回收 `~258 B` gz6 压至 **`27,499 B` gz6**；全量 `npm run test` + 146/146 Lab（0/2,028 Oracle）+ 24/24 LINEAR + `10/10` 1 MB & `7/7` 小文档全胜 `20e15f0`。
@@ -21,10 +24,10 @@
   2. 回收 `gz6` 余量后恢复上游 Issue Batch #3–#5（`#4050` 列表代码块 `\t`、`#4201` HTML 块尾 `\n`、`#4252` NUL→`\uFFFD`）。
   3. 整理高价值上游修复的独立 PR 拆分方案（`#4286`/`#4298`/`#4297`/`#4236`/`#4295`/`#4267`/`#1471`/`#1462`/pedantic `O(n²)`）。
 - **活跃长会话角色（复用勿重开）**:
-  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3，全 `APPROVE`）。
-  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已审完 `0efbcd3..38db235`）。
+  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382` + `fe1ebc2`，全 `APPROVE`）。
+  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（正在回溯审计 `38db235..fe1ebc2`）。
   - **Spec and Size Researcher (`research`, 只读)**: `fae404f4-7a2e-4f1e-b483-c14385e7eaf8`（已交付 Cut 3 `-258 B` 字节回收方案与全仓 `O(N²)` 审计）。
-  - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-3452`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+  - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-3939`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
 
 ---
 

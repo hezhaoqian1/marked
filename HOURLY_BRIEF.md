@@ -143,6 +143,23 @@
 
 ---
 
+## 3. 体积余量回收与上游规范修复（`e510382`、`fe1ebc2`）
+
+### `e510382` — `refactor: hoist block appendTok and deduplicate container helpers`
+- **改动要点**：将 `#blockTokens` 内 `appendTok` 提升至模块级并内联 3 处 `push`（释放 `fToks`/`lastEndsNl`/`iq` 脱离 V8 堆 Context）；在 `blockTokens` `try` 统一初始化 `activeDefer[0]`/`[1]`；提取 `mkDelimTok` / `INL_DEF_KEYS` / `maskRefs` `sub` / `isCont` / `bqLast` 并合并 `computeListItemIndent` 缓存查找；`isBqLineInterrupted` 顶层列表早退。
+- **三组硬指标（`fd934308` `VERDICT: APPROVE`，全量 `npm run test` + 146/146 Lab + 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：`69,575 B` raw / `27,499 B` gz6 → **`69,410 B` raw (`-165 B`) / `27,450 B` gz6 (`-49 B`, 余量 `50 B`) / `27,440 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `1.32×`/`1.09×`、`prose` `4.17×`/`2.56×`、`list` `1.38×`/`1.22×`、`table` `1.39×`/`1.38×`、`inline` `1.48×`/`1.18×`）；小文档 & 冷启动 **7/7 全胜**（5 进程冷启动 1 KB **`18.35 vs 23.17 ms (0.79×)`**、`chat-1kb` `1.54×`/`1.63×`、`comment-5kb` `1.48×`/`1.55×`、`readme-20kb` `1.64×`/`1.28×`）。
+
+### `fe1ebc2` — `fix: replace NUL characters with U+FFFD per CommonMark §2.3 (#4252)`
+- **改动要点**：`src/Lexer.ts` 将 `normCr` 升级为 `normSrc`（`.replaceAll('\0', '\uFFFD')`），统一覆盖 `Lexer.lex` / `Lexer.lexInline` / `Marked.parse` / `Marked.parseInline` 及 `hooks.preprocess` 后输出，符合 CommonMark 0.31.2 §2.3 安全规范（`20/20` 对照 `commonmark@0.31.2` 字节一致，100k NUL 解析 `4.28 ms` 严格 `O(n)`，1 MB 无 NUL 仅增 `0.04 ms`）；新增 `test/unit/Lexer.test.js` 与 `test/lab/spec-edge-cases.test.js` 全预设及 `afterDef` 哨兵回归测试（0 字面 `0x00` 字节）。
+- **三组硬指标（`fd934308` `VERDICT: APPROVE`，全量 `npm run test` + 147/147 Lab + 0/2,028 Oracle + 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,438 B` raw (`-137 B` vs `528fe0a`) / `27,469 B` gz6（余量 `31 B` `<= 27,500 B`） / `27,460 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `1.24×`/`1.26×`、`prose` `4.30×`/`2.45×`、`list` `1.58×`/`1.47×`、`table` `1.27×`/`1.32×`、`inline` `1.47×`/`1.42×`）；小文档 & 冷启动 **7/7 全胜**（5 进程冷启动 1 KB **`21.10 vs 26.23 ms (0.80×)`**、`chat-1kb` `1.69×`/`1.43×`、`comment-5kb` `1.59×`/`1.50×`、`readme-20kb` `1.10×`/`1.50×`）。
+  - **1 MB 交替对比 `528fe0a`（`--expose-gc` 7 轮，6/6 SHA-256 PASS）**：`realistic-1mb` `65.1 → 70.7 ms (14.15 MB/s)` · `stress-prose-1mb` `15.8 → 16.2 ms (61.64 MB/s)` · `stress-list-1mb` `74.5 → 78.3 ms (12.76 MB/s)` · `stress-table-1mb` `81.5 → 78.6 ms (1.04×)` · `stress-blockquote-code-1mb` `50.4 → 52.6 ms` · `stress-inline-1mb` `88.8 → 83.8 ms (1.06×)`。
+
+---
+
 # 历史归档：CommonMark 千样本差分闭环 `#105–#112` + 上游 `#4286` 迭代栈 + 上游 5 Bug `#99–#103`
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，并随 `#111 af3c47a` 根治上游 `#4286` 递归栈溢出与 O(n²) 退化；现维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**，由回归门禁长期守护。
