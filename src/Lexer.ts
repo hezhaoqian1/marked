@@ -1,4 +1,4 @@
-import { _Tokenizer, activeDefer, activeInlineDefer, defLinks, delimCache, execMaskedLink, origTok, setDelimCache, trimInline } from './Tokenizer.ts';
+import { _Tokenizer, activeDefer, activeInlineDefer, defLinks, delimCache, execMaskedLink, origTok, trimInline } from './Tokenizer.ts';
 import type { BlockFrame } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import {
@@ -589,19 +589,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       while (frames?.length && typeof frames.at(-1) === 'function') (frames.pop() as (fs: BlockFrame[]) => void)(frames);
       if (!frames?.length) break;
       const next = frames.pop() as Exclude<BlockFrame, (fs: BlockFrame[]) => void>;
-      let s0: string, c: boolean | Token;
-      [s0, fToks, c, st.top, st.inBlockquote] = next;
+      let s0!: string, c: boolean | Token;
+      [s0, fToks, c, st.top, st.inBlockquote,
+        fullSrc = ped ? s0.replace(other.spaceLine, '') : s0,
+        nextSetext = -1, nextBlank = -1, pedEnd = -1, pedDef = 0, pedCl = null] = next;
       if (typeof c === 'boolean') {
-        fSrc = fullSrc = ped ? s0.replace(other.spaceLine, '') : s0;
+        fSrc = fullSrc;
         clipped = +c;
-        nextSetext = nextBlank = pedEnd = -1;
-        pedDef = 0;
-        pedCl = null;
       } else {
         fToks.push(c);
         fSrc = s0.slice(c.raw.length);
         clipped = 0;
-        [, , , , , fullSrc, nextSetext, nextBlank, pedEnd, pedDef, pedCl] = next as [string, Token[], Token, boolean, boolean, string, number, number, number, number, Record<string, number> | null];
       }
     }
     return tokens;
@@ -860,13 +858,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
         ] = iFrames.pop()!;
         tokens.push(tok);
-        setDelimCache(this, dc);
+        delimCache.set(this, dc);
         resumed = true;
       }
     } finally {
       activeInlineDefer[0] = prevID0;
       activeInlineDefer[1] = prevID1;
-      if (!useDelimStack) setDelimCache(this, prevDC);
+      if (!useDelimStack) delimCache.set(this, prevDC);
       st._u = prevUW;
       st.linkParenPossible = prevLP;
       st._h = prevHM;

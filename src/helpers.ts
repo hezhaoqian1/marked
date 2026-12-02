@@ -195,7 +195,6 @@ export function expandBlockquoteTabs(lines: string[]) {
       col = mc + 1;
       contentCol = line[i = j + 1] === ' ' || line[i] === '\t' ? col + 1 : col;
     }
-    let rest = line, content = line;
     if (depth) {
       while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
         const ch = line[i++], n = ch === '\t' ? 4 - (col % 4) : 1, sp = ' '.repeat(n);
@@ -203,9 +202,8 @@ export function expandBlockquoteTabs(lines: string[]) {
         kIndent += col < contentCol && n > 1 ? sp : ch;
         col += n;
       }
-      rest = line.slice(i);
-      content = ' '.repeat(col - contentCol) + rest;
     }
+    const rest = line.slice(i), content = ' '.repeat(col - contentCol) + rest;
     if (fence && fDepth !== depth) fence = undefined;
     if (fence) {
       const cl = other.blockquoteFenceClose.exec(content)?.[1];
