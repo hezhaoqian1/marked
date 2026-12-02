@@ -202,6 +202,28 @@
 
 ---
 
+## 5. 安全结构体积回收 & Blockquote 懒 4 空格续行规范修复（`dd84504`、`a3d4eef`）
+
+### `dd84504` — `refactor: deduplicate container continuation loops and frame pops (-80 B gz6)`
+- **改动要点**：纯内部结构去重（`0` 公共 API / `.d.ts` / `rules.other` / Oracle 变更，将 D20 余量从 `5 B` 扩至 **`85 B`**）：`Tokenizer.#continueList` 将 3 处重复 6 步读行前导收口为零分配局部 `read()` + `do..while`（消除首行重复计算）；`Tokenizer.#continueChild` 统一 `blockquote`/`list` 两分支公共守卫与尾部更新、`joinStrippedLines` 内置单行短路；`Lexer.#blockTokens` 合并 5 元子帧与 11 元父帧带默认值弹栈解构；移除 `setDelimCache` 包装改用直接 `delimCache.set(this, ...)`；`helpers.expandBlockquoteTabs` 去除 `depth === 0` 冗余分支。
+- **三组硬指标（`fd934308` `VERDICT: APPROVE`，全量 build/specs/unit 277/278/umd/cjs/types+attw/lint + 145/145 Lab 0/2,028 Oracle + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,346 B` raw (`-331 B`) / `27,415 B` gz6 (`-80 B`, 余量 `85 B` `<= 27,500 B`) / `27,406 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `142.0 → 97.2 ms (9.20 MB/s, 1.46×)` / `80.7 → 65.1 ms (13.74 MB/s, 1.24×)`、`prose` `3.93×`/`2.48×`、`list` `1.49×`/`1.42×`、`table` `1.30×`/`1.33×`、`inline` `1.42×`/`1.24×`）；5 轮小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`24.65 → 19.39 ms (0.79×)`**、`chat-1kb` `1.64×`/`1.37×`、`comment-5kb` `1.24×`/`1.18×`、`readme-20kb` `1.34×`/`1.05×`）。
+  - **1 MB 交替对比 `38db235`（7 轮，6/6 全胜）**：`realistic-1mb` **`67.3 → 57.4 ms (17.43 MB/s, 1.17×)`** · `stress-prose-1mb` `16.3 → 12.8 ms (78.37 MB/s, 1.28×)` · `stress-list-1mb` `57.7 → 55.4 ms (1.04×)` · `stress-table-1mb` **`92.2 → 76.5 ms (1.21×)`** · `stress-blockquote-code-1mb` **`47.1 → 40.7 ms (1.16×)`** · `stress-inline-1mb` `90.9 → 88.5 ms (1.03×)`。
+
+### `a3d4eef` — `fix: handle lazy 4-space blockquote continuations before setext, blank code, and lists`
+- **改动要点**：修复 8,000 样本三方差分新发现的 3 类 CommonMark 0.31.2 缺陷（4,000 样本三方共识结构差分从 **`73 → 1`**、`0` 回归）：
+  1. `src/Tokenizer.ts` (`code`)：非 pedantic 下且 `lastToken` 为文本/段落时在首个空行 `/\n[ \t]*\n[\s\S]*/`（`recheck` SAFE）截断，根治 `> a\n    b\n>\n>     c` 等场景跨空行把缩进代码块吞入 `<p>`。
+  2. `src/Lexer.ts` (`#blockTokens:456,511`)：非 pedantic 的 `clipped` 段落续行命中 `hasLh(pos, rb.lheading)` 时跳过 `t.code` 并允许 `t.lheading('\0' + fSrc)`，修复 `> a\n    b\n> ===`、`> ---`、`> -`、`\tb`、`> > a\n    b\n> > ===`、`- > a\n      b\n  > ===`，同时保留普通 `> a\n    b` (`<p>a\nb</p>`)、GFM 表格中断与 `startBlock` 语义。
+  3. `src/Tokenizer.ts` (`list:1110`)：`listGuard` 补齐 `'paragraph'`（`isTextToken(lt) || lt?.type === 'def'`），修复 `> a\n    b\n> 2. x`、`> *`、`> 1.` 误打断段落。
+  4. 新增官方 spec `test/specs/new/blockquote_lazy_indented_continuation.{md,html}` 与 `test/lab/spec-edge-cases.test.js` 26+ 用例及 2,000 块线性守卫；仅刷新 `test/lab/oracle-hashes.json` 中 `docs-300-349`（fuzz 文档 `#302` & `#348`，修复被吞入 `<p>` 的 `<pre><code>code line 3\n</code></pre>`，与 `commonmark.js` 一致）。
+- **三组硬指标（`fd934308` `VERDICT: APPROVE`，全量 `npm run test` + 146/146 Lab + `recheck` SAFE + `redos-inline-check` 24/24 LINEAR；Audit #6 `4478a01a` 复审进行中）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,496 B` raw (`-181 B` vs `1faf8a9`) / `27,472 B` gz6 (`-23 B` vs `1faf8a9`, 余量 `28 B` `<= 27,500 B`) / `27,460 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `99.2 → 72.3 ms (12.38 MB/s, 1.37×)` / `60.0 → 45.9 ms (19.49 MB/s, 1.31×)`、`prose` `3.70×`/`2.95×`、`list` `1.17×`/`1.40×`、`table` `1.19×`/`1.33×`、`inline` `1.61×`/`1.22×`）；5 轮小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`27.70 → 16.77 ms (0.61×)`**、`chat-1kb` `1.42×`/`1.52×`、`comment-5kb` `1.22×`/`1.12×`、`readme-20kb` `1.32×`/`1.26×`）。
+  - **1 MB 交替对比 `38db235`（7 轮）**：`realistic-1mb` **`44.9 → 41.4 ms (24.15 MB/s, 1.08×)`** · `stress-prose-1mb` `12.1 → 9.1 ms (110.16 MB/s, 1.33×)` · `stress-table-1mb` **`68.5 → 49.9 ms (1.37×)`** · `stress-inline-1mb` `87.1 → 75.9 ms (1.15×)`。
+
+---
+
 # 历史归档：CommonMark 千样本差分闭环 `#105–#112` + 上游 `#4286` 迭代栈 + 上游 5 Bug `#99–#103`
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，并随 `#111 af3c47a` 根治上游 `#4286` 递归栈溢出与 O(n²) 退化；现维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**，由回归门禁长期守护。
