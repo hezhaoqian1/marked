@@ -327,7 +327,8 @@ describe('D12 Anti-Faking Surprise Audit #2 regression guards', () => {
           },
         }],
       });
-      assert.strictEqual(mExt.parse('a  \n   '), '<p>a<WS></p>\n');
+      assert.strictEqual(mExt.parseInline('a  \n   '), 'a<WS>');
+      assert.strictEqual(mExt.parse('a  \n   b'), '<p>a<WS>b</p>\n');
 
       // Tokenizer-only inline extension (WITHOUT `start`) exercises `!ext?.inline` independently of `!ext?.startInline`
       const mExtNoStart = new Marked(opts);
@@ -346,7 +347,8 @@ describe('D12 Anti-Faking Surprise Audit #2 regression guards', () => {
           },
         }],
       });
-      assert.strictEqual(mExtNoStart.parse('a   \n  '), '<p>a<WS2></p>\n');
+      assert.strictEqual(mExtNoStart.parseInline('a   \n  '), 'a<WS2>');
+      assert.strictEqual(mExtNoStart.parse('a   \n  b'), '<p>a<WS2>b</p>\n');
     }
 
     // Post-restore unpolluted baseline checks
@@ -4743,5 +4745,41 @@ describe('Retrospective Audit #4 remediation: pedHtml Branch 3 O(n) & no-mutatio
     };
     const cbToks = lxCb.lex('- [ok] done');
     assert.deepStrictEqual(cbToks[0].items[0].tokens[0], { type: 'checkbox', raw: '[ok] ', checked: true });
+  });
+});
+
+describe('CommonMark §4.8: paragraph stops before whitespace-only blank lines at EOF', () => {
+  it('terminates paragraphs before trailing space/tab-only EOF lines across GFM, CommonMark, breaks, pedantic, and blockquotes', () => {
+    for (const opts of [DEFAULT_GFM, COMMONMARK, GFM_BREAKS, PEDANTIC]) {
+      const m = new Marked(opts);
+      assert.strictEqual(m.parse('a\n   '), '<p>a</p>\n');
+      assert.strictEqual(m.parse('a\n\t'), '<p>a</p>\n');
+      assert.strictEqual(m.parse('a\nb\n   '), opts.breaks ? '<p>a<br>b</p>\n' : '<p>a\nb</p>\n');
+      assert.strictEqual(m.parse('a\\\n   '), '<p>a\\</p>\n');
+      assert.strictEqual(m.parse('> a\n>   '), '<blockquote>\n<p>a</p>\n</blockquote>\n');
+      assert.strictEqual(m.parse('> a\n>\t'), '<blockquote>\n<p>a</p>\n</blockquote>\n');
+    }
+
+    // Token boundary: trailing whitespace-only line at EOF becomes a separate space token
+    const toks = Lexer.lex('a\n   ', { ...DEFAULT_GFM });
+    assert.deepStrictEqual(toks.map(t => [t.type, t.raw]), [['paragraph', 'a'], ['space', '\n   ']]);
+    assert.strictEqual(toks[0].text, 'a');
+
+    // Block extension with startBlock clipping before indented extension marker still fires cleanly
+    const mExt = new Marked(DEFAULT_GFM);
+    mExt.use({
+      extensions: [{
+        name: 'atBlock',
+        level: 'block',
+        start(src) { return src.indexOf('@ext'); },
+        tokenizer(src) {
+          const match = /^@ext\n?/.exec(src);
+          if (match) return { type: 'atBlock', raw: match[0] };
+        },
+        renderer() { return '<EXT>\n'; },
+      }],
+    });
+    assert.strictEqual(mExt.parse('a\n   @ext\n'), '<p>a\n   </p>\n<EXT>\n');
+    assert.strictEqual(mExt.parse('a\n@ext\n'), '<p>a</p>\n<EXT>\n');
   });
 });
