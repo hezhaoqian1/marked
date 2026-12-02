@@ -173,6 +173,24 @@
 
 ---
 
+## 4. CommonMark 0.31.2 三方差分规范修复（`20bc81f`、`eb26f79`）
+
+### `20bc81f` — `fix: stop paragraphs before whitespace-only blank lines at EOF`
+- **改动要点**：`src/rules.ts:152` `_paragraph` 将 `[ \t]+\n` 改为 `[ \t]+(?:\n|$)`，使文件末尾无换行的纯空格/制表符空白行（`a\n   `、`a\n\t`、`a\\\n   `、`> a\n>   `、`breaks: true`）按 CommonMark 0.31.2 §4.8 正确终止段落而非吞入 `<p>`；新增 `test/specs/new/paragraph_eof_blank_line.{md,html}` 与 `test/lab/spec-edge-cases.test.js` 全预设/引用/token 边界/`startBlock` 用例，并同步更新 `test/lab/oracle-hashes.json` 中 2 篇被连带修好的 fuzz 文档（`docs-200-249` #200 与 `docs-300-349` #337，各 `-3 B`，与 `commonmark.js` 逐字节一致）。
+- **三组硬指标（`fd934308` `VERDICT: APPROVE`，全量 `npm run test` + `recheck` SAFE + Oracle 6/6 + `extensions-compat` 100% + `spec-edge-cases` 100% + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,552 B` raw (`+6 B`) / `27,461 B` gz6 (`+1 B`, 余量 `39 B` `<= 27,500 B`) / `27,452 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `118.1 → 81.8 ms (10.94 MB/s, 1.44×)` / `59.1 → 52.5 ms (17.06 MB/s, 1.13×)`、`prose` `3.53×`/`3.10×`、`list` `1.36×`/`1.24×`、`table` `1.16×`/`1.39×`、`inline` `1.58×`/`1.31×`）；5 轮小文档 & 冷启动：冷启动 1 KB **`31.01 → 18.05 ms (0.58×)`**、`chat-1kb` `58.6 → 42.5 µs (1.38×)` / `45.5 → 30.9 µs (1.47×)`、`comment-5kb` `313.5 → 234.7 µs (1.34×)` / `268.5 → 195.5 µs (1.37×)`、`readme-20kb` `1388.4 → 1427.8 µs (0.97×)` / `1195.1 → 1049.8 µs (1.14×)`。
+  - **1 MB 交替对比 `38db235`（7 轮）**：`realistic-1mb` **`52.3 → 45.0 ms (22.25 MB/s, 1.16×)`** · `stress-prose-1mb` `15.3 → 12.6 ms (79.70 MB/s, 1.22×)` · `stress-table-1mb` **`80.3 → 52.8 ms (18.95 MB/s, 1.52×)`** · `stress-blockquote-code-1mb` `29.7 → 29.7 ms (33.64 MB/s, 1.00×)` · `stress-inline-1mb` `73.9 → 65.9 ms (15.17 MB/s, 1.12×)`。
+
+### `eb26f79` — `fix: enforce CommonMark §4.7 999-character link label limit`
+- **改动要点**：`src/rules.ts:154,364` 将 `_blockLabel` 与 `_boundedBlockLabel` 收敛为 `{1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})` 后置 lookbehind，按 CommonMark 0.31.2 §4.7 严格以实际字符数（含转义符、空白与换行）执行 999 字符上限，统一覆盖 `def`、`nolink`、`reflink`、图片引用与 `#maskSrc` `reflinkSearch`（支持超限第二括号 `[x][b*1000]` 回退短引用 `[x]`，同时保留超长链接文本 `[x*2000][a]`）；预审初轮抓到的未闭合 `[` 多扫回归经后置 lookbehind 彻底根除（`15k [\] + def` `#maskSrc` 从 `74.8 ms → 6.9 ms`，优于 `20e15f0` 的 `16.3 ms`）；新增 `test/specs/new/link_label_max_length.{md,html}` 与 `test/lab/spec-edge-cases.test.js` 22 组边界 + `#maskSrc` 线性时间守卫。
+- **三组硬指标（`fd934308` 复审 `VERDICT: APPROVE`，全量 `npm run test` + `recheck` SAFE + 0/2,028 Oracle + 145/145 Lab + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,642 B` raw (`+90 B`) / `27,484 B` gz6 (`+23 B`, 余量 `16 B` `<= 27,500 B`) / `27,474 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `122.8 → 101.3 ms (8.84 MB/s, 1.21×)` / `86.6 → 73.0 ms (12.27 MB/s, 1.19×)`、`prose` `3.26×`/`2.23×`、`list` `1.60×`/`1.40×`、`table` `1.06×`/`1.50×`、`inline` `1.51×`/`1.20×`）；5 轮小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`37.82 → 25.73 ms (0.68×)`**、`chat-1kb` `71.9 → 53.6 µs (1.34×)` / `64.9 → 39.2 µs (1.65×)`、`comment-5kb` `409.5 → 271.2 µs (1.51×)` / `341.0 → 252.9 µs (1.35×)`、`readme-20kb` `2097.7 → 1587.6 µs (1.32×)` / `1502.3 → 1246.7 µs (1.21×)`）。
+  - **1 MB 交替对比 `38db235`（7 轮）**：`realistic-1mb` **`60.5 → 52.6 ms (19.01 MB/s, 1.15×)`** · `stress-prose-1mb` `17.1 → 15.9 ms (62.88 MB/s, 1.08×)` · `stress-table-1mb` **`79.4 → 60.7 ms (16.47 MB/s, 1.31×)`** · `stress-inline-1mb` **`117.7 → 86.5 ms (11.56 MB/s, 1.36×)`**。
+
+---
+
 # 历史归档：CommonMark 千样本差分闭环 `#105–#112` + 上游 `#4286` 迭代栈 + 上游 5 Bug `#99–#103`
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，并随 `#111 af3c47a` 根治上游 `#4286` 递归栈溢出与 O(n²) 退化；现维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**，由回归门禁长期守护。

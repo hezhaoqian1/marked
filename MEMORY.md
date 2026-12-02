@@ -1,9 +1,12 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-02 · 大文档三刀 + `#4252` + 严格回溯审计 #4 双审全闭环 `38db235..f9e8f17`）
+## 当前主线状态（2026-12-02 · 审计 #4 双审闭环 + CommonMark §4.8 / §4.7 两笔规范修复 `20bc81f` / `eb26f79`）
 
-- **HEAD**: `f9e8f17`（+ 紧随文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
-- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `f9e8f17`：**`69,546 B` raw** `-193 B` vs `38db235` / **`27,460 B` gz6** / `27,450 B` gz9，余量 **`40 B`**，`.d.ts` 0 泄漏）。
+- **HEAD**: `eb26f79`（+ 紧随文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
+- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `eb26f79`：**`69,642 B` raw** / **`27,484 B` gz6** / `27,474 B` gz9，余量 **`16 B`**，`.d.ts` 0 泄漏）。
+- **CommonMark 0.31.2 规范修复（均获 `fd934308` `VERDICT: APPROVE`）**:
+  - **`20bc81f`**: `fix: stop paragraphs before whitespace-only blank lines at EOF`（`src/rules.ts:152` `_paragraph` `[ \t]+\n` → `[ \t]+(?:\n|$)`，`+1 B` gz6 → `27,461 B` gz6，同步修正 oracle fuzz 文档 #200 & #337 各 `-3 B` 与 `commonmark.js` 逐字节一致；10/10 1 MB 胜 `20e15f0`、冷启动 `18.05 vs 31.01 ms (0.58×)`）。
+  - **`eb26f79`**: `fix: enforce CommonMark §4.7 999-character link label limit`（`src/rules.ts:154,364` `_blockLabel`/`_boundedBlockLabel` 后置 lookbehind `{1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})`，`+23 B` gz6 → `27,484 B` gz6，余量 `16 B`，0/2,028 Oracle 差异，未闭合 `[` `#maskSrc` 优于 `20e15f0`；10/10 1 MB & 7/7 小文档全胜 `20e15f0`）。
 - **严格回溯审计 #4 (`38db235..f9e8f17`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`)**:
   - **`e510382`**: `refactor: hoist block appendTok and deduplicate container helpers`（`69,410 B` raw / `27,450 B` gz6，腾出 `50 B` 余量）。
   - **`fe1ebc2`**: `fix: replace NUL characters with U+FFFD per CommonMark §2.3 (#4252)`（`normSrc` `.replaceAll('\0', '\uFFFD')`，`69,438 B` raw / `27,469 B` gz6，`34/34` CM 0.31.2 语义一致，`0/2,028` Oracle）。
@@ -21,14 +24,14 @@
 - **递归防爆栈赛道已闭环（双审 `VERDICT: APPROVE`）**:
   - `fd934308` 逐笔 `APPROVE` `461cb03..38db235`；`4478a01a` 对全区间 `0efbcd3..38db235` 给出最终 `VERDICT: APPROVE`。
 - **下一步候选方向**:
-  1. **`#4050`（CommonMark §2.2 列表内代码块保留 `\t`）**：不改已有 `list_item_tabs.{md,html}`，需新建 `list_item_code_tabs.{md,html}`，并检查 `gz6 <= 27,500 B`（当前余量 `40 B`）。
-  2. **上游高价值独立 PR 拆分清单**（`#4286`/`#4298`/`#4297`/`#4236`/`#4295`/`#4267`/`#4252`/`#1471`/`#1462`/pedantic `O(n²)`）。
-  3. *(注：`#4201` 改变 `html.text` 尾 `\n` 与官方 `Lexer.test.js:1664` `html with trailing blank lines` 单测及 6 份 `renderExact` spec 冲突，暂不硬改；`#clipExt` 用户 `start()` 回调不可做不安全缓存。)*
+  1. **`#4050`（CommonMark §2.2 列表内代码块保留 `\t`）**：`fae404f4` 已实测非启发式 43/43 方案 `Option E2-slim`（复用 `expandBlockquoteTabs(lines, baseCol)` + `expandTabs(line, col, stop)` + `state._c`）需 `+266 B` gz6（会超 D20 `27,500 B` 约 `250 B`），待用户决定是否放宽 D20 至 `27,750 B` 或先做更深层结构去重。
+  2. **剩余 `<= 16 B` gz6 规范/质量修复与 Strict Retrospective Audit #5 (`f9e8f17..HEAD`)**；以及整理上游高价值独立 PR 拆分清单（`#4286`/`#4298`/`#4297`/`#4236`/`#4295`/`#4267`/`#4252`/`#1471`/`#1462`/pedantic `O(n²)`/§4.8/§4.7）。
+  3. *(注：`#4201` 改变 `html.text` 尾 `\n` 与官方 `Lexer.test.js:1664` `html with trailing blank lines` 单测及 6 份 `renderExact` spec 冲突，暂不硬改；`#clipExt` 用户 `start()` 回调不可做不安全缓存；微型提取 helper 会因打断 LZ77 反而增大 `gz6`。)*
 - **活跃长会话角色（复用勿重开）**:
-  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382` + `fe1ebc2` + `f9e8f17`，全 `APPROVE`）。
-  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（刚完成 `38db235..f9e8f17` 最终 `VERDICT: APPROVE`）。
-  - **Spec and Size Researcher (`research`, 只读)**: `fae404f4-7a2e-4f1e-b483-c14385e7eaf8`（已交付 Audit #4 `-230 B` 安全压缩方案）。
-  - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-3939`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382` + `fe1ebc2` + `f9e8f17` + `20bc81f` + `eb26f79`，全 `APPROVE`）。
+  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 `38db235..f9e8f17` 最终 `VERDICT: APPROVE`）。
+  - **Spec and Size Researcher (`research`, 只读)**: `fae404f4-7a2e-4f1e-b483-c14385e7eaf8`（已完成 `#4050` Option A/B/C/E2-slim 实测，注意其上下文已达 ~360k tokens，下次重任务前考虑按规则交接换新）。
+  - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-4415`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
 
 ---
 
