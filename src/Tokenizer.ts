@@ -33,11 +33,31 @@ import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
+function buildDelimEv(re: RegExp, target: string, lim: number): number[] {
+  const out: number[] = [];
+  re.lastIndex = 0;
+  for (let m: RegExpExecArray | null; (m = re.exec(target)) && m.index <= lim;) {
+    const r = m[1] || m[2] || m[3] || m[4] || m[5] || m[6];
+    if (r) out.push(m.index, m.index + m[0].length - r.length, r.length, m[3] || m[4] ? 0 : m[5] || m[6] ? 2 : 1);
+  }
+  return out;
+}
+
 const TBL_L2 = / {0,3}[|:-]/y;
 export const defLinks = new WeakSet<object>();
 export const trimInline = new WeakSet<Token[]>();
 export type BlockFrame = [string, Token[], boolean | Token, boolean, boolean, string?, number?, number?, number?] | ((fs: BlockFrame[]) => void);
 export const activeDefer: [object | null, BlockFrame[] | null] = [null, null];
+export const activeInlineDefer: [object | null, [string, Token[]] | null] = [null, null];
+type DelimCacheEntry = [string, Map<RegExp, [number[], Int32Array[], RegExp | null]>];
+export const delimCache = new WeakMap<object, DelimCacheEntry>();
+export const setDelimCache = (lx: object, v?: DelimCacheEntry): void => {
+  if (v) delimCache.set(lx, v);
+  else delimCache.delete(lx);
+};
+const setDelimSkip = (st: { _e?: number } | undefined, maskedSrc: string, srcStart: number, src: string, n: number): void => {
+  if (st && n > 1 && maskedSrc.slice(srcStart, srcStart + n) === src.slice(0, n)) st._e = n;
+};
 const takeDefer = (lx: object): BlockFrame[] | null => {
   if (activeDefer[0] !== lx) return null;
   const bf = activeDefer[1];
@@ -1589,20 +1609,74 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     openerCanClose = false,
     midRun = false,
   ): Tokens.Em | Tokens.Strong | Tokens.Del | undefined {
-    const ch = src[0], windowStart = maskedSrc.length - src.length + lLength;
-    const isDel = ch === '~', rem = runLength % 3;
-    if (maskedSrc.lastIndexOf(ch) < windowStart) return;
-    const target = maskedSrc.slice(windowStart);
-    endReg.lastIndex = 0;
-    let delimTotal = lLength, midDelimTotal = 0, midOpen = 0, m: RegExpExecArray | null;
-    while ((m = endReg.exec(target))) {
-      const r = m[1] || m[2] || m[3] || m[4] || m[5] || m[6];
-      if (!r) continue;
-      const rLength = r.length;
+    const ch = src[0], srcStart = maskedSrc.length - src.length, windowStart = srcStart + lLength;
+    const isDel = ch === '~', rem = runLength % 3, lx = this.lexer, st = lx?.state;
+    const rKey = isDel ? 'delRDelim' : ch === '*' ? 'emStrongRDelimAst' : 'emStrongRDelimUnd';
+    const isBuiltIn = !!st && srcStart >= 0 && (!isDel || lLength <= 2) && origInlineSets.some(s => endReg === s[rKey]);
+    let ev: number[], k = 0, baseOff = lLength;
+    if (isBuiltIn) {
+      let cached = delimCache.get(lx);
+      if (cached?.[0] !== maskedSrc) delimCache.set(lx, cached = [maskedSrc, new Map()]);
+      const map = cached[1];
+      let entry = map.get(endReg);
+      if (!entry) {
+        const lastCloser = maskedSrc.lastIndexOf(ch);
+        let altRe: RegExp | null = null;
+        if (lastCloser > 0) {
+          const sRe = endReg.source, cut = sRe[0] === '^' ? sRe.indexOf('|') : -1;
+          const scanRe = cut > 0 ? new RegExp(sRe.slice(cut + 1), endReg.flags) : endReg;
+          altRe = cut > 0 && maskedSrc.includes(ch === '*' ? '__' : '**') ? new RegExp(sRe.slice(1, cut), 'y') : null;
+          ev = buildDelimEv(scanRe, maskedSrc, lastCloser);
+        } else ev = [];
+        map.set(endReg, entry = [ev, [], altRe]);
+      }
+      ev = entry[0];
+      baseOff = -srcStart;
+      let scanStart = windowStart;
+      if (entry[2]) {
+        entry[2].lastIndex = windowStart;
+        scanStart += entry[2].exec(maskedSrc)?.[0].length ?? 0;
+      }
+      for (let hi = ev.length >> 2; k < hi;) {
+        const mid = (k + hi) >>> 1;
+        if (ev[mid << 2] < scanStart) k = mid + 1; else hi = mid;
+      }
+      const getMc = (cid: number) => {
+        let arr = entry![1][cid];
+        if (!arr) {
+          const n = ev.length >> 2, skipMod = !isDel && cid ? 3 - (cid >> 1) : -1, canClose = !!(cid & 1);
+          arr = new Int32Array(n + 1);
+          let mc = 0;
+          for (let i = n - 1; i >= 0; i--) {
+            const o = i << 2, rLen = ev[o + 2], kind = ev[o + 3];
+            if (!isDel || rLen === cid + 1) {
+              if (!kind) mc = mc > rLen ? mc - rLen : 0;
+              else if (skipMod === -1 || !(kind === 2 || canClose) || rLen % 3 !== skipMod) mc += rLen;
+            }
+            arr[i] = mc;
+          }
+          entry![1][cid] = arr;
+        }
+        return arr[k];
+      };
+      const maxClose = getMc(isDel ? lLength - 1 : (rem ? (rem << 1) | +openerCanClose : 0));
+      if (lLength > maxClose) {
+        if (!isDel) setDelimSkip(st, maskedSrc, srcStart, src, lLength - (this.options.pedantic ? getMc(0) : maxClose));
+        return;
+      }
+    } else {
+      const lastCloser = maskedSrc.lastIndexOf(ch);
+      if (lastCloser < windowStart) return;
+      ev = buildDelimEv(endReg, maskedSrc.slice(windowStart), lastCloser - windowStart);
+    }
+
+    let delimTotal = lLength, midDelimTotal = 0, midOpen = 0;
+    for (let o = k << 2; o < ev.length; o += 4) {
+      const rStart = ev[o + 1] + baseOff, rLength = ev[o + 2], evKind = ev[o + 3];
       if (isDel && rLength !== lLength) continue;
-      if (m[3] || m[4]) delimTotal += rLength;
-      else if (!isDel && (m[5] || m[6] || openerCanClose) && rem && !((runLength + rLength) % 3)) {
-        if (midRun && (m[5] || m[6])) midOpen = Math.abs(midOpen - rLength);
+      if (!evKind) delimTotal += rLength;
+      else if (!isDel && (evKind === 2 || openerCanClose) && rem && !((runLength + rLength) % 3)) {
+        if (midRun && evKind === 2) midOpen = Math.abs(midOpen - rLength);
         midDelimTotal += rLength;
       } else {
         if (midOpen && delimTotal - rLength < lLength) {
@@ -1611,10 +1685,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
         if ((delimTotal -= rLength) <= 0) {
           const used = Math.min(rLength, rLength + delimTotal + midDelimTotal);
-          const raw = src.slice(0, lLength + m.index + m[0].length - rLength + used);
+          const raw = src.slice(0, rStart + used);
           const d = isDel ? lLength : (Math.min(lLength, used) & 1 ? 1 : 2);
           const text = raw.slice(d, -d);
-          return { type: isDel ? 'del' : d === 1 ? 'em' : 'strong', raw, text, tokens: this.lexer.inlineTokens(text) } as Tokens.Em | Tokens.Strong | Tokens.Del;
+          const tokens: Token[] = activeInlineDefer[0] === lx ? (activeInlineDefer[1] = [text, []])[1] : lx.inlineTokens(text);
+          return { type: isDel ? 'del' : d === 1 ? 'em' : 'strong', raw, text, tokens } as Tokens.Em | Tokens.Strong | Tokens.Del;
         }
       }
     }
@@ -1627,10 +1702,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const match = ri.emStrongLDelim.exec(src);
     if (!match) return;
     const after = match[1] || match[2] || match[3] || match[4];
-    if (!after) return;
     const srcStart = maskedSrc.length - src.length;
-    const lLength = match[0].length - after.length;
-    const pedantic = !!this.options.pedantic;
+    const lLength = after ? match[0].length - after.length : match[0].length;
+    const st = this.lexer?.state, pedantic = !!this.options.pedantic;
+    if (!after) { setDelimSkip(st, maskedSrc, srcStart, src, lLength); return; }
 
     const midRun = prevChar.charCodeAt(0) === first;
     let runStart = srcStart;
@@ -1640,6 +1715,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const prevPunct = runStart < srcStart ? (prevChar = runPrevChar, runPrevPunct) : isPunct(prevChar, ri);
     const nextChar = match[1] || match[3] || '';
     if ((match[4] && this.rules.other.unicodeAlphaNumeric.test(prevChar)) || (nextChar && prevChar && !prevPunct)) {
+      if (pedantic ? first === 95 : runPrevChar === prevChar) setDelimSkip(st, maskedSrc, srcStart, src, lLength);
       return;
     }
 

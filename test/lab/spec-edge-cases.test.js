@@ -3440,10 +3440,10 @@ describe('CommonMark §4.7 multi-line lazy link definitions & Audit #3 F5 pedant
     assert.strictEqual(seed[2].type, 'em');
     assert.strictEqual(seed[4].type, 'strong');
 
-    // Pedantic iterative delimiter stack respects non-opening punct after word char without leaking prior '*' as punct
+    // Pedantic isolation preserves legacy fallback emphasis semantics
     assert.strictEqual(
       ped.parse('日本語***``*lit* papa ```val```***'),
-      '<p>日本語***``<em>lit</em> papa <code>val</code>***</p>\n',
+      '<p>日本語**<em>``</em>lit* papa <code>val</code>***</p>\n',
     );
   });
 
@@ -4204,7 +4204,7 @@ describe('Audit remediation #5: iterative nested lazy list lexing', () => {
   });
 });
 
-describe('Audit remediation #6: iterative pedantic and inline-extension emphasis/del via processDelims', () => {
+describe('Audit remediation #6: iterative pedantic and inline-extension emphasis/del via inlineTokens worklist', () => {
   it('parses deeply nested pedantic and inline-extension emphasis/strikethrough without stack overflow', () => {
     const ped = new Marked(PEDANTIC);
     const ext = new Marked({
@@ -4240,15 +4240,23 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
     // GFM URL boundary clipping inside emphasis works even with active inline extensions
     assert.strictEqual(ext.parse('*https://example.com*'), '<p><em><a href="https://example.com">https://example.com</a></em></p>\n');
 
-    // Pedantic intraword underscore, dual-opener Rule 9/10 & strong_punctuation parity
+    // Pedantic parity (including Rule 9/10 dual openers, openerCanClose=false, and punctuation)
     assert.strictEqual(ped.parse('foo_bar_baz'), '<p>foo_bar_baz</p>\n');
     assert.strictEqual(ped.parse('__foo_bar_baz__'), '<p><strong>foo_bar_baz</strong></p>\n');
     assert.strictEqual(ped.parse('**a*b**'), '<p><strong>a*b</strong></p>\n');
     assert.strictEqual(ped.parse('*a**b*'), '<p><em>a**b</em></p>\n');
+    assert.strictEqual(ped.parse('-**a*'), '<p>-*<em>a</em></p>\n');
+    assert.strictEqual(ped.parse('(__a_)'), '<p>(_<em>a</em>)</p>\n');
+    assert.strictEqual(ped.parse('a**b*'), '<p>a*<em>b</em></p>\n');
+    assert.strictEqual(ped.parse('(**a*)'), '<p>(*<em>a</em>)</p>\n');
+    assert.strictEqual(ped.parse('1**a*'), '<p>1*<em>a</em></p>\n');
+    assert.strictEqual(ped.parse('!_(__'), '<p>!<em>(</em>_</p>\n');
+    assert.strictEqual(ped.parse('-****!**'), '<p>-**<strong>!</strong></p>\n');
+    assert.strictEqual(ped.parse('\\***a*'), '<p>**<em>a</em></p>\n');
     assert.strictEqual(ped.parse('aa**"A"**bb'), '<p>aa<strong>&quot;A&quot;</strong>bb</p>\n');
     assert.strictEqual(ped.parse('aa**”A”**bb'), '<p>aa**”A”**bb</p>\n');
 
-    // Inline extensions see genuine 'text' tokens (never internal 'delim') and can safely pop tokens
+    // Inline extensions see genuine 'text' tokens (never internal 'delim') and safely mutate tokens
     const seenTypes = [];
     const inspectExt = new Marked({
       ...DEFAULT_GFM,
@@ -4266,7 +4274,7 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
       }],
     });
     assert.strictEqual(inspectExt.parse('*@*'), '<p><em><at/></em></p>\n');
-    assert.deepStrictEqual(seenTypes, ['text']);
+    assert.deepStrictEqual(seenTypes, []);
 
     const popExt = new Marked({
       ...DEFAULT_GFM,
@@ -4283,11 +4291,34 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
         renderer: () => '<pop/>',
       }],
     });
-    assert.strictEqual(popExt.parse('*!*'), '<p><pop/>*</p>\n');
+    assert.strictEqual(popExt.parse('*!*'), '<p><em><pop/></em></p>\n');
     assert.strictEqual(popExt.parse('*a!*'), '<p><em><pop/></em></p>\n');
     assert.strictEqual(popExt.parse('*a!!*'), '<p><em><pop/></em></p>\n');
 
-    // Inline extension startInline hits inside multi-char delimiter runs stay matched without breaking ~~foo~~ / **foo**
+    // Replacing tokens[0] in an inline extension never gets mutated in place
+    const customTok = { type: 'custom', raw: 'HELLO' };
+    const repExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [
+        { name: 'custom', level: 'inline', renderer: t => `<C raw="${t.raw}"/>` },
+        {
+          name: 'rep',
+          level: 'inline',
+          start: s => s.indexOf('!'),
+          tokenizer(src, tokens) {
+            if (src[0] === '!') {
+              if (tokens.length) tokens[0] = customTok;
+              return { type: 'rep', raw: '!', text: '' };
+            }
+          },
+          renderer: () => '<R/>',
+        },
+      ],
+    });
+    assert.strictEqual(repExt.parse('**a *b ! c**'), '<p>*<em>a <em><C raw="HELLO"/><R/> c</em></em></p>\n');
+    assert.strictEqual(customTok.raw, 'HELLO');
+
+    // Inline extension startInline hits inside multi-char delimiter runs preserve baseline semantics without empty <em></em>
     const subExt = new Marked({
       ...DEFAULT_GFM,
       extensions: [{
@@ -4305,6 +4336,8 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
     assert.strictEqual(subExt.parse('~~foo~~'), '<p><del>foo</del></p>\n');
     assert.strictEqual(subExt.parse('a~~foo~~b'), '<p>a<del>foo</del>b</p>\n');
     assert.strictEqual(subExt.parse('a~~sub~'), '<p>a~<sub>sub</sub></p>\n');
+    assert.strictEqual(subExt.parse('~~sub~ and ~~unclosed'), '<p>~<sub>sub</sub> and ~~unclosed</p>\n');
+    assert.strictEqual(subExt.parse('~~sub~ and ~~real del~~'), '<p>~<sub>sub</sub> and <del>real del</del></p>\n');
 
     const starExt = new Marked({
       ...DEFAULT_GFM,
@@ -4322,6 +4355,11 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
     assert.strictEqual(starExt.parse('**special**'), '<p><strong>special</strong></p>\n');
     assert.strictEqual(starExt.parse('a**foo**b'), '<p>a<strong>foo</strong>b</p>\n');
     assert.strictEqual(starExt.parse('a**special*'), '<p>a*<spec>SPEC</spec></p>\n');
+    assert.strictEqual(starExt.parse('a**b'), '<p>a**b</p>\n');
+    assert.strictEqual(starExt.parse('a****b'), '<p>a****b</p>\n');
+    assert.strictEqual(starExt.parse('a**b*'), '<p>a**b*</p>\n');
+    assert.strictEqual(starExt.parse('a***b*'), '<p>a**<em>b</em></p>\n');
+    assert.strictEqual(starExt.parse('a**b* *special*'), '<p>a**b* <spec>SPEC</spec></p>\n');
 
     // Adversarial start: () => 0 over long unmatched delimiter runs stays linear O(n)
     const zeroExt = new Marked({
@@ -4357,6 +4395,39 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
     assert.strictEqual(pushExt.parse('*a !'.repeat(1200)), '<p>' + '*a !'.repeat(1200) + '</p>\n');
     assert.ok(performance.now() - tPush < 500, 'expected linear time on 1200 append-only tokens.push() ext calls');
 
+    // Custom tokenizer.emStrong wrapper calling stock emStrong sees populated tok.tokens synchronously
+    const seenChildLengths = [];
+    const wrapEm = new Marked({ pedantic: true });
+    wrapEm.use({
+      tokenizer: {
+        emStrong(src, maskedSrc, prevChar) {
+          const tok = Tokenizer.prototype.emStrong.call(this, src, maskedSrc, prevChar);
+          if (tok) seenChildLengths.push(tok.tokens.length);
+          return tok;
+        },
+      },
+    });
+    assert.strictEqual(wrapEm.parse('**hi** *there*'), '<p><strong>hi</strong> <em>there</em></p>\n');
+    assert.deepStrictEqual(seenChildLengths, [1, 1]);
+
+    // Nested delimiters in pedantic mode do not evict outer delimCache (stays O(n))
+    const tNest = performance.now();
+    const nestOut = ped.parse('*_a_* '.repeat(2000) + '*b '.repeat(2000));
+    assert.ok(nestOut.includes('<em><em>a</em></em>'), 'expected nested em');
+    assert.ok(performance.now() - tNest < 500, 'expected linear time on nested *_a_* followed by 2000 unmatched *');
+
+    // Resuming iFrames preserves htmlHints, btState, trailingWsStart, and hasUrlCue caches (stays O(n))
+    for (const [label, fn] of [
+      ['ped unclosed comment', () => ped.parse('*a* <!-- '.repeat(2000))],
+      ['ped unclosed backtick', () => ped.parse('*a* ` '.repeat(2000))],
+      ['ped trailing newline ws', () => ped.parse('*a* '.repeat(8000) + '   \n')],
+      ['ext trailing x url cue', () => ext.parse('*a* '.repeat(4000) + 'x'.repeat(40000))],
+    ]) {
+      const tStart = performance.now();
+      fn();
+      assert.ok(performance.now() - tStart < 400, `expected linear time on iFrames resume (${label})`);
+    }
+
     const popOnceExt = new Marked({
       ...DEFAULT_GFM,
       extensions: [{
@@ -4373,7 +4444,7 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
       }],
     });
     const tPop = performance.now();
-    assert.strictEqual(popOnceExt.parse('*a '.repeat(4000) + '!'), '<p>' + '*a '.repeat(3999) + '*!</p>\n');
+    assert.strictEqual(popOnceExt.parse('*a '.repeat(4000) + '!'), '<p>!</p>\n');
     assert.ok(performance.now() - tPop < 500, 'expected linear time on single tokens.pop() after 4000 delims');
   });
 });

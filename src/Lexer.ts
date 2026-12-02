@@ -1,4 +1,4 @@
-import { _Tokenizer, activeDefer, defLinks, execMaskedLink, origTok, trimInline } from './Tokenizer.ts';
+import { _Tokenizer, activeDefer, activeInlineDefer, defLinks, delimCache, execMaskedLink, origTok, setDelimCache, trimInline } from './Tokenizer.ts';
 import type { BlockFrame } from './Tokenizer.ts';
 import { _defaults } from './defaults.ts';
 import {
@@ -57,15 +57,13 @@ const lhSep: (RegExp | undefined)[] = [];
 let pedNoLh: RegExp | undefined;
 let lhLead: RegExp | undefined;
 
-const PED_OPEN_PUNCT_RE = /[\p{Pi}\p{Ps}"']/u;
+/** Tuple `[ch, len, orig, flags(1=open|2=close), pos, node, prev, next]`. */
+type DelimNode = [number, number, number, number, number, number, number, number];
 
-/** Tuple `[ch, len, orig, flags(1=open|2=close|4=pedDual), pos, node, prev, next, tok]`. */
-type DelimNode = [number, number, number, number, number, number, number, number, Token];
-
-function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic, noMerge?: Token): void {
+function pushRawText(tokens: Token[], raw: string, escaped: boolean, decode?: boolean, tok?: Tokens.Generic): void {
   const text = tok ? tok.text : (!escaped && decode ? decodeNumericCharacterReferences(raw) : raw);
   const lastToken = tokens.at(-1);
-  if (lastToken?.type === 'text' && lastToken !== noMerge) {
+  if (lastToken?.type === 'text') {
     lastToken.raw += raw;
     lastToken.text += text;
   } else {
@@ -77,17 +75,11 @@ const delimCharClass = (s: string) => (!s || /\s/.test(s) ? 1 : origPunct.test(s
 const canCloseUrl = (f: number, ch: number, n: number, top?: DelimNode) =>
   f === 2 || (f === 3 && (ch === 126 || !(n % 3) || top?.[0] !== ch || (top[2] + n) % 3));
 
-function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number, gfm: boolean, ped: boolean): number {
+function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number, gfm: boolean): number {
   if (ch === 126 && len > 2) return 0;
   const before = lastCodePoint(fullSrc, pos), cp = fullSrc.codePointAt(pos + len);
   const after = cp === undefined ? '' : String.fromCodePoint(cp);
-  const b = delimCharClass(before), a = delimCharClass(after);
-  if (ped) {
-    const open = a !== 1 && (ch === 95 ? !!b : (a < 2 || PED_OPEN_PUNCT_RE.test(after) || !!b));
-    const close = b !== 1;
-    return +open | (+close << 1) | (+(close && a !== 1 && !(b === 0 && a === 2)) << 2);
-  }
-  const gfmStar = gfm && ch === 42;
+  const b = delimCharClass(before), a = delimCharClass(after), gfmStar = gfm && ch === 42;
   const left = a !== 1 && (a < 2 || (gfmStar && after === '~') || !!b);
   const right = b !== 1 && (b < 2 || (gfmStar && before === '~') || !!a);
   return ch === 95
@@ -95,13 +87,14 @@ function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number,
     : +left | (+right << 1);
 }
 
-function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fullSrc: string, ped: boolean): void {
+function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fullSrc: string): void {
   const nodes = tokens.slice(tokBase), nLen = nodes.length, prev: number[] = [], next: number[] = [];
   for (let i = 0; i < nLen; i++) { prev[i] = i - 1; next[i] = i + 1; }
   next[nLen - 1] = -1;
   let head = 0, ci = 0;
 
   const pushNode = (out: Token[], tok: Token) => {
+    if ((tok as Tokens.Generic).type === 'delim') (tok as Tokens.Generic).type = 'text';
     if (tok.type === 'text') pushRawText(out, tok.raw, false, false, tok as Tokens.Generic);
     else out.push(tok);
   };
@@ -112,19 +105,18 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     return n;
   };
   const bottom = new Int32Array(14).fill(-1);
-  const oDualBit = ped ? 4 : 2;
 
   while (ci >= 0) {
     const c = delims[ci];
     if (!(c[3] & 2)) { ci = c[7]; continue; }
-    const ch = c[0], cOrig = c[2], cOpen = c[3] & 1, cDual = ped ? (c[3] & 4) : cOpen;
-    const slot = ch === 126 ? 11 + cOrig : (ch === 95 ? 6 : 0) + (cDual ? 3 : 0) + (cOrig % 3);
+    const ch = c[0], cOrig = c[2], cOpen = c[3] & 1;
+    const slot = ch === 126 ? 11 + cOrig : (ch === 95 ? 6 : 0) + (cOpen ? 3 : 0) + (cOrig % 3);
     const stop = bottom[slot];
     let oi = c[6];
     while (oi >= 0 && delims[oi][4] > stop) {
       const o = delims[oi];
       if ((o[3] & 1) && o[0] === ch
-        && (ch === 126 ? o[2] === cOrig : !(((o[3] & oDualBit) || cDual) && (cOrig % 3) && !((o[2] + cOrig) % 3)))) {
+        && (ch === 126 ? o[2] === cOrig : !(((o[3] & 2) || cOpen) && (cOrig % 3) && !((o[2] + cOrig) % 3)))) {
         break;
       }
       oi = o[6];
@@ -572,258 +564,249 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const stockInline = stockCore && !ext?.inline && !ext?.startInline;
     const maskHook = o.hooks?.emStrongMask;
     const stockUrlGfm = stockCore && ri.url === origInGfm.url;
-    const hasHardBr = stockInline && src.includes(ri.br === origInGfm.br ? '  \n' : '\n');
-    const hasUrlCue = stockUrlGfm && URL_CUE_RE.test(src);
-    const useFastText = stockInline && !hasHardBr && !hasUrlCue;
-    const hasEntity = useFastText && src.includes('&#');
-    if (useFastText && !maskHook && src && !IS_TOK[src.charCodeAt(0)] && FAST_TEXT_RE.exec(src)![0].length === src.length) {
-      pushRawText(tokens, src, st.inRawBlock, hasEntity);
-      return tokens;
-    }
-    // One paren scan per inline run, shared with Tokenizer.link: without a
-    // ')' ahead the link regex cannot match, and skipping it avoids its
-    // quadratic backtracking over unterminated-link inputs like
-    // `'[a](b'.repeat(n)`. Extension tokenizers can pass generated text to
-    // nested runs, so each run must check its own source.
-    const hasBrk = src.includes('[');
-    const hm = hasBrk ? scanLinkSpans(src, ri, 0, !ped) : src;
-    const useDelimStack = stockCore;
+    const useDelimStack = stockInline && !ped;
     const hasDel = ri.delLDelim === origInGfm.delLDelim;
-    const maskedSrc = (!useDelimStack || maskHook) && (maskHook || !stockInline || /[*_~]/.test(src)) ? this.#maskSrc(src, hm !== src) : src;
+    const canDeferIn = !useDelimStack && this.inlineTokens === origInlineTokens
+      && (stockCore || sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS.slice(4, 9)));
+    const outTokens = tokens;
     const prevLP = st.linkParenPossible, prevHM = st._h, prevUW = st._u;
-    st.linkParenPossible = src.includes(')');
-    st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
+    const prevID0 = activeInlineDefer[0], prevID1 = activeInlineDefer[1], prevDC = !useDelimStack ? delimCache.get(this) : undefined;
+    activeInlineDefer[0] = activeInlineDefer[1] = null;
+    type InlineFrame = [
+      string, Token[], string, string, boolean, [string, string, string] | undefined,
+      number, number, Token, ReturnType<typeof delimCache.get>,
+      boolean, boolean, boolean, boolean, number, HtmlCloserHints | null, BacktickState | null,
+    ];
+    let iFrames: InlineFrame[] | undefined;
+    let fullSrc = src, maskedSrc = src, noEmailBefore = 0, lastAt = -2, resumed = false;
+    let hasHardBr = false, hasUrlCue = false, useFastText = false, hasEntity = false, trailingWsStart = 0;
+    let htmlHints: HtmlCloserHints | null = null, btState: BacktickState | null = null;
     try {
-      const fullSrc = src, dSrc = maskHook ? maskedSrc : fullSrc;
-      const tokBase = tokens.length;
-      let delims: DelimNode[] | null = null;
-      const open = [0, 0, 0, 0];
-      let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0;
-      const needOpen = (stockUrlGfm && hasUrlCue) || (!stockInline && !!ext?.startInline);
-      const trackOpen = (d: DelimNode, prev?: DelimNode) => {
-        const os = d[0] === 42 ? 0 : d[0] === 95 ? 1 : 1 + d[1];
-        if (open[os] && canCloseUrl(d[3], d[0], d[1], prev)) {
-          if (!(open[os] = Math.max(0, open[os] - d[1]))) openMask &= ~(1 << os);
-        } else if (d[3] & 1) { open[os] += d[1]; openMask |= 1 << os; }
-      };
-      const trailingWsStart = stockInline && !st._b && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
-      let htmlHints: HtmlCloserHints | null = null;
-      let btState: BacktickState | null = null;
-      let lastDouble: Record<number, number> | undefined;
-      let delimRunEnd = 0, delimRunFlags = 0;
-      let noEmailBefore = 0;
-      let lastAt = -2;
-      let keepPrevChar = false;
-      let prevChar = '';
-      let srcLength = Infinity;
-      const addText = (raw: string, esc = false, dec = false, tok?: Tokens.Generic) =>
-        pushRawText(tokens, raw, esc, dec, tok, delims?.at(-1)?.[8]);
-      while (src) {
-        if (src.length < srcLength) {
-          srcLength = src.length;
-        } else {
-          this.#infiniteLoopError(src.charCodeAt(0));
-          break;
-        }
-
-        const pos = fullSrc.length - src.length;
-
-        if (!keepPrevChar) {
-          prevChar = '';
-        }
-        keepPrevChar = false;
-
-        let token: Tokens.Generic | undefined;
-
-        // extensions
-        if (ext?.inline) {
-          const prevLen = tokens.length;
-          token = runExtensions(this, ext.inline, src, tokens);
-          const ld = delims?.at(-1);
-          if (ld && ((tokens.length < prevLen) || tokens[tokBase + ld[5]] !== ld[8] || ld[8].raw.length !== ld[1])) {
-            let w = 0, ti = tokBase;
-            for (const d of delims!) {
-              if (d[8].raw.length !== d[1]) continue;
-              let slot = ti;
-              while (slot < tokens.length && tokens[slot] !== d[8]) slot++;
-              if (slot >= tokens.length) continue;
-              ti = slot + 1;
-              d[5] = slot - tokBase;
-              d[6] = w - 1;
-              d[7] = -1;
-              if (w) delims![w - 1][7] = w;
-              delims![w++] = d;
-            }
-            delims!.length = w;
-            if (!w) delims = null;
-            if (needOpen) {
-              open.fill(0);
-              openMask = 0;
-              if (delims) for (let i = 0; i < delims.length; i++) trackOpen(delims[i], delims[i - 1]);
-            }
-          }
-          if (token) {
-            src = src.slice(token.raw.length);
-            tokens.push(token);
-            continue;
+      for (;;) {
+        if (!resumed) {
+          hasHardBr = stockInline && src.includes(ri.br === origInGfm.br ? '  \n' : '\n');
+          hasUrlCue = stockUrlGfm && URL_CUE_RE.test(src);
+          useFastText = stockInline && !hasHardBr && !hasUrlCue;
+          hasEntity = useFastText && src.includes('&#');
+          if (useFastText && !maskHook && src && !IS_TOK[src.charCodeAt(0)] && FAST_TEXT_RE.exec(src)![0].length === src.length) {
+            pushRawText(tokens, src, st.inRawBlock, hasEntity);
+            src = '';
+          } else {
+            const hasBrk = src.includes('[');
+            const hm = hasBrk ? scanLinkSpans(src, ri, 0, !ped) : src;
+            fullSrc = src;
+            maskedSrc = (!useDelimStack || maskHook) && (maskHook || !stockInline || /[*_~]/.test(src)) ? this.#maskSrc(src, hm !== src) : src;
+            st.linkParenPossible = src.includes(')');
+            st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
+            noEmailBefore = 0;
+            lastAt = -2;
+            trailingWsStart = stockInline && !st._b && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
+            htmlHints = btState = null;
           }
         }
+        const dSrc = maskHook ? maskedSrc : fullSrc;
+        const tokBase = tokens.length;
+        let delims: DelimNode[] | null = null;
+        const open = [0, 0, 0, 0];
+        let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0;
+        let keepPrevChar = false;
+        let prevChar = '';
+        let srcLength = Infinity;
+        let pushed = false;
+        while (src) {
+          if (src.length < srcLength) {
+            srcLength = src.length;
+          } else {
+            this.#infiniteLoopError(src.charCodeAt(0));
+            break;
+          }
 
-        const firstCode = src.charCodeAt(0);
-        if (!stockInline || IS_TOK[firstCode] || (hasHardBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
-          if (st._h) st._h[2] = src;
-          // escape, tag, link
-          if (token = t.escape(src)
-            || ((!stockInline || (firstCode === 60 && canMatchTagAt(fullSrc, pos, htmlHints ??= [-2, -2, -2, -2]))) ? t.tag(src) : undefined)
-            || t.link(src)) {
+          const pos = fullSrc.length - src.length;
+
+          if (!keepPrevChar) {
+            prevChar = '';
+          }
+          keepPrevChar = false;
+
+          let token: Tokens.Generic | undefined;
+
+          // extensions
+          if (ext?.inline && (token = runExtensions(this, ext.inline, src, tokens))) {
             src = src.slice(token.raw.length);
             tokens.push(token);
             continue;
           }
 
-          // reflink, nolink
-          if (token = t.reflink(src, this.tokens.links)) {
-            src = src.slice(token.raw.length);
-            if (token.type === 'text') addText(token.raw, false, false, token);
-            else tokens.push(token);
-            continue;
-          }
-
-          st._e = 0;
-          if (useDelimStack && (firstCode === 42 || firstCode === 95 || (hasDel && firstCode === 126))
-            && dSrc.charCodeAt(pos) === firstCode) {
-            let n: number, flags: number;
-            if (pos < delimRunEnd) {
-              n = delimRunEnd - pos;
-              flags = delimRunFlags;
-            } else {
-              n = 1;
-              while (src.charCodeAt(n) === firstCode && dSrc.charCodeAt(pos + n) === firstCode) n++;
-              flags = classifyDelimRun(fullSrc, pos, n, firstCode, hasDel, ped);
-              delimRunEnd = pos + n;
-              delimRunFlags = flags;
-            }
-            if ((flags & 1) && !stockInline && ext?.startInline && n > 1
-              && !((flags & 2) && open[firstCode === 42 ? 0 : firstCode === 95 ? 1 : 1 + n])) {
-              const cl = this.#clipExt(src, ext.startInline).length;
-              if (cl < n && ((lastDouble ??= {})[firstCode] ??= fullSrc.lastIndexOf(src[0] + src[0])) < pos + n) {
-                if (firstCode === 126) flags = 0;
-                n = cl;
-              }
-            }
-            if (flags) {
-              const run = src.slice(0, n), tok: Tokens.Text = { type: 'text', raw: run, text: run, escaped: st.inRawBlock };
-              const list = delims ??= [], idx = list.length;
-              if (idx) list[idx - 1][7] = idx;
-              const node: DelimNode = [firstCode, n, n, flags, pos, tokens.length - tokBase, idx - 1, -1, tok];
-              list.push(node);
-              if (needOpen) trackOpen(node, list[idx - 1]);
-              tokens.push(tok);
-              src = src.slice(n);
-              continue;
-            }
-            st._e = n;
-          } else if (token = (!useDelimStack ? t.emStrong(src, maskedSrc, prevChar) : undefined)
-            || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) ? t.codespan(src) : undefined)
-            || ((!stockInline || pos < trailingWsStart) ? t.br(src) : undefined)
-            || (!useDelimStack ? t.del(src, maskedSrc, prevChar) : undefined)
-            || t.autolink(src)) {
-            src = src.slice(token.raw.length);
-            tokens.push(token);
-            continue;
-          }
-        }
-
-        // url (gfm)
-        if (!st.inLink && (!st._e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
-          // GFM §6.9: an extended `www.` autolink may only start at line start,
-          // after whitespace, or after `*`, `_`, `~`, or `(`. Non-text tokens
-          // like `[` (failed reflink) or `\[`/`\"`/`\.` (escape) must not allow
-          // a following `www.` to trigger an autolink.
-          const lt = firstCode === 119 && pos && ri.url === origInGfm.url && src.startsWith('www.') ? tokens.at(-1)?.type : '';
-          const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
-          const isPfx = !bw && URL_PREFIX_RE.test(src);
-          const canUrl = !stockUrlGfm || isPfx
-            || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
-          if (canUrl) {
-            st._u = bw;
-            let urlSrc = src;
-            if (openMask && stockUrlGfm) {
-              if (isPfx && pos < noUrlEnd && !(openMask & ~noUrlMask) && (!noUrlClip || (openMask & noUrlClip))) {
-                if (noUrlClip) urlSrc = src.slice(0, noUrlEnd - pos);
-              } else {
-                let i = 0, sawAt = isPfx, clipBit = 0;
-                for (; i < src.length; i++) {
-                  const c = src.charCodeAt(i);
-                  if (isPfx ? (c <= 32 || c === 60 || (c >= 160 && /\s/.test(src[i]))) : ((sawAt || c !== 64) && NOT_EMAIL_LOCAL_RE.test(src[i]))) break;
-                  if (c === 64) sawAt = true;
-                  else if (sawAt && (c === 42 || c === 95 || (hasDel && c === 126)) && dSrc.charCodeAt(pos + i) === c) {
-                    let n = 1;
-                    while (src.charCodeAt(i + n) === c && dSrc.charCodeAt(pos + i + n) === c) n++;
-                    const os = c === 42 ? 0 : c === 95 ? 1 : 1 + n;
-                    if (open[os] && canCloseUrl(classifyDelimRun(fullSrc, pos + i, n, c, hasDel, ped), c, n, delims!.at(-1))) {
-                      urlSrc = src.slice(0, i);
-                      clipBit = 1 << os;
-                      break;
-                    }
-                    i += n - 1;
-                  }
-                }
-                if (isPfx) {
-                  noUrlMask = pos < noUrlEnd && pos + i === noUrlEnd ? noUrlMask | openMask : openMask;
-                  noUrlEnd = pos + i;
-                  noUrlClip = clipBit;
-                }
-              }
-            }
-            token = t.url(urlSrc);
-            if (urlSrc !== src && token?.raw.length !== urlSrc.length) token = isPfx ? token : t.url(src);
-            st._u = false;
-            if (token) {
-              st._e = 0;
+          const firstCode = src.charCodeAt(0);
+          if (!stockInline || IS_TOK[firstCode] || (hasHardBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
+            if (st._h) st._h[2] = src;
+            // escape, tag, link
+            if (token = t.escape(src)
+              || ((!stockInline || (firstCode === 60 && canMatchTagAt(fullSrc, pos, htmlHints ??= [-2, -2, -2, -2]))) ? t.tag(src) : undefined)
+              || t.link(src)) {
               src = src.slice(token.raw.length);
               tokens.push(token);
               continue;
             }
-            if (stockUrlGfm && pos >= noEmailBefore) {
-              const m = NOT_EMAIL_LOCAL_RE.exec(src);
-              noEmailBefore = pos + (m ? m.index + 1 : src.length);
+
+            // reflink, nolink
+            if (token = t.reflink(src, this.tokens.links)) {
+              src = src.slice(token.raw.length);
+              if (token.type === 'text') pushRawText(tokens, token.raw, false, false, token);
+              else tokens.push(token);
+              continue;
+            }
+
+            st._e = 0;
+            if (useDelimStack && (firstCode === 42 || firstCode === 95 || (hasDel && firstCode === 126))
+              && dSrc.charCodeAt(pos) === firstCode) {
+              let n = 1;
+              while (src.charCodeAt(n) === firstCode && dSrc.charCodeAt(pos + n) === firstCode) n++;
+              const flags = classifyDelimRun(fullSrc, pos, n, firstCode, hasDel);
+              if (flags) {
+                const run = src.slice(0, n), list = delims ??= [], idx = list.length;
+                if (idx) list[idx - 1][7] = idx;
+                list.push([firstCode, n, n, flags, pos, tokens.length - tokBase, idx - 1, -1]);
+                if (stockUrlGfm && hasUrlCue) {
+                  const os = firstCode === 42 ? 0 : firstCode === 95 ? 1 : 1 + n;
+                  if (open[os] && canCloseUrl(flags, firstCode, n, list[idx - 1])) {
+                    if (!(open[os] = Math.max(0, open[os] - n))) openMask &= ~(1 << os);
+                  } else if (flags & 1) { open[os] += n; openMask |= 1 << os; }
+                }
+                tokens.push({ type: 'delim', raw: run, text: run, escaped: st.inRawBlock } as unknown as Tokens.Text);
+                src = src.slice(n);
+                continue;
+              }
+              st._e = n;
+            } else {
+              if (canDeferIn) activeInlineDefer[0] = this;
+              token = (!useDelimStack ? t.emStrong(src, maskedSrc, prevChar) : undefined)
+                || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) ? t.codespan(src) : undefined)
+                || ((!stockInline || pos < trailingWsStart) ? t.br(src) : undefined)
+                || (!useDelimStack ? t.del(src, maskedSrc, prevChar) : undefined)
+                || t.autolink(src);
+              activeInlineDefer[0] = null;
+              if (token) {
+                const sub = activeInlineDefer[1];
+                if (sub) {
+                  activeInlineDefer[1] = null;
+                  (iFrames ??= []).push([
+                    src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
+                    noEmailBefore, lastAt, token, delimCache.get(this),
+                    hasHardBr, hasUrlCue, useFastText, hasEntity, trailingWsStart, htmlHints, btState,
+                  ]);
+                  src = sub[0];
+                  tokens = sub[1];
+                  resumed = false;
+                  pushed = true;
+                  break;
+                }
+                src = src.slice(token.raw.length);
+                tokens.push(token);
+                continue;
+              }
             }
           }
+
+          // url (gfm)
+          if (!st.inLink && (!st._e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
+            const lt = firstCode === 119 && pos && ri.url === origInGfm.url && src.startsWith('www.') ? tokens.at(-1)?.type : '';
+            const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
+            const isPfx = !bw && URL_PREFIX_RE.test(src);
+            const canUrl = !stockUrlGfm || isPfx
+              || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
+            if (canUrl) {
+              st._u = bw;
+              let urlSrc = src;
+              if (openMask && stockUrlGfm) {
+                if (isPfx && pos < noUrlEnd && !(openMask & ~noUrlMask) && (!noUrlClip || (openMask & noUrlClip))) {
+                  if (noUrlClip) urlSrc = src.slice(0, noUrlEnd - pos);
+                } else {
+                  let i = 0, sawAt = isPfx, clipBit = 0;
+                  for (; i < src.length; i++) {
+                    const c = src.charCodeAt(i);
+                    if (isPfx ? (c <= 32 || c === 60 || (c >= 160 && /\s/.test(src[i]))) : ((sawAt || c !== 64) && NOT_EMAIL_LOCAL_RE.test(src[i]))) break;
+                    if (c === 64) sawAt = true;
+                    else if (sawAt && (c === 42 || c === 95 || (hasDel && c === 126)) && dSrc.charCodeAt(pos + i) === c) {
+                      let n = 1;
+                      while (src.charCodeAt(i + n) === c && dSrc.charCodeAt(pos + i + n) === c) n++;
+                      const os = c === 42 ? 0 : c === 95 ? 1 : 1 + n;
+                      if (open[os] && canCloseUrl(classifyDelimRun(fullSrc, pos + i, n, c, hasDel), c, n, delims!.at(-1))) {
+                        urlSrc = src.slice(0, i);
+                        clipBit = 1 << os;
+                        break;
+                      }
+                      i += n - 1;
+                    }
+                  }
+                  if (isPfx) {
+                    noUrlMask = pos < noUrlEnd && pos + i === noUrlEnd ? noUrlMask | openMask : openMask;
+                    noUrlEnd = pos + i;
+                    noUrlClip = clipBit;
+                  }
+                }
+              }
+              token = t.url(urlSrc);
+              if (urlSrc !== src && token?.raw.length !== urlSrc.length) token = isPfx ? token : t.url(src);
+              st._u = false;
+              if (token) {
+                st._e = 0;
+                src = src.slice(token.raw.length);
+                tokens.push(token);
+                continue;
+              }
+              if (stockUrlGfm && pos >= noEmailBefore) {
+                const m = NOT_EMAIL_LOCAL_RE.exec(src);
+                noEmailBefore = pos + (m ? m.index + 1 : src.length);
+              }
+            }
+          }
+
+          // text
+          let raw: string;
+          const clipSrc = !useFastText && !stockInline ? this.#clipExt(src, ext?.startInline) : src;
+          const emE = st._e && (stockInline || clipSrc.length >= st._e) ? st._e : 0;
+          if (emE) {
+            raw = src.slice(0, emE);
+            st._e = 0;
+            pushRawText(tokens, raw, st.inRawBlock);
+          } else if (stockInline && pos >= trailingWsStart) {
+            pushRawText(tokens, src, st.inRawBlock);
+            break;
+          } else if (useFastText) {
+            raw = FAST_TEXT_RE.exec(src)![0];
+            pushRawText(tokens, raw, st.inRawBlock, hasEntity);
+          } else if (token = t.inlineText(clipSrc)) {
+            raw = token.raw;
+            if (token.type === 'text') pushRawText(tokens, token.raw, false, false, token);
+            else tokens.push(token);
+          } else {
+            this.#infiniteLoopError(firstCode);
+            break;
+          }
+          src = src.slice(raw.length);
+          const lc = lastCodePoint(raw, raw.length);
+          if (lc !== '_' || src[0] !== '_') prevChar = lc; // Track prevChar before string of ____ started
+          keepPrevChar = true;
         }
 
-        // text
-        let raw: string;
-        const clipSrc = !useFastText && !stockInline ? this.#clipExt(src, ext?.startInline) : src;
-        const emE = st._e && (stockInline || clipSrc.length >= st._e) ? st._e : 0;
-        if (emE) {
-          raw = src.slice(0, emE);
-          st._e = 0;
-          addText(raw, st.inRawBlock);
-        } else if (stockInline && pos >= trailingWsStart) {
-          addText(src, st.inRawBlock);
-          break;
-        } else if (useFastText) {
-          raw = FAST_TEXT_RE.exec(src)![0];
-          addText(raw, st.inRawBlock, hasEntity);
-        } else if (token = t.inlineText(clipSrc)) {
-          raw = token.raw;
-          if (token.type === 'text') addText(token.raw, false, false, token);
-          else tokens.push(token);
-        } else {
-          this.#infiniteLoopError(firstCode);
-          break;
-        }
-        src = src.slice(raw.length);
-        const lc = lastCodePoint(raw, raw.length);
-        if (lc !== '_' || src[0] !== '_') prevChar = lc; // Track prevChar before string of ____ started
-        keepPrevChar = true;
+        if (pushed) continue;
+        if (delims) processDelims(tokens, tokBase, delims, fullSrc);
+        if (!iFrames?.length) return outTokens;
+        let tok: Token, dc: ReturnType<typeof delimCache.get>;
+        [
+          src, tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
+          noEmailBefore, lastAt, tok, dc,
+          hasHardBr, hasUrlCue, useFastText, hasEntity, trailingWsStart, htmlHints, btState,
+        ] = iFrames.pop()!;
+        tokens.push(tok);
+        setDelimCache(this, dc);
+        resumed = true;
       }
-
-      if (delims) processDelims(tokens, tokBase, delims, fullSrc, ped);
-      return tokens;
     } finally {
-      // Restore the outer run's flag for the rest of its loop.
+      activeInlineDefer[0] = prevID0;
+      activeInlineDefer[1] = prevID1;
+      if (!useDelimStack) setDelimCache(this, prevDC);
       st._u = prevUW;
       st.linkParenPossible = prevLP;
       st._h = prevHM;
@@ -956,3 +939,4 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 }
 
 const origBlockTokens = _Lexer.prototype.blockTokens;
+const origInlineTokens = _Lexer.prototype.inlineTokens;
