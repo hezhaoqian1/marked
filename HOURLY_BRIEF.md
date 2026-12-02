@@ -47,14 +47,36 @@
 
 ### 2.2 已定位的超线性 `O(n²)` 与 1 MB 核心热点（`fae404f4` V8 CPU Profile + 基线复现）
 
-| 目标项 | 基线 (`38db235`) 实测 / 热点占比 | 计划切刀顺序 |
+| 目标项 | 基线 (`38db235`) 实测 / 热点占比 | 状态 / 切刀顺序 |
 |---|---|---|
-| `blockPedantic.html` (`'<div>\n\n'.repeat(n)`) | `2500: 16.08 ms` → **`5000: 55.87 ms` (`3.47×`, `O(N²)`)** | **Cut 1** |
-| `blockPedantic.def` (`'[a\n\n'.repeat(n)`) | `4000: 64.80 ms` → **`8000: 236.05 ms` (`3.64×`, `O(N²)`)** | **Cut 1** |
-| `trimCell` 零正则 + `hr`/`reflink`/`text` 热路径早退 | `table-1mb` `114.7 ms`（`trimCell` 曾让 table GFM 损失 ~30%） | **Cut 1** |
-| `URL_CUE_RE` 对 `[text](https://...)` 误报 + `processDelims` 2-delim 零分配快路径 | `prose-1mb` **20.1%**、`table-1mb` **25.9% GC**、`inline-1mb` **23.3%** | **Cut 2** |
-| `list` `matchers` 缓存 + `endsListItem` charCode 预筛 + `hasLh` 单行跳过 | `list-1mb` **50%**、`prose-1mb` **8.3%**、`realistic-1mb` **3.1%** | **Cut 3** |
-| `Parser.ts` 扁平内联快循环 + `Renderer.table` 零包装 + 字节回收 | `table-1mb` **31%** (`38.2 ms`) | **Cut 4** |
+| `URL_CUE_RE` 对 `[text](https://...)` 误报 + `processDelims` 2-delim 零分配快路径 + 字节回收 | `prose-1mb` **20.1%**、`table-1mb` **25.9% GC**、`inline-1mb` **23.3%** | **✅ Cut 1 (`49260bf`)** |
+| `blockPedantic.html` (`'<div>\n\n'.repeat(n)`) & `blockPedantic.def` (`'[a\n\n'.repeat(n)`) | `html 5000: 55.87 ms (3.47×)`、`def 8000: 236.05 ms (3.64×)`（真 `O(N²)`） | **Cut 2（进行中）** |
+| `trimCell` 零正则 + `hr`/`text`/`hasLh` 热路径早退 | `table-1mb` `~25–30%`、`prose-1mb` `8.3%`、`realistic-1mb` `3.1%` | **Cut 2（进行中）** |
+| `list` `matchers` 缓存 + `endsListItem` charCode 预筛 | `list-1mb` **50%** | **Cut 3** |
+| `Parser.ts` 扁平内联快循环 + `Renderer.table` 零包装 | `table-1mb` **31%** (`38.2 ms`) | **Cut 4** |
+
+### 2.3 逐刀 1 MB 前后耗时与打包字节记录
+
+#### Cut 1 (`49260bf`) — `perf(inline): bypass URL_CUE_RE link false positives with O(n) watermark, add 2-delim processDelims fast path, and reclaim bundle bytes`
+- **改动要点**：
+  1. `Lexer.inlineTokens` 用互斥区间水位线 `urlFailEnd` + 非全局 `URL_CUE_RE.test()` 消除 `[text](https://...)` 导致的 `FAST_TEXT_RE` 回退，数学保证严格 `O(n)`（`'a mailto:'.repeat(8000)` `< 13 ms`）；
+  2. `processDelims` 模块级复用 `DELIM_BOTTOM = new Int32Array(14)` + 零分配 2-delim 快路径 + 懒分配 `open`；
+  3. 同步回收内部冗余（`appendBq` 去重、`listBulletPrefix`、移除 `#continueChild` 冗余微跳过等），为后续切刀腾出 `gz6` 余量。
+- **7 轮交替 1 MB 前后对比（Before `38db235` vs After `49260bf`，输出 Hash 6/6 PASS）**：
+
+| 1 MB 语料 | Before (`38db235`) | After (`49260bf`) | 提速 / 耗时变化 | After 吞吐 | Parity |
+|---|---:|---:|---:|---:|---|
+| **`realistic-1mb`** | **`61.9 ms`** | **`52.4 ms`** | **`1.18×` (`-15.3%`)** | **`19.08 MB/s`** | PASS |
+| **`stress-table-1mb`** | **`91.6 ms`** | **`84.7 ms`** | **`1.08×` (`-7.5%`)** | **`11.81 MB/s`** | PASS |
+| `stress-inline-1mb` | `96.1 ms` | `94.1 ms` | `1.02×` (`-2.1%`) | `10.63 MB/s` | PASS |
+| `stress-prose-1mb` | `15.0 ms` | `15.1 ms` | `0.99×` | `66.40 MB/s` | PASS |
+| `stress-blockquote-code-1mb` | `40.2 ms` | `40.5 ms` | `0.99×` | `24.69 MB/s` | PASS |
+| `stress-list-1mb` | `55.7 ms` | `57.3 ms` | `0.97×` | `17.45 MB/s` | PASS |
+
+- **三组硬指标（`49260bf`，`fd934308` `VERDICT: APPROVE`，144/144 Lab / 0/2,028 Oracle / 24/24 LINEAR）**：
+  - **打包字节（`lib/marked.esm.js`）**：`69,739 B` raw / `27,482 B` gz6 / `27,478 B` gz9 → **`69,441 B` raw (`-298 B`) / `27,422 B` gz6 (`-60 B`, 距 `27,500 B` 上限余量 `78 B`) / `27,412 B` gz9**；`lib/marked.d.ts` **0 泄漏**。
+  - **1 MB 交替对比 `20e15f0`（10/10 全胜）**：`realistic` `1.22×`/`1.12×` · `prose` `3.41×` (`110.62 MB/s`)/`2.46×` · `list` `1.63×`/`1.49×` · `table` `1.24×`/`1.52×` · `inline` `1.46×`/`1.37×`。
+  - **小文档 & 冷启动（7/7 全胜）**：5 进程冷启动 1 KB **`20.60 vs 25.72 ms (0.80×)`** · `chat-1kb` `1.68×`/`1.62×` · `comment-5kb` `1.52×`/`1.49×` · `readme-20kb` `1.70×`/`1.41×`。
 
 ---
 
