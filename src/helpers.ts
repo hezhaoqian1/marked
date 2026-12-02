@@ -178,7 +178,7 @@ export function expandTabs(line: string, indent = 0) {
 /**
  * Expands the tabs in block quote markers and the indentation after them to spaces, with tab
  * stops measured from the start of the line. Inside fenced code the indentation is code content,
- * so a tab there stays literal. Lines from the first list item on are returned as is, because
+ * so a tab there stays literal. Lines after the first list item line are returned as is, because
  * the item's columns and the fences inside it are not tracked here.
  */
 export function expandBlockquoteTabs(lines: string[]) {
@@ -210,8 +210,7 @@ export function expandBlockquoteTabs(lines: string[]) {
       return prefix + (fence ? kIndent : indent) + rest;
     }
     fence = undefined;
-    if (inList = other.blockquoteListItemStart.test(content)) return line;
-    if (fence = other.blockquoteFenceOpen.exec(content)?.[1]) fDepth = depth;
+    if (!(inList = other.blockquoteListItemStart.test(content)) && (fence = other.blockquoteFenceOpen.exec(content)?.[1])) fDepth = depth;
     return prefix + indent + rest;
   }).join('\n');
 }

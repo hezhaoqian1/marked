@@ -5149,3 +5149,39 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
     }
   });
 });
+
+describe('CommonMark §2.2: expanded tabs before list markers in blockquotes', () => {
+  it('preserves expanded leading tab indentation before list markers, setext underlines, and thematic breaks across presets', () => {
+    const gfm = new Marked({ gfm: true, breaks: false, pedantic: false });
+    const cm = new Marked({ gfm: false, breaks: false, pedantic: false });
+    const brk = new Marked({ gfm: true, breaks: true, pedantic: false });
+
+    const cases = [
+      ['bq-sp-tab-star', '> \t*', '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n'],
+      ['bq-sp-tab-dash', '> \t-', '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n'],
+      ['bq-2sp-tab-star', '>  \t*', '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n'],
+      ['bq-3sp-tab-code', '>   \t*', '<blockquote>\n<pre><code>  *\n</code></pre>\n</blockquote>\n'],
+      ['bq-para-sp-tab-ul', '>a\n> \t- d', '<blockquote>\n<p>a</p>\n<ul>\n<li>d</li>\n</ul>\n</blockquote>\n'],
+      ['bq-para-2sp-tab-ol', '> a\n>  \t1. d', '<blockquote>\n<p>a</p>\n<ol>\n<li>d</li>\n</ol>\n</blockquote>\n'],
+      ['bq-setext-sp-tab-dash', '>\tfoo\n> \t-', '<blockquote>\n<h2>foo</h2>\n</blockquote>\n'],
+      ['bq-sp-tab-hr', '> \t- - -', '<blockquote>\n<hr>\n</blockquote>\n'],
+      ['bq-sp-tab-plus', '> \t+ x', '<blockquote>\n<ul>\n<li>x</li>\n</ul>\n</blockquote>\n'],
+      ['bq-nested-tight-sp-tab', '>> \t*', '<blockquote>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n</blockquote>\n'],
+      ['bq-nested-sp-tab-code', '> > \t*', '<blockquote>\n<blockquote>\n<pre><code>*\n</code></pre>\n</blockquote>\n</blockquote>\n'],
+      ['bq-lead1sp-sp-tab', ' > \t*', '<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n'],
+      ['bq-lead2sp-sp-tab-code', '  > \t*', '<blockquote>\n<pre><code>*\n</code></pre>\n</blockquote>\n'],
+      ['bq-sp-tab-list-cont-spaces', '> \t- a\n>     b', '<blockquote>\n<ul>\n<li>a\nb</li>\n</ul>\n</blockquote>\n'],
+      ['bq-sp-tab-list-cont-tab', '> \t- a\n>\t  b', '<blockquote>\n<ul>\n<li>a\nb</li>\n</ul>\n</blockquote>\n'],
+    ];
+
+    for (const [name, md, want] of cases) {
+      assert.strictEqual(gfm.parse(md), want, `${name} (gfm)`);
+      assert.strictEqual(cm.parse(md), want, `${name} (cm)`);
+      assert.strictEqual(brk.parse(md), want.replace('<li>a\nb</li>', '<li>a<br>b</li>'), `${name} (breaks)`);
+    }
+    assert.strictEqual(
+      gfm.parse('> \t- [x] done'),
+      '<blockquote>\n<ul>\n<li><input checked="" disabled="" type="checkbox"> done</li>\n</ul>\n</blockquote>\n',
+    );
+  });
+});
