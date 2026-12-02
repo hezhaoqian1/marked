@@ -529,7 +529,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       st.top = next[3];
       st.inBlockquote = next[4];
       if (typeof c === 'boolean') {
-        fSrc = next[0];
+        fSrc = ped ? next[0].replace(other.spaceLine, '') : next[0];
         clipped = c;
         fullSrc = fSrc;
         nextSetext = nextBlank = pedEnd = -1;

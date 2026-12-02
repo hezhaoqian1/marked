@@ -4448,3 +4448,55 @@ describe('Audit remediation #6: iterative pedantic and inline-extension emphasis
     assert.ok(performance.now() - tPop < 500, 'expected linear time on single tokens.pop() after 4000 delims');
   });
 });
+
+describe('Audit remediation #7: iterative alternating blockquote-list lazy continuations and fast #continueBlockquote', () => {
+  it('parses deeply nested alternating - > and > - lazy continuations and descending blockquote staircases without stack overflow', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+
+    // Alternating `- >` lazy nesting (N=850; previously threw RangeError at N=800)
+    const altListBq = Array.from({ length: 850 }, (_, i) => '  > '.repeat(i) + '- > a\n' + '  > '.repeat(i) + 'lazy').join('\n');
+    const out1 = gfm.parse(altListBq);
+    assert.strictEqual((out1.match(/<blockquote>/g) || []).length, 850);
+    assert.strictEqual((out1.match(/<ul>/g) || []).length, 850);
+
+    // Alternating `> -` lazy nesting (N=850; previously threw RangeError at N=800)
+    const altBqList = Array.from({ length: 850 }, (_, i) => '>   '.repeat(i) + '> - a\n' + '>   '.repeat(i) + 'lazy').join('\n');
+    const out2 = gfm.parse(altBqList);
+    assert.strictEqual((out2.match(/<blockquote>/g) || []).length, 850);
+    assert.strictEqual((out2.match(/<ul>/g) || []).length, 850);
+
+    // Mixed alternating lazy nesting with inner blockquote + lazy line (previously triggered 4 GB OOM at N=800)
+    const mixed = Array.from({ length: 300 }, (_, i) => {
+      const p = '  > '.repeat(i);
+      return p + '- a\n' + p + 'lazy\n' + p + '  > x\n' + p + '  y';
+    }).join('\n');
+    const out3 = gfm.parse(mixed);
+    assert.strictEqual((out3.match(/<blockquote>/g) || []).length, 300);
+    assert.strictEqual((out3.match(/<ul>/g) || []).length, 300);
+
+    // Descending blockquote staircase (S=1000; beats 0efbcd3 1,344 ms and 21b3ce9 1,952 ms)
+    const staircase = Array.from({ length: 1001 }, (_, i) => '>'.repeat(1000 - i) + 'a').join('\n');
+    const t0 = performance.now();
+    const outStair = gfm.parse(staircase);
+    const dtStair = performance.now() - t0;
+    assert.strictEqual((outStair.match(/<blockquote>/g) || []).length, 1000);
+    assert.ok(dtStair < 2000, `descending staircase S=1000 took ${dtStair.toFixed(1)}ms`);
+
+    // Pedantic deferred child frames strip spaceLine identically to synchronous blockTokens
+    const pedDef = new Marked(PEDANTIC);
+    class SyncLexer extends Lexer {
+      blockTokens(src, tokens, clipped) {
+        return super.blockTokens(src, tokens, clipped);
+      }
+    }
+    const pedSync = new Marked(PEDANTIC);
+    pedSync.use({ hooks: { provideLexer: () => (src, opt) => new SyncLexer(opt).lex(src) } });
+    for (const md of [
+      '> - > a\nlazy\n>   >      \n>   >     code',
+      '> - a\nlazy\n>      \n>       code',
+    ]) {
+      assert.strictEqual(pedDef.parse(md), pedSync.parse(md));
+      assert.deepStrictEqual(pedDef.lexer(md), new SyncLexer(PEDANTIC).lex(md));
+    }
+  });
+});
