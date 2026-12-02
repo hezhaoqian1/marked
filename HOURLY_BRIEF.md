@@ -226,6 +226,36 @@
 
 ---
 
+## 6. 结构空间回收 + 3-Way 共识清零（`1 → 0`）+ GFM §6.9 域名下划线修复（`2a2e0c4`、`26bd737`、`1f9969a`）
+
+> **Audit #7 (`a3d4eef..1f9969a`) 状态**：全部 3 笔 `src/` 提交均获 `Pre-Commit Auditor` (`fd934308`) 逐笔 **`VERDICT: APPROVE`**（其中 `1f9969a` 初审抓出 `/g` `HTML_LABEL_SPECIAL_RE.test` 跨调用污染与 `iFrames` 恢复清空 `urlBadEnd` 两处阻塞项，均已彻底修复并复审 `APPROVE`），现已送 `Strict Retrospective Auditor` (`4478a01a`) 进行区间严格回溯审计 #7。
+
+### `2a2e0c4` — `refactor: remove dead continuation slots, closures, and cache lookups (-68 B gz6)`
+- **改动要点**：纯内部零语义变更减负（0 公共 API / `.d.ts` / `rules.other` / Oracle 变更，D20 余量从 `28 B` 扩至 **`96 B`**）：`Tokenizer.#appendDedentedLinesToItem` 消除每调用 `prependRaw` 闭包改用 `oldRaw`、`#appendDedentedLinesToItem`/`#continueList` 改用 `tailCache.has(...)`、`#continueChild` 删除未读 `chain` 槽 `e[2]` 与死变量 `leafOldLen`、`list` `finishItem` 简化为 `isLazy: boolean`、`def` 改用 `.split(..., 1)[0]`、`emStrong` 默认 `after = ''`；`Lexer` 简化 `pos >= pedCl['']` 与 `clipped > 0`；`helpers.decodeNumericCharacterReferences` 合并 `!n` 分支。
+- **三组硬指标（`fd934308` `VERDICT: APPROVE`，全量 build/types+attw/lint/specs 2,149/unit/umd/cjs + Lab `0/2,028` Oracle + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,382 B` raw (`-114 B`) / `27,404 B` gz6 (`-68 B`, 余量 `96 B` `<= 27,500 B`) / `27,393 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `1.33×`/`1.43×`、`prose` `3.36×`/`2.16×`、`list` `1.83×`/`1.41×`、`table` `1.35×`/`1.33×`、`inline` `1.54×`/`1.34×`）；冷启动 1 KB **`42.31 → 24.96 ms (0.59×)`**、`comment-5kb` `1.56×`/`2.42×`、`readme-20kb` `2.09×`/`2.09×`；7 轮 1 MB vs `a3d4eef`/`38db235` 6/6 SHA-256 一致（`realistic` `1.10×` vs `38db235` / `0.98×` vs `a3d4eef`）。
+
+### `26bd737` — `fix: propagate list minIndent into nested lazy blockquotes and strip EOF blank lines in lazy code`
+- **改动要点**：彻底清零 4,000 样本三方共识（3,851 篇 `commonmark.js === markdown-it`）最后 1 例结构差分（**`1 → 0`**，0 回归），并关闭 Audit #6 非阻塞备忘 #1：
+  1. `src/Tokenizer.ts`（`interruptsBlockquoteParagraph`、`#continueChild`、`#continueBlockquote`）：引入可选 `minIndent = Infinity`（顶层引用块零开销），当懒引用续行前导空格或 Tab 缩进 `>= minIndent` 时中断并退回 `#continueList` 去缩进，同时移除 `#continueChild` 错误重置 `if (clt === 'list') min = Infinity;`（修复 `- > a\na\n    # h`、`    - b`、`    ---`、`    ``` `、`    > b`、`\t# h` 及 3 层嵌套 `- - - > a`、`- > - a`、`- > > a`、`1000. > a`，同时保持 `1000. > a\na\n     # h` 与 `> - > a\na\n    # h` 懒续行；33/33 对齐 `commonmark@0.31.2`，99/99 defer/sync 一致）。
+  2. `src/Tokenizer.ts`（`code`）：将懒代码空行截断收紧为 `/\n[ \t]*(?:\n[\s\S]*|$)/`（`recheck: safe`），修剪 `> a\n    b\n>      ` 与 `> a\n    b\n>   \t` 无尾换行 EOF 纯空白行。
+  3. 新增 `test/specs/new/list_blockquote_lazy_indent.{md,html}`（10 用例）与 `test/lab/spec-edge-cases.test.js` 23 组用例 + 2,000 行交替懒/4-space 线性守卫。
+- **三组硬指标（`fd934308` `VERDICT: APPROVE`，全量 build/types+attw/lint/specs 2,151/unit/umd/cjs + Lab `0/2,028` Oracle + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,467 B` raw (`-29 B` vs `a3d4eef`) / `27,447 B` gz6 (`-25 B` vs `a3d4eef`, 余量 `53 B` `<= 27,500 B`) / `27,435 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `1.39×`/`1.54×`、`prose` `3.44×`/`2.65×`、`list` `1.30×`/`1.16×`、`table` `1.42×`/`1.32×`、`inline` `1.52×`/`1.43×`）；小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`31.35 → 23.46 ms (0.75×)`**、`chat-1kb` `1.79×`/`1.73×`、`comment-5kb` `1.49×`/`1.82×`、`readme-20kb` `1.17×`/`1.16×`）；7 轮 1 MB vs `2a2e0c4` 6/6 SHA-256 一致（`0.95×–1.02×`）。
+
+### `1f9969a` — `fix: reject underscores in last two domain segments of GFM extended autolinks (§6.9)`
+- **改动要点**：落实 GFM 0.29 §6.9 扩展自动链接域名末两段禁止下划线规则，全路径严格 `O(n)` 且兼容单段域名、邮箱域名下划线、自定义 `rules.inline.url` 与独立 `Tokenizer.url`：
+  1. `src/rules.ts`（`inlineGfm.url`、`_extendedEmail`、`inlineTextGfm`）：在 `inlineGfm.url` 内置 `recheck: safe` 合并负向回溯断言 `(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))`，拒绝 `www.a_b.com`/`www.a.b_c`/`www.a_b.c.`/`http://a_b.com`/`http://a.com_/foo` 且不扫描后段 `[^\s<]*`，同时保留 `www.a_b.c.com`/`http://a.com/a_b`/`_www.example.com_`/`www.example.com_`/`http://x`/`www.custom`/`www.a_b@c.com` 回退邮箱；同步将 `_extendedEmail` 与 `inlineTextGfm` 字符类等价收紧为 `\w`。
+  2. `src/Lexer.ts`（`inlineTokens`）：新增经 `InlineFrame` 保存/恢复的单调 `urlBadEnd` 水位线，确保 `'www.a_b_'.repeat(3000)`、`'www.a_b.com_'.repeat(3000)` 与带 inline 扩展的 `'www.a_b._a_._'.repeat(4000)`（`163.63 ms @ 2k → 14.44 ms @ 2k / 21.18 ms @ 4k`）均严格线性，且放行末下划线后的合法后缀 `www.a_b_www.com`；同步微收口 `helpers.matchHtmlOrAutolinkLen` 与 `Tokenizer` `takeDefer`/`makePuller`。
+  3. 新增 `test/specs/new/gfm_autolink_domain_underscore.{md,html}`（28 用例，`renderExact: true`）与 `test/lab/spec-edge-cases.test.js` 20 组多预设/独立/自定义规则用例 + 6 条对抗 `O(n)` 向量 + inline 扩展 `iFrames`/无状态 `HTML_LABEL_SPECIAL_RE` 回归守卫。
+- **三组硬指标（`fd934308` 复审 `VERDICT: APPROVE`，全量 build/types+attw/lint/specs 2,152/unit/umd/cjs + Lab **153/153** `0/2,028` Oracle + `redos-inline-check` 24/24 LINEAR + `recheck: safe`）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,601 B` raw (`+134 B` vs `26bd737`) / `27,500 B` gz6（严守 D20 `<= 27,500 B`，余量 `0 B`）/ `27,486 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `1.20×`/`1.05×`、`prose` `3.21×`/`2.24×`、`list` `1.28×`/`1.33×`、`table` `1.59×`/`1.29×`、`inline` `1.55×`/`1.06×`）；小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`33.02 → 29.72 ms (0.90×)`**，`chat-1kb` `1.59×`/`1.82×`、`comment-5kb` `1.73×`/`1.22×`、`readme-20kb` `1.06×`/`1.50×`）；7 轮 1 MB vs `38db235`/`26bd737` 6/6 SHA-256 一致（`realistic` `1.15×` vs `38db235` / `0.96×` vs `26bd737`）。
+
+---
+
 # 历史归档：CommonMark 千样本差分闭环 `#105–#112` + 上游 `#4286` 迭代栈 + 上游 5 Bug `#99–#103`
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，并随 `#111 af3c47a` 根治上游 `#4286` 递归栈溢出与 O(n²) 退化；现维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**，由回归门禁长期守护。
