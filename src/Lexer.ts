@@ -33,6 +33,7 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 const TOK_KEYS = Object.keys(origTok);
 const BLK_KEYS = TOK_KEYS.slice(2, 10);
 const INL_KEYS = TOK_KEYS.slice(14);
+const INL_DEF_KEYS = INL_KEYS.slice(4, 9);
 const [origInGfm] = origInlineSets;
 const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys = Object.keys(b)) => keys.every(k => a[k] === b[k]);
 function isStockInlineCore(t: { rules: _Tokenizer['rules'] }): boolean {
@@ -58,6 +59,21 @@ const PED_CLOSE_RE = /(?:<\/(\w+))?>(?: *\n{2,}|\s*$)/g;
 const lhSep: (RegExp | undefined)[] = [];
 let pedNoLh: RegExp | undefined;
 let lhLead: RegExp | undefined;
+
+function appendTok(
+  tok: Tokens.Paragraph | Tokens.Text,
+  raw: string,
+  text: string,
+  iq: { src: string, tokens: Token[] }[],
+  lastEndsNl: boolean,
+  pop?: boolean,
+): boolean {
+  tok.raw += (lastEndsNl ? '' : '\n') + raw;
+  tok.text += '\n' + text;
+  if (pop) iq.pop();
+  iq.at(-1)!.src = tok.text;
+  return raw.endsWith('\n');
+}
 
 function pedHtml(
   t: _Tokenizer,
@@ -119,17 +135,19 @@ function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number,
 
 const DELIM_BOTTOM = new Int32Array(14);
 
+const mkDelimTok = (ch: number, use: number, fullSrc: string, innerStart: number, cPos: number, tokens: Token[]): Token => ({
+  type: ch === 126 ? 'del' : use === 2 ? 'strong' : 'em',
+  raw: fullSrc.slice(innerStart - use, cPos + use),
+  text: fullSrc.slice(innerStart, cPos),
+  tokens,
+} as Token);
+
 function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fullSrc: string): void {
   if (delims.length === 2) {
     const o = delims[0], c = delims[1], use = o[1];
     if ((o[3] & 1) && (c[3] & 2) && o[0] === c[0] && use === c[1] && use <= 2) {
       const oi = tokBase + o[5], ci = tokBase + c[5];
-      tokens.splice(oi, ci - oi + 1, {
-        type: o[0] === 126 ? 'del' : use === 2 ? 'strong' : 'em',
-        raw: fullSrc.slice(o[4], c[4] + use),
-        text: fullSrc.slice(o[4] + use, c[4]),
-        tokens: tokens.slice(oi + 1, ci),
-      } as Token);
+      tokens.splice(oi, ci - oi + 1, mkDelimTok(o[0], use, fullSrc, o[4] + use, c[4], tokens.slice(oi + 1, ci)));
       return;
     }
   }
@@ -172,12 +190,7 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     const inner: Token[] = [];
     for (let cur = next[o[5]]; cur !== c[5]; cur = next[cur]) pushNode(inner, nodes[cur]);
     const innerStart = o[4] + o[1], wi = nodes.length;
-    nodes.push({
-      type: ch === 126 ? 'del' : use === 2 ? 'strong' : 'em',
-      raw: fullSrc.slice(innerStart - use, c[4] + use),
-      text: fullSrc.slice(innerStart, c[4]),
-      tokens: inner,
-    } as Token);
+    nodes.push(mkDelimTok(ch, use, fullSrc, innerStart, c[4], inner));
 
     if (o[1] -= use) (nodes[o[5]] as Tokens.Text).raw = (nodes[o[5]] as Tokens.Text).text = nodes[o[5]].raw.slice(0, o[1]);
     if (c[1] -= use) (nodes[c[5]] as Tokens.Text).raw = (nodes[c[5]] as Tokens.Text).text = nodes[c[5]].raw.slice(0, c[1]);
@@ -331,6 +344,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const st = this.state, outerLastToken = st.lastToken, outerInBq = st.inBlockquote;
     const prevDl = activeDefer[0], prevDf = activeDefer[1];
     try {
+      activeDefer[0] = this;
+      activeDefer[1] = null;
       return this.#blockTokens(src, tokens, lastParagraphClipped);
     } finally {
       activeDefer[0] = prevDl;
@@ -368,17 +383,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let fSrc = src, fToks = tokens, clipped = lastParagraphClipped;
     let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, pedDef = 0, lastEndsNl = false;
     let pedCl: Record<string, number> | null = null;
-    const push = (tok: Tokens.Generic) => {
-      fToks.push(tok);
-      lastEndsNl = tok.raw.endsWith('\n');
-    };
-    const append = (tok: Tokens.Paragraph | Tokens.Text, raw: string, text: string, pop?: boolean) => {
-      tok.raw += (lastEndsNl ? '' : '\n') + raw;
-      tok.text += '\n' + text;
-      if (pop) iq.pop();
-      iq.at(-1)!.src = tok.text;
-      lastEndsNl = raw.endsWith('\n');
-    };
     const hasLh = (pos0: number, re: RegExp) => {
       if (nextSetext < pos0) { SETEXT_RE.lastIndex = pos0; nextSetext = SETEXT_RE.exec(fullSrc)?.index ?? Infinity; }
       if (nextSetext === Infinity) return false;
@@ -392,7 +396,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       return nextBlank >= nextSetext;
     };
-    activeDefer[1] = null;
     for (;;) {
       let srcLength = Infinity;
       let lastParagraph: Token | undefined;
@@ -411,7 +414,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
         if (ext?.block && (token = runExtensions(this, ext.block, fSrc, fToks))) {
           fSrc = fSrc.slice(token.raw.length);
-          push(token);
+          fToks.push(token);
+          lastEndsNl = token.raw.endsWith('\n');
           clipped = false;
           continue;
         }
@@ -438,7 +442,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               fSrc = fSrc.slice(token.raw.length);
               // An indented code block cannot interrupt a paragraph.
               if (lt === 'paragraph' || lt === 'text') {
-                append(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, ped ? token.text : rtrim(token.text, '\n'));
+                lastEndsNl = appendTok(lastToken as Tokens.Paragraph | Tokens.Text, token.raw, ped ? token.text : rtrim(token.text, '\n'), iq, lastEndsNl);
               } else {
                 fToks.push(token);
               }
@@ -448,8 +452,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
           // fences, heading, hr, blockquote, list, html
           if (token = t.fences(fSrc) || t.heading(fSrc) || t.hr(fSrc)
-              || (canDeferBq ? (activeDefer[0] = this, activeDefer[1] = pending ??= [], token = t.blockquote(fSrc), activeDefer[1] = null, token) : t.blockquote(fSrc))
-              || (canDeferList ? (activeDefer[0] = this, activeDefer[1] = pending ??= [], token = t.list(fSrc), activeDefer[1] = null, token) : t.list(fSrc))
+              || (canDeferBq && (activeDefer[1] = pending ??= []), token = t.blockquote(fSrc), activeDefer[1] = null, token)
+              || (canDeferList && (activeDefer[1] = pending ??= []), token = t.list(fSrc), activeDefer[1] = null, token)
               || (ped && t.html === p.html && rb.html === origBlockPed.html ? pedHtml(t, fSrc, fullSrc, pos, pedCl ??= Object.create(null)) : t.html(fSrc))) {
             if (pending?.length) {
               const fs = frames ??= [];
@@ -471,7 +475,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               if (ws) token.raw = ws + token.raw;
               fSrc = fSrc.slice(token.raw.length);
               if (lt === 'paragraph') {
-                append(lastToken as Tokens.Paragraph, token.raw, token.raw);
+                lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.raw, iq, lastEndsNl);
               } else {
                 // The first definition of a label wins, but a later one still consumes its text
                 if (!this.tokens.links[token.tag]) {
@@ -497,7 +501,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           fSrc = fSrc.slice(token.raw.length);
           if (!ped && clipped && lt === 'paragraph' && token.type === 'heading'
               && t.lheading === p.lheading && iq.at(-2)?.tokens === lastToken!.tokens) {
-            append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
+            lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
             Object.assign(lastToken!, { type: 'heading', depth: token.depth, text: iq.at(-1)!.src = lastToken!.text.trim() });
           } else {
             fToks.push(token);
@@ -538,10 +542,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // paragraph continuation, not a new block. Keep custom paragraph
           // tokenizers' choice to emit separate paragraphs unchanged.
           if ((clipped || (lastToken === lastParagraph && mergeAdjacentParagraphs)) && lt === 'paragraph') {
-            append(lastToken as Tokens.Paragraph, token.raw, token.text, true);
+            lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
             lastParagraph = lastToken;
           } else {
-            push(token);
+            fToks.push(token);
+            lastEndsNl = token.raw.endsWith('\n');
             lastParagraph = token;
           }
           clipped = cutSrc.length !== fSrc.length;
@@ -553,9 +558,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (token = t.text(fSrc)) {
           fSrc = fSrc.slice(token.raw.length);
           if (lt === 'text') {
-            append(lastToken as Tokens.Text, token.raw, token.text, true);
+            lastEndsNl = appendTok(lastToken as Tokens.Text, token.raw, token.text, iq, lastEndsNl, true);
           } else {
-            push(token);
+            fToks.push(token);
+            lastEndsNl = token.raw.endsWith('\n');
           }
           continue;
         }
@@ -579,12 +585,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         fToks.push(c);
         fSrc = next[0].slice(c.raw.length);
         clipped = false;
-        fullSrc = next[5]!;
-        nextSetext = next[6]!;
-        nextBlank = next[7]!;
-        pedEnd = next[8]!;
-        pedDef = next[9]!;
-        pedCl = next[10]!;
+        [, , , , , fullSrc, nextSetext, nextBlank, pedEnd, pedDef, pedCl] = next as [string, Token[], Token, boolean, boolean, string, number, number, number, number, Record<string, number> | null];
       }
     }
     return tokens;
@@ -611,7 +612,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const useDelimStack = stockInline && !ped;
     const hasDel = ri.delLDelim === origInGfm.delLDelim;
     const canDeferIn = !useDelimStack && this.inlineTokens === origInlineTokens
-      && (stockCore || sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS.slice(4, 9)));
+      && (stockCore || sameProps(t as unknown as Record<string, unknown>, origTok, INL_DEF_KEYS));
     const outTokens = tokens;
     const prevLP = st.linkParenPossible, prevHM = st._h, prevUW = st._u;
     const prevID0 = activeInlineDefer[0], prevID1 = activeInlineDefer[1], prevDC = !useDelimStack ? delimCache.get(this) : undefined;
@@ -927,13 +928,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               label = cap[2] || cap[1];
             }
             if (!Object.hasOwn(links, normalizeLabel(label))) continue;
+            const sub = refStart > 1 ? s.slice(idx + 1, idx + refStart - 1) : '';
             if (find) {
-              if (!(refStart > 1 && maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1, true))) return '1';
+              if (!(sub && maskRefs(sub, off + 1, true))) return '1';
               reflinkSearch.lastIndex = idx + match0.length;
               continue;
             }
-            const rep = refStart > 1 && !isImg && maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1, true)
-              ? '[' + maskRefs(s.slice(idx + 1, idx + refStart - 1), off + 1) + '][' + 'a'.repeat(end - refStart - 2) + ']'
+            const rep = sub && !isImg && maskRefs(sub, off + 1, true)
+              ? '[' + maskRefs(sub, off + 1) + '][' + 'a'.repeat(end - refStart - 2) + ']'
               : '[' + 'a'.repeat(end - 2) + ']';
             out += s.slice(last, idx) + rep;
             last = idx + end;
