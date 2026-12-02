@@ -4765,22 +4765,50 @@ describe('CommonMark §4.8: paragraph stops before whitespace-only blank lines a
     assert.deepStrictEqual(toks.map(t => [t.type, t.raw]), [['paragraph', 'a'], ['space', '\n   ']]);
     assert.strictEqual(toks[0].text, 'a');
 
-    // Block extension with startBlock clipping before indented extension marker still fires cleanly
-    const mExt = new Marked(DEFAULT_GFM);
-    mExt.use({
-      extensions: [{
-        name: 'atBlock',
-        level: 'block',
-        start(src) { return src.indexOf('@ext'); },
-        tokenizer(src) {
-          const match = /^@ext\n?/.exec(src);
-          if (match) return { type: 'atBlock', raw: match[0] };
-        },
-        renderer() { return '<EXT>\n'; },
-      }],
-    });
-    assert.strictEqual(mExt.parse('a\n   @ext\n'), '<p>a\n   </p>\n<EXT>\n');
-    assert.strictEqual(mExt.parse('a\n@ext\n'), '<p>a</p>\n<EXT>\n');
+    // Audit #5 P1: block extension with startBlock clipping after >= 4 spaces or tab must not be swallowed by t.code
+    for (const opts of [DEFAULT_GFM, COMMONMARK, GFM_BREAKS, PEDANTIC]) {
+      const mkExt = (shouldMatch = true) => {
+        const m = new Marked(opts);
+        m.use({
+          extensions: [{
+            name: 'atBlock',
+            level: 'block',
+            start(src) { return src.indexOf('@ext'); },
+            tokenizer(src) {
+              if (!shouldMatch) return;
+              const match = /^@ext\n?/.exec(src);
+              if (match) return { type: 'atBlock', raw: match[0] };
+            },
+            renderer() { return '<EXT>\n'; },
+          }],
+        });
+        return m;
+      };
+      const mExt = mkExt(true);
+      assert.strictEqual(mExt.parse('a\n   @ext\n'), '<p>a\n   </p>\n<EXT>\n');
+      assert.strictEqual(mExt.parse('a\n    @ext\n'), '<p>a\n    </p>\n<EXT>\n');
+      assert.strictEqual(mExt.parse('a\n     @ext\n'), '<p>a\n     </p>\n<EXT>\n');
+      assert.strictEqual(mExt.parse('a\n\t@ext\n'), opts.pedantic ? '<p>a\n    </p>\n<EXT>\n' : '<p>a\n\t</p>\n<EXT>\n');
+      assert.strictEqual(mExt.parse('a\n  \t@ext\n'), opts.pedantic ? '<p>a\n      </p>\n<EXT>\n' : '<p>a\n  \t</p>\n<EXT>\n');
+      assert.strictEqual(mExt.parse('a\n@ext\n'), '<p>a</p>\n<EXT>\n');
+      assert.strictEqual(mExt.parse('a\n    \n@ext\n'), '<p>a</p>\n<EXT>\n');
+      assert.strictEqual(mExt.parse('a\n   \n    @ext\n'), '<p>a</p>\n<pre><code>@ext\n</code></pre>\n');
+      assert.strictEqual(mExt.parse('a  \n    @ext\n'), '<p>a  \n    </p>\n<EXT>\n');
+      assert.strictEqual(mExt.parse('> a\n>     @ext\n'), '<blockquote>\n<p>a\n    </p>\n<EXT>\n</blockquote>\n');
+      // Unrelated lazy 4-space blockquote continuation must stay untouched even with startBlock registered
+      assert.strictEqual(
+        mExt.parse('> a\n    b\n> c\n'),
+        opts.pedantic
+          ? '<blockquote>\n<p>a\nb\n\nc</p>\n</blockquote>\n'
+          : (opts.breaks ? '<blockquote>\n<p>a<br>b<br>c</p>\n</blockquote>\n' : '<blockquote>\n<p>a\nb\nc</p>\n</blockquote>\n'),
+      );
+      // False-positive startBlock hint still merges cleanly back into paragraph
+      const mNo = mkExt(false);
+      assert.strictEqual(
+        mNo.parse('a\n    @ext\n'),
+        opts.breaks ? '<p>a<br><br>@ext</p>\n' : '<p>a\n<br>@ext</p>\n',
+      );
+    }
   });
 });
 

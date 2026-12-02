@@ -395,7 +395,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let pending: BlockFrame[] | undefined;
     const canDefer = this.blockTokens === origBlockTokens;
     const canDeferList = canDefer && t.list === p.list, canDeferBq = canDefer && t.blockquote === p.blockquote;
-    let fSrc = src, fToks = tokens, clipped = lastParagraphClipped;
+    let fSrc = src, fToks = tokens, clipped = +lastParagraphClipped;
     let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, pedDef = 0, lastEndsNl: boolean;
     let pedCl: Record<string, number> | null = null;
     const hasLh = (pos0: number, re: RegExp) => {
@@ -431,7 +431,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           fSrc = fSrc.slice(token.raw.length);
           fToks.push(token);
           lastEndsNl = token.raw.endsWith('\n');
-          clipped = false;
+          clipped = 0;
           continue;
         }
 
@@ -453,7 +453,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             }
 
             // code
-            if (!afterDef && (token = t.code(fSrc))) {
+            if (!afterDef && !(clipped > 1 && lt === 'paragraph') && (token = t.code(fSrc))) {
               fSrc = fSrc.slice(token.raw.length);
               // An indented code block cannot interrupt a paragraph.
               if (lt === 'paragraph' || lt === 'text') {
@@ -564,7 +564,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastEndsNl = token.raw.endsWith('\n');
             lastParagraph = token;
           }
-          clipped = cutSrc.length !== fSrc.length;
+          clipped = cutSrc.length < fSrc.length ? 2 : 0;
           fSrc = fSrc.slice(token.raw.length);
           continue;
         }
@@ -591,14 +591,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       [s0, fToks, c, st.top, st.inBlockquote] = next;
       if (typeof c === 'boolean') {
         fSrc = fullSrc = ped ? s0.replace(other.spaceLine, '') : s0;
-        clipped = c;
+        clipped = +c;
         nextSetext = nextBlank = pedEnd = -1;
         pedDef = 0;
         pedCl = null;
       } else {
         fToks.push(c);
         fSrc = s0.slice(c.raw.length);
-        clipped = false;
+        clipped = 0;
         [, , , , , fullSrc, nextSetext, nextBlank, pedEnd, pedDef, pedCl] = next as [string, Token[], Token, boolean, boolean, string, number, number, number, number, Record<string, number> | null];
       }
     }

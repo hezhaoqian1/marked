@@ -977,6 +977,25 @@ used extension2 walked</p>
                            + '<h1 style="color:red;">This is a <em>header</em> with red text</h1>\n');
     });
 
+    it('should not let indented code swallow a block extension after a paragraph', () => {
+      marked.use({
+        extensions: [{
+          name: 'atBlock',
+          level: 'block',
+          start(src) { return src.indexOf('@ext'); },
+          tokenizer(src) {
+            const match = /^@ext\n?/.exec(src);
+            if (match) return { type: 'atBlock', raw: match[0] };
+          },
+          renderer() { return '<EXT>\n'; },
+        }],
+      });
+      assert.strictEqual(marked.parse('a\n    @ext\n'), '<p>a\n    </p>\n<EXT>\n');
+      assert.strictEqual(marked.parse('a\n\t@ext\n'), '<p>a\n\t</p>\n<EXT>\n');
+      assert.strictEqual(marked.parse('a\n  \t@ext\n'), '<p>a\n  \t</p>\n<EXT>\n');
+      assert.strictEqual(marked.parse('a\n    \n@ext\n'), '<p>a</p>\n<EXT>\n');
+    });
+
     it('should use renderer', () => {
       const extension = {
         useNewRenderer: true,
