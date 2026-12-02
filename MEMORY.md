@@ -1,5 +1,23 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
+## 当前主线状态（2026-12-02 · 递归防爆栈全闭环 → 大文档 `O(n²)` 与吞吐优化）
+
+- **HEAD**: `38db235` on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
+- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `69,739 B` raw / **`27,482 B` gz6** / `27,478 B` gz9，余量 `18 B`；后续每刀优化须优先净减/回收字节）。
+- **递归防爆栈赛道已闭环（双审 `VERDICT: APPROVE`）**:
+  - `fd934308`（Pre-Commit Auditor）逐笔 `APPROVE`：`461cb03` → `24cf57a` → `9f0c081` → `522b38d` → `87aad67` → `98269de` → `21b3ce9` → `bd06afe` → `38db235`。
+  - `4478a01a`（Strict Retrospective Auditor）对全区间 `0efbcd3..38db235` 给出最终 `VERDICT: APPROVE`（7,500+ 条差分/模糊测试 0 差异、0/2,028 Oracle 差异、交替 `- >` / `> -` `N=850` 与 `repro3 N=800` 全通过、递减阶梯比 `0efbcd3` 快 `3.75×–4.95×`）。
+- **1 MB 真实文档基线（`38db235`, `node --expose-gc benchmarks/lab/throughput-bench.js`）**:
+  - `realistic-1mb`: **`84.4 ms` (`11.86 MB/s`)** | `realistic-5mb`: `462.2 ms` | `realistic-10mb`: `962.5 ms` | `stress-prose-1mb`: `24.9 ms` | `stress-list-1mb`: `113.3 ms` | `stress-table-1mb`: `114.7 ms` | `stress-blockquote-code-1mb`: `66.4 ms` | `stress-inline-1mb`: `123.7 ms`。
+  - `O(n²)` 基线：`blockPedantic.html` (`2500: 16.08ms → 5000: 55.87ms`, `3.47×`)、`blockPedantic.def` (`4000: 64.80ms → 8000: 236.05ms`, `3.64×`)。
+- **活跃长会话角色（复用勿重开）**:
+  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已同步 D20 `<= 27,500 B`）。
+  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（刚完成 `0efbcd3..38db235` `APPROVE`）。
+  - **Spec and Size Researcher (`research`, 只读)**: `fae404f4-7a2e-4f1e-b483-c14385e7eaf8`（已交付 1 MB V8 CPU Profile 与 `O(n²)` 清单）。
+  - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-2842`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+
+---
+
 ## Pre-Commit Auditor 会话交接（2026-12-02 · 替换 `f9f9f1f2`）
 
 > 替换原因（符合 `D:\oss-labs\SUBAGENT_POLICY.md` 规则 1）：原 `Pre-Commit Auditor` (`f9f9f1f2`, 存活 10.5 小时 / 150 轮 / 389 步) 在 `508,165` token 时已发生一次上下文压缩（`CHECKPOINT: 1`，骤降至 `14,661` token，当前又回升至 `227,650` token），且压缩后在 `#114`/`#115` 预提交审计中遗漏了多项硬红线（`<= 24,500 B` gz6 上限超支、`_Renderer.prototype`/`_Parser.prototype` 活原型比对、`silent: true` 截断外层兄弟、`_bf` 污染公开 `lib/marked.d.ts`）。按规则写入本交接后换新。

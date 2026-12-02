@@ -1,4 +1,64 @@
-# Hourly Brief — Marked Perf & Security Lab (CommonMark 千样本差分闭环 `#105–#112` + 上游 `#4286` 迭代栈 + 上游 5 Bug `#99–#103`)
+# Hourly Brief — Marked Perf & Security Lab (深层嵌套去递归全闭环 `58a8357..38db235` + 大文档 `O(n²)` 赛道 1 MB 基线)
+
+## 1. 深层嵌套防爆栈（递归改迭代）全闭环总结（`#111 af3c47a` / `#114 58a8357` → `38db235`）
+
+- **双审计闭环**：全部 `src/` 提交均经 `Pre-Commit Auditor`（`fd934308`）逐笔 `VERDICT: APPROVE`，全区间 `0efbcd3..38db235` 经只读严格回溯审查（`4478a01a`）独立跑完 7,500+ 条差分/模糊测试（0 差异）与全部深层嵌套复现后给出最终 **`VERDICT: APPROVE`**。
+- **体积硬上限校准（D20，已写入 `DECISIONS.md`）**：用户拍板保留全部 8 条防爆栈迭代引擎，将 `lib/marked.esm.js` `gz6` 硬上限由 `24,500 B` 校准为 **`<= 27,500 B`**，且后续大文档 `O(n²)` 优化需顺手回收字节、严守余量。当前 `HEAD = 38db235`：**`69,739 B` raw（`-1.9%` vs `20e15f0`） / `27,482 B` gz6（`-18 B` 余量） / `27,478 B` gz9**；`lib/marked.d.ts` **0 内部字段泄漏**。
+
+### 全部已改迭代路径与最大实测深度清单
+
+| # | 改造路径与模块 | 提交 | 实测通过最大深度（原递归爆栈阈值） |
+|---|---|---|---|
+| 1 | 标准非 pedantic 行内强调/删除线 `processDelims`（`src/Lexer.ts`） | `#111 af3c47a` | **`10,000` 层 `*`/`_`/`~~`**（原 `~1,800` 爆栈） |
+| 2 | 列表词法化 + `Parser.parse` / `Parser.parseInline` 渲染（`src/Lexer.ts`, `src/Tokenizer.ts`, `src/Parser.ts`） | `#114 58a8357` | **`3,000` 层列表 / `10,000` 层内联渲染**（原 `~700–1,200` 爆栈） |
+| 3 | 引用块与引用-列表基础嵌套词法化（`src/Lexer.ts`, `src/Tokenizer.ts`） | `#115 0efbcd3` | **`3,000` 层纯引用块 / `1,600` 层交替引用-列表**（原 `~500` 爆栈） |
+| 4 | 审计基础设施硬化：冻结原型快照、`silent: true` `frameStart` 回滚、移除 `Lexer.state._bf`（`src/Parser.ts`, `src/Lexer.ts`, `src/Tokenizer.ts`） | `461cb03` | 消除活 `*.prototype` 绕过、容器截断外层兄弟与 `.d.ts` 泄漏 |
+| 5 | 图片 `alt` 文本化 `imageTextTokens` + `TextRenderer` 行内渲染（`src/Renderer.ts`, `src/Parser.ts`） | `24cf57a` | **`10,000` 层 `*` / `5,000` 层 `~~` 图片 `alt`**（原 `~1,800` 爆栈） |
+| 6 | AST 遍历 `Marked.prototype.walkTokens`（`src/Instance.ts`） | `9f0c081` | **`3,000` 层列表 / `3,000` 层引用块 / `10,000` 层强调 / `2,500` 层 async** |
+| 7 | 嵌套多段引用块 `#continueBlockquote` + `#continueChild`（`src/Tokenizer.ts`） | `522b38d` | **`850` 层 GFM & Pedantic（实测探顶 `1,200` 层）**（原 `~350` 爆栈） |
+| 8 | 嵌套惰性列表 `#continueList` + `#appendDedentedLinesToItem`（`src/Tokenizer.ts`） | `87aad67` | **`850` 层嵌套惰性列表（实测探顶 `1,000` 层）**（原 `~350` 爆栈） |
+| 9 | Pedantic & 行内扩展 `#delimSpan` 迭代化（`Lexer.inlineTokens` `iFrames` 工作栈 + `WeakMap` `delimCache` 保存/恢复；顺手修复缓存驱逐 `O(n²)` `1,632→60.5 ms` 与 `iFrames` 恢复缓存丢失 `3,434→25.9 ms`） | `bd06afe` | **`5,000` 层 pedantic `*`/`_`、`5,000` 层扩展 `*`、`3,000` 层扩展 `~~`**（原 `~1,200–2,000` 爆栈）；`0/2,028` Oracle 差异（含 500 篇 pedantic） |
+| 10 | 交替惰性嵌套 `- >` / `> -` 全链路迭代化 + 零拷贝 `makePuller.s` 切片 + 零正则引用块剥离（`src/Tokenizer.ts`, `src/Lexer.ts`） | `38db235` | **`850` 层交替 `- >`、`850` 层交替 `> -`、`600` 层三路混嵌、`800` 层混合 Repro #3 无 4 GB OOM**；递减引用阶梯比 `0efbcd3` 快 **`3.75×`（`S=500`）/ `4.33×`（`S=1000`）/ `4.95×`（`S=2000`, `23.2s → 4.69s`）** |
+
+- **递归收口 `HEAD = 38db235` 全门禁 & 三组硬指标（vs `20e15f0` 基线 `71,093 B` raw / `21,451 B` gz6）**：
+  - **门禁**：`build` / `lint` / `types` (`attw`) / `specs` (100%, CM Emphasis 132/132) / `unit` / Lab **143/143**（Oracle **0/2,028**、Extensions、Fuzz、Edge-cases 110/110）/ `redos-inline-check` **24/24 LINEAR** / CM 0.31.2 千样本差分 **`32/1,000`（真实差异 `1/1,000`，0 回归）**。
+  - **1 MB 交替对比 `20e15f0`（10/10 全胜）**：`realistic` GFM `1.20×` / CM `1.25×` · `prose` `2.89×`/`2.28×` · `list` `1.28×`/`1.07×` · `table` `1.02×`/`1.31×` · `inline` `1.36×`/`1.53×`。
+  - **小文档 & 冷启动（7/7 全胜）**：5 进程冷启动 1 KB **`24.42 vs 35.08 ms (0.70×)`** · `chat-1kb` `1.81×`/`1.74×` · `comment-5kb` `1.38×`/`1.60×` · `readme-20kb` `1.39×`/`1.28×`。
+  - **打包体积**：**`69,739 B` raw (`-1.9%`) / `27,482 B` gz6 (`<= 27,500 B`) / `27,478 B` gz9**。
+
+---
+
+## 2. 大文档总体耗时与 `O(n²)` 消除赛道 — 1 MB 真实文档基线（`HEAD = 38db235`）
+
+> 后续每一刀优化均以 `38db235` 为起点，逐刀给出 **优化前/后耗时（ms & MB/s）与打包字节（raw / gz6 / gz9）**，并严格满足 `gz6 <= 27,500 B`（优先净减字节）。
+
+### 2.1 `throughput-bench.js --expose-gc` 独享基线（`38db235`）
+
+| 语料 | 体积 | Parse 中位数 (ms) | Parse 吞吐 (MB/s) | Lex 中位数 (ms) | Lex 吞吐 (MB/s) | Heap dMB | SHA-256 (前 16 位) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **`realistic-1mb`** | 1.00 MB | **`84.4`** | **`11.86`** | `69.9` | `14.33` | `+51.3` | `ba8d554d6b937ff2` |
+| `realistic-5mb` | 5.00 MB | `462.2` | `10.82` | `317.4` | `15.75` | `+96.1` | `94142205245d173c` |
+| `realistic-10mb` | 10.00 MB | `962.5` | `10.39` | `754.0` | `13.26` | `+199.8` | `e5f151e453c2bfbf` |
+| `stress-prose-1mb` | 1.00 MB | `24.9` | `40.22` | `17.4` | `57.45` | `+6.8` | `3071aa05954a979a` |
+| `stress-list-1mb` | 1.00 MB | `113.3` | `8.82` | `100.4` | `9.96` | `+63.3` | `9afbbc2d95c7f181` |
+| `stress-table-1mb` | 1.00 MB | `114.7` | `8.72` | `94.6` | `10.58` | `+65.1` | `151396cb422913ba` |
+| `stress-blockquote-code-1mb` | 1.00 MB | `66.4` | `15.07` | `50.2` | `19.94` | `+37.5` | `4b627d1a796463c0` |
+| `stress-inline-1mb` | 1.00 MB | `123.7` | `8.08` | `101.5` | `9.86` | `+28.6` | `05f00e86731d68db` |
+
+### 2.2 已定位的超线性 `O(n²)` 与 1 MB 核心热点（`fae404f4` V8 CPU Profile + 基线复现）
+
+| 目标项 | 基线 (`38db235`) 实测 / 热点占比 | 计划切刀顺序 |
+|---|---|---|
+| `blockPedantic.html` (`'<div>\n\n'.repeat(n)`) | `2500: 16.08 ms` → **`5000: 55.87 ms` (`3.47×`, `O(N²)`)** | **Cut 1** |
+| `blockPedantic.def` (`'[a\n\n'.repeat(n)`) | `4000: 64.80 ms` → **`8000: 236.05 ms` (`3.64×`, `O(N²)`)** | **Cut 1** |
+| `trimCell` 零正则 + `hr`/`reflink`/`text` 热路径早退 | `table-1mb` `114.7 ms`（`trimCell` 曾让 table GFM 损失 ~30%） | **Cut 1** |
+| `URL_CUE_RE` 对 `[text](https://...)` 误报 + `processDelims` 2-delim 零分配快路径 | `prose-1mb` **20.1%**、`table-1mb` **25.9% GC**、`inline-1mb` **23.3%** | **Cut 2** |
+| `list` `matchers` 缓存 + `endsListItem` charCode 预筛 + `hasLh` 单行跳过 | `list-1mb` **50%**、`prose-1mb` **8.3%**、`realistic-1mb` **3.1%** | **Cut 3** |
+| `Parser.ts` 扁平内联快循环 + `Renderer.table` 零包装 + 字节回收 | `table-1mb` **31%** (`38.2 ms`) | **Cut 4** |
+
+---
+
+# 历史归档：CommonMark 千样本差分闭环 `#105–#112` + 上游 `#4286` 迭代栈 + 上游 5 Bug `#99–#103`
 
 > **Theme #1 ReDoS 专题一句话总结（已 100% 收尾，不再扩范围）**：自 `61f021a` 至 `8cbc5ac` 已将 GFM / CommonMark / Breaks / Pedantic 全预设下 `P0-1..P0-6` 与 `P1-1..P1-6`（含 18 条 Pedantic `P1-4` 闭合绕过）全部线性化，并随 `#111 af3c47a` 根治上游 `#4286` 递归栈溢出与 O(n²) 退化；现维持 `redos-inline-check` **24/24 `LINEAR`**、`redos-scan` **62/62（0 SEVERE / 0 QUADRATIC / 3 BORDERLINE / 59 LINEAR）**，由回归门禁长期守护。
 
