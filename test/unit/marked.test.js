@@ -994,6 +994,9 @@ used extension2 walked</p>
       assert.strictEqual(marked.parse('a\n\t@ext\n'), '<p>a\n\t</p>\n<EXT>\n');
       assert.strictEqual(marked.parse('a\n  \t@ext\n'), '<p>a\n  \t</p>\n<EXT>\n');
       assert.strictEqual(marked.parse('a\n    \n@ext\n'), '<p>a</p>\n<EXT>\n');
+      // Distant @ext must not disable t.code for earlier GFM table-shaped indented lines
+      assert.strictEqual(marked.parse('a\n    b | c\n- | -\n\n@ext\n'), '<p>a\nb | c</p>\n<ul>\n<li>| -</li>\n</ul>\n<EXT>\n');
+      assert.strictEqual(marked.parse('a\n\tb | c\n--- | ---\n\n@ext\n'), '<p>a\nb | c\n--- | ---</p>\n<EXT>\n');
     });
 
     it('should use renderer', () => {

@@ -564,7 +564,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             lastEndsNl = token.raw.endsWith('\n');
             lastParagraph = token;
           }
-          clipped = cutSrc.length < fSrc.length ? 2 : 0;
+          clipped = cutSrc.length < fSrc.length
+            ? (/^\n[ \t]+$/.test(cutSrc.slice(token.raw.length)) ? 2 : 1)
+            : 0;
           fSrc = fSrc.slice(token.raw.length);
           continue;
         }

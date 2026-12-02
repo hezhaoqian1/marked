@@ -1111,8 +1111,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     }
 
     const bqToken: Tokens.Blockquote = { type: 'blockquote', raw: '', tokens: [], text: '' };
-    if (this.#continueBlockquote(bqToken, lines, 0, 0, true, pull, true, bf, () => this.#finishDef(bqToken.tokens)) < 0) return bqToken;
-    this.#finishDef(bqToken.tokens);
+    if (this.#continueBlockquote(bqToken, lines, 0, 0, true, pull, true, bf, () => this.#finishDef(bqToken.tokens)) >= 0) this.#finishDef(bqToken.tokens);
     return bqToken;
   }
 

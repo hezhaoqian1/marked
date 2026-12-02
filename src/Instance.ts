@@ -148,8 +148,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
               (extensions[lv === 'block' ? 'startBlock' : 'startInline'] ??= []).push(ext.start);
             }
           }
-          if ('childTokens' in ext && ext.childTokens) { // Child tokens to be visited by walkTokens
-            extensions.childTokens[ext.name] = ext.childTokens;
+          if ((ext as { childTokens?: string[] }).childTokens) { // Child tokens to be visited by walkTokens
+            extensions.childTokens[ext.name] = (ext as { childTokens?: string[] }).childTokens!;
           }
         }
         opts.extensions = extensions;

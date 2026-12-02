@@ -4808,6 +4808,27 @@ describe('CommonMark §4.8: paragraph stops before whitespace-only blank lines a
         mNo.parse('a\n    @ext\n'),
         opts.breaks ? '<p>a<br><br>@ext</p>\n' : '<p>a\n<br>@ext</p>\n',
       );
+      // Audit #5 re-review P1: distant @ext must not disable t.code for earlier indented paragraph continuations
+      if (opts.gfm && !opts.pedantic) {
+        assert.strictEqual(
+          mExt.parse('a\n    b | c\n- | -\n\n@ext\n'),
+          opts.breaks
+            ? '<p>a<br>b | c</p>\n<ul>\n<li>| -</li>\n</ul>\n<EXT>\n'
+            : '<p>a\nb | c</p>\n<ul>\n<li>| -</li>\n</ul>\n<EXT>\n',
+        );
+        assert.strictEqual(
+          mExt.parse('a\n\tb | c\n--- | ---\n\n@ext\n'),
+          opts.breaks
+            ? '<p>a<br>b | c<br>--- | ---</p>\n<EXT>\n'
+            : '<p>a\nb | c\n--- | ---</p>\n<EXT>\n',
+        );
+        assert.strictEqual(
+          mExt.parse('a\n    b | c\n- | - | -\n\n@ext\n'),
+          opts.breaks
+            ? '<p>a<br>b | c</p>\n<ul>\n<li>| - | -</li>\n</ul>\n<EXT>\n'
+            : '<p>a\nb | c</p>\n<ul>\n<li>| - | -</li>\n</ul>\n<EXT>\n',
+        );
+      }
     }
   });
 });

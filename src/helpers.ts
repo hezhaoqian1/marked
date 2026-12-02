@@ -98,8 +98,8 @@ export function splitCells(tableRow: string, count?: number): string[] {
   if (last) cells.push(last);
 
   if (count) {
-    if (cells.length > count) cells.length = count;
-    else while (cells.length < count) cells.push('');
+    while (cells.length < count) cells.push('');
+    cells.length = count;
   }
 
   return cells;
@@ -116,13 +116,11 @@ export function rtrim(str: string, c = ' \t\n') {
 
 export function trimTrailingBlankLines(str: string, keep = 1): string {
   let end = str.length, blanks = 0;
-  for (;;) {
-    const c = str.charCodeAt(end - 1);
-    if (end && c !== 10 && c !== 32 && c !== 9) break;
+  for (let c; !end || (c = str.charCodeAt(end - 1)) === 10 || c === 32 || c === 9;) {
     const nl = end ? str.lastIndexOf('\n', end - 1) : -1;
     if (rtrim(str.slice(nl + 1, end), ' \t')) break;
-    blanks++;
-    if (nl < 0) return blanks <= keep ? str : '';
+    if (++blanks > keep && nl < 0) return '';
+    if (nl < 0) break;
     end = nl;
   }
   return blanks <= keep ? str : str.slice(0, end);
