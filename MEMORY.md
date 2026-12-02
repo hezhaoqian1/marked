@@ -1,12 +1,13 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-02 · 审计 #4 双审闭环 + CommonMark §4.8 / §4.7 两笔规范修复 `20bc81f` / `eb26f79`）
+## 当前主线状态（2026-12-02 · 审计 #5 双审全闭环 `f9e8f17..1faf8a9`）
 
-- **HEAD**: `eb26f79`（+ 紧随文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
-- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `eb26f79`：**`69,642 B` raw** / **`27,484 B` gz6** / `27,474 B` gz9，余量 **`16 B`**，`.d.ts` 0 泄漏）。
-- **CommonMark 0.31.2 规范修复（均获 `fd934308` `VERDICT: APPROVE`）**:
-  - **`20bc81f`**: `fix: stop paragraphs before whitespace-only blank lines at EOF`（`src/rules.ts:152` `_paragraph` `[ \t]+\n` → `[ \t]+(?:\n|$)`，`+1 B` gz6 → `27,461 B` gz6，同步修正 oracle fuzz 文档 #200 & #337 各 `-3 B` 与 `commonmark.js` 逐字节一致；10/10 1 MB 胜 `20e15f0`、冷启动 `18.05 vs 31.01 ms (0.58×)`）。
-  - **`eb26f79`**: `fix: enforce CommonMark §4.7 999-character link label limit`（`src/rules.ts:154,364` `_blockLabel`/`_boundedBlockLabel` 后置 lookbehind `{1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})`，`+23 B` gz6 → `27,484 B` gz6，余量 `16 B`，0/2,028 Oracle 差异，未闭合 `[` `#maskSrc` 优于 `20e15f0`；10/10 1 MB & 7/7 小文档全胜 `20e15f0`）。
+- **HEAD**: `1faf8a9`（+ 紧随文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
+- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `1faf8a9`：**`69,677 B` raw** / **`27,495 B` gz6** / `27,486 B` gz9，余量 **`5 B`**，`.d.ts` 0 泄漏）。
+- **严格回溯审计 #5 (`f9e8f17..1faf8a9`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`)**:
+  - **`20bc81f`**: `fix: stop paragraphs before whitespace-only blank lines at EOF`（CommonMark §4.8，`src/rules.ts:152` `_paragraph` `[ \t]+\n` → `[ \t]+(?:\n|$)`，同步修正 oracle fuzz #200/#337 各 `-3 B` 与 `commonmark.js` 逐字节一致）。
+  - **`eb26f79`**: `fix: enforce CommonMark §4.7 999-character link label limit`（`src/rules.ts:154,364` `_blockLabel`/`_boundedBlockLabel` 后置 lookbehind `{1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})`，0/2,028 Oracle 差异，未闭合 `[` `#maskSrc` 优于 `20e15f0`）。
+  - **`cc5e20b` + `1faf8a9`**: 关闭 Audit #5 P1（`startBlock` 裁剪 4 空格/tab 缩进扩展被 `t.code` 吞掉）及其复审发现（远距离 `@ext` 导致 GFM 缩进表格行跳过 `t.code`）：`src/Lexer.ts` 3 态 `clipped = 0|1|2` 仅对 `/^\n[ \t]+$/` 合成空白尾置 `2`，并附 4 处零热路径开销等价收口（`Instance.ts:151`、`helpers.ts:100,117`、`Tokenizer.ts:1114`），压在 **`27,495 B` gz6**（余量 `5 B`），23/23 全预设验证 + 10/10 1 MB & 7/7 小文档全胜 `20e15f0`。
 - **严格回溯审计 #4 (`38db235..f9e8f17`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`)**:
   - **`e510382`**: `refactor: hoist block appendTok and deduplicate container helpers`（`69,410 B` raw / `27,450 B` gz6，腾出 `50 B` 余量）。
   - **`fe1ebc2`**: `fix: replace NUL characters with U+FFFD per CommonMark §2.3 (#4252)`（`normSrc` `.replaceAll('\0', '\uFFFD')`，`69,438 B` raw / `27,469 B` gz6，`34/34` CM 0.31.2 语义一致，`0/2,028` Oracle）。
@@ -23,15 +24,32 @@
   - 保留 `blockPedantic.def` 的 `[^\]]+`（`pedantic docs-400-449` 依赖多行 def）、`Tokenizer.table` 的 `!tableRule.source`（`Lexer.test.js:339` mock）与 `Instance.ts` `pushValues` 索引循环（`marked.test.js:1403`）。
 - **递归防爆栈赛道已闭环（双审 `VERDICT: APPROVE`）**:
   - `fd934308` 逐笔 `APPROVE` `461cb03..38db235`；`4478a01a` 对全区间 `0efbcd3..38db235` 给出最终 `VERDICT: APPROVE`。
-- **下一步候选方向**:
-  1. **`#4050`（CommonMark §2.2 列表内代码块保留 `\t`）**：`fae404f4` 已实测非启发式 43/43 方案 `Option E2-slim`（复用 `expandBlockquoteTabs(lines, baseCol)` + `expandTabs(line, col, stop)` + `state._c`）需 `+266 B` gz6（会超 D20 `27,500 B` 约 `250 B`），待用户决定是否放宽 D20 至 `27,750 B` 或先做更深层结构去重。
-  2. **剩余 `<= 16 B` gz6 规范/质量修复与 Strict Retrospective Audit #5 (`f9e8f17..HEAD`)**；以及整理上游高价值独立 PR 拆分清单（`#4286`/`#4298`/`#4297`/`#4236`/`#4295`/`#4267`/`#4252`/`#1471`/`#1462`/pedantic `O(n²)`/§4.8/§4.7）。
-  3. *(注：`#4201` 改变 `html.text` 尾 `\n` 与官方 `Lexer.test.js:1664` `html with trailing blank lines` 单测及 6 份 `renderExact` spec 冲突，暂不硬改；`#clipExt` 用户 `start()` 回调不可做不安全缓存；微型提取 helper 会因打断 LZ77 反而增大 `gz6`。)*
+- **下一步候选方向（当前余量仅 `5 B` gz6，需先回收结构冗余）**:
+  1. **安全结构体积回收（目标 `-50..-150 B` gz6，零热路径退化、零公共 API/`rules.other` 改动）**：为后续规范修复腾出充裕 D20 余量。
+  2. **8,000 样本三方差分新发现的 CommonMark 0.31.2 Blockquote 懒 4 空格续行缺陷**：`> a\n    b\n> ===` / `> a\n    b\n> ---` / `> a\n    b\n> -`（`t.code` 抢在 `lheading` 前吃掉 `    b\n` 导致 Setext 标题退化为 `<p>`/`<hr>`/`<ul>`）与 `> a\n    b\n>\n>     c`（`t.code` 跨空行把缩进代码块吞入 `<p>a\nb\n\nc</p>`），且需保持 `> a\n    b`（`<p>a\nb</p>`）及 `0/2,028` Oracle 不回归。
+  3. **`#4050`（CommonMark §2.2 列表内代码块保留 `\t`）**：`fae404f4` 已实测非启发式 43/43 方案 `Option E2-slim`（复用 `expandBlockquoteTabs(lines, baseCol)` + `expandTabs(line, col, stop)` + `state._c`）需 `+266 B` gz6，待用户决定是否放宽 D20 至 `27,750 B` 或靠结构回收覆盖。
+  4. **上游高价值独立 PR 拆分清单**（`#4286`/`#4298`/`#4297`/`#4236`/`#4295`/`#4267`/`#4252`/`#1471`/`#1462`/pedantic `O(n²)`/§4.8/§4.7/blockquote 懒 4 空格续行）。
+  5. *(注：`#4201` 改变 `html.text` 尾 `\n` 与官方 `Lexer.test.js:1664` 单测及 6 份 `renderExact` spec 冲突，暂不硬改；`#clipExt` 用户 `start()` 回调不可缓存；`br()` 不可在非失配分支做 `src + 'a'` 以防 ConsString `O(n²)`；微型提取 helper 会打断 LZ77 反而增大 `gz6`。)*
 - **活跃长会话角色（复用勿重开）**:
-  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382` + `fe1ebc2` + `f9e8f17` + `20bc81f` + `eb26f79`，全 `APPROVE`）。
-  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 `38db235..f9e8f17` 最终 `VERDICT: APPROVE`）。
-  - **Spec and Size Researcher (`research`, 只读)**: `fae404f4-7a2e-4f1e-b483-c14385e7eaf8`（已完成 `#4050` Option A/B/C/E2-slim 实测，注意其上下文已达 ~360k tokens，下次重任务前考虑按规则交接换新）。
+  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382`..`1faf8a9`，全 `APPROVE`）。
+  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 Audit #4 `38db235..f9e8f17` 与 Audit #5 `f9e8f17..1faf8a9` 最终 `VERDICT: APPROVE`）。
+  - **Spec and Size Researcher (`research`, 只读)**: 原 `fae404f4-7a2e-4f1e-b483-c14385e7eaf8` 上下文已达 ~360k tokens，按 `D:\oss-labs\SUBAGENT_POLICY.md` 规则 1 写完下方交接后换新。
   - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-4415`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+
+---
+
+## Spec and Size Researcher 会话交接（2026-12-02 · 替换 `fae404f4`）
+
+> 替换原因（符合 `D:\oss-labs\SUBAGENT_POLICY.md` 规则 1）：原 `Spec and Size Researcher` (`fae404f4`) 上下文已达 ~360k tokens，接近上下文吃紧阈值；且已完成 `#4050` 调研与 Audit #4 `-230 B` 压缩方案交付。
+
+### `fae404f4` 已交付资产与结论
+- Audit #4 安全体积回收已落地于 `f9e8f17`（压至 `27,460 B` gz6）。
+- `#4050`（CommonMark §2.2 列表内代码块保留 `\t`）全量实测完结：确认 27 条失败；唯一非启发式 43/43 方案 `Option E2-slim`（复用 `expandBlockquoteTabs(lines, baseCol)` + `expandTabs(line, col, stop)` + `state._c` / `BlockFrame` / `normTabs`，`0` `rules.ts` 改动、`0%` 无 tab 开销）需 `+266 B` gz6；绝不覆盖 `test/specs/new/list_item_tabs.{md,html}`，需新建 `list_item_code_tabs.{md,html}`。
+- 关键红线：绝不删 `rules.other` 任何键（`extensions-compat` 校验）；绝不在热路径引入额外对象/闭包/正则；绝不改 `Renderer.*` 等公共 `.d.ts` 签名；实测必须走 `esbuild.config.js`（含 banner + sourcemap URL）测准确 `lib/marked.esm.js` `gz6`（目标 `<= 27,500 B`，当前 `1faf8a9` 为 `27,495 B` gz6 仅余 `5 B`）。
+
+### 新会话首轮任务
+1. 深度挖掘 `src/`（`Tokenizer.ts` 28 KB、`Lexer.ts` 14.7 KB、`rules.ts` 10.6 KB、`helpers.ts` 5.3 KB、`Instance.ts` 4 KB、`Renderer.ts` 2.7 KB、`Parser.ts` 2.1 KB）中**真正结构级去重**（非打断 LZ77 的微型 helper，且 0% 热路径性能退化、0 API/Oracle 变化），目标安全回收 **`>= 60–150 B` `gz6`**。
+2. 顺带评估 CommonMark 0.31.2 Blockquote 懒 4 空格续行缺陷（`> a\n    b\n> ===`、`> a\n    b\n> ---`、`> a\n    b\n> -`、`> a\n    b\n>\n>     c`）的最小零回归修复方案与 `gz6` 成本。
 
 ---
 

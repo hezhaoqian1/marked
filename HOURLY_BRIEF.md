@@ -173,7 +173,9 @@
 
 ---
 
-## 4. CommonMark 0.31.2 三方差分规范修复（`20bc81f`、`eb26f79`）
+## 4. CommonMark 0.31.2 三方差分规范修复 & Audit #5 双审全闭环（`f9e8f17..1faf8a9`）
+
+> **Audit #5 双审闭环结论**：`Pre-Commit Auditor` (`fd934308`) 逐笔 `VERDICT: APPROVE` + `Strict Retrospective Auditor` (`4478a01a`) 对全区间 `f9e8f17..1faf8a9` 最终给出 **`VERDICT: APPROVE`**（期间 `4478a01a` 独立抓出 `20bc81f` 的 4 空格/tab `startBlock` 裁剪回归及 `cc5e20b` 的远距离 `@ext` GFM 表格副作用，均已由 `1faf8a9` 彻底清零并通过 23/23 全预设验证）。
 
 ### `20bc81f` — `fix: stop paragraphs before whitespace-only blank lines at EOF`
 - **改动要点**：`src/rules.ts:152` `_paragraph` 将 `[ \t]+\n` 改为 `[ \t]+(?:\n|$)`，使文件末尾无换行的纯空格/制表符空白行（`a\n   `、`a\n\t`、`a\\\n   `、`> a\n>   `、`breaks: true`）按 CommonMark 0.31.2 §4.8 正确终止段落而非吞入 `<p>`；新增 `test/specs/new/paragraph_eof_blank_line.{md,html}` 与 `test/lab/spec-edge-cases.test.js` 全预设/引用/token 边界/`startBlock` 用例，并同步更新 `test/lab/oracle-hashes.json` 中 2 篇被连带修好的 fuzz 文档（`docs-200-249` #200 与 `docs-300-349` #337，各 `-3 B`，与 `commonmark.js` 逐字节一致）。
@@ -188,6 +190,15 @@
   - **打包体积 (`lib/marked.esm.js`)**：**`69,642 B` raw (`+90 B`) / `27,484 B` gz6 (`+23 B`, 余量 `16 B` `<= 27,500 B`) / `27,474 B` gz9**；`.d.ts` **0 泄漏**。
   - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `122.8 → 101.3 ms (8.84 MB/s, 1.21×)` / `86.6 → 73.0 ms (12.27 MB/s, 1.19×)`、`prose` `3.26×`/`2.23×`、`list` `1.60×`/`1.40×`、`table` `1.06×`/`1.50×`、`inline` `1.51×`/`1.20×`）；5 轮小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`37.82 → 25.73 ms (0.68×)`**、`chat-1kb` `71.9 → 53.6 µs (1.34×)` / `64.9 → 39.2 µs (1.65×)`、`comment-5kb` `409.5 → 271.2 µs (1.51×)` / `341.0 → 252.9 µs (1.35×)`、`readme-20kb` `2097.7 → 1587.6 µs (1.32×)` / `1502.3 → 1246.7 µs (1.21×)`）。
   - **1 MB 交替对比 `38db235`（7 轮）**：`realistic-1mb` **`60.5 → 52.6 ms (19.01 MB/s, 1.15×)`** · `stress-prose-1mb` `17.1 → 15.9 ms (62.88 MB/s, 1.08×)` · `stress-table-1mb` **`79.4 → 60.7 ms (16.47 MB/s, 1.31×)`** · `stress-inline-1mb` **`117.7 → 86.5 ms (11.56 MB/s, 1.36×)`**。
+
+### `cc5e20b` + `1faf8a9` — Audit #5 P1 闭环：`startBlock` 缩进裁剪守卫与零热路径开销微收口
+- **改动要点**：
+  - `cc5e20b`：将 `src/Lexer.ts` `#blockTokens` 的 `clipped` 升级为 3 态数字（`0` 未裁剪、`1` blockquote 续行、`2` `startBlock` 裁剪），在 `clipped > 1 && lt === 'paragraph'` 时跳过 `t.code`，修复 `20bc81f` 引入的 4 空格/tab 缩进 `startBlock` 扩展（`a\n    @ext\n`、`a\n\t@ext\n`、`a\n  \t@ext\n`）被 `t.code` 吞掉的 P1 回归。
+  - `1faf8a9`：按 `4478a01a` 复审发现将 `src/Lexer.ts:567` 精确收紧为 `clipped = cutSrc.length < fSrc.length ? (/^\n[ \t]+$/.test(cutSrc.slice(token.raw.length)) ? 2 : 1) : 0`，仅在 `t.paragraph(cutSrc)` 恰好停于合成空白尾 `\n[ \t]+$` 前时置 `clipped = 2`，彻底根除远距离 `@ext` 对前文 GFM 缩进表格行（`a\n    b | c\n- | -\n\n@ext\n` 等）的副作用；并附 4 处零热路径开销等价收口（`Instance.ts:151`、`helpers.ts:100,117`、`Tokenizer.ts:1114`）及全预设单测/lab 用例。
+- **三组硬指标（`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，全量 `npm run test` + 145/145 Lab + 0/2,028 Oracle + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,677 B` raw (`+35 B` vs `eb26f79`) / `27,495 B` gz6 (`+11 B` vs `eb26f79`, 余量 `5 B` `<= 27,500 B`) / `27,486 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `168.5 → 144.7 ms (6.19 MB/s, 1.16×)` / `141.9 → 95.2 ms (9.40 MB/s, 1.49×)`、`prose` `3.38×`/`2.16×`、`list` `1.26×`/`1.27×`、`table` `1.31×`/`1.41×`、`inline` `1.56×`/`1.21×`）；5 轮小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`32.71 → 29.10 ms (0.89×)`**、`chat-1kb` `1.68×`/`1.33×`、`comment-5kb` `1.26×`/`1.93×`、`readme-20kb` `1.28×`/`1.19×`）。
+  - **1 MB 交替对比 `38db235`（7 轮）**：`realistic-1mb` **`93.0 → 84.1 ms (11.90 MB/s, 1.11×)`** · `stress-prose-1mb` `27.1 → 19.2 ms (52.04 MB/s, 1.41×)` · `stress-table-1mb` **`130.8 → 86.8 ms (11.53 MB/s, 1.51×)`** · `stress-blockquote-code-1mb` `53.7 → 50.4 ms (19.86 MB/s, 1.07×)` · `stress-inline-1mb` `123.6 → 103.9 ms (1.19×)`。
 
 ---
 
