@@ -92,7 +92,7 @@ function pedHtml(
     PED_CLOSE_RE.lastIndex = 0;
     for (let m: RegExpExecArray | null; (m = PED_CLOSE_RE.exec(fullSrc));) pedCl[''] = pedCl[m[1] || ''] = m.index;
   }
-  if (!(pos < pedCl[''])) return;
+  if (pos >= pedCl['']) return;
   const end = pos + pm[0].length;
   if (pedCl[pm[1]] > end) return t.html(fSrc);
   if (pedCl['>' + (end - pm[1].length - 1)] || ((lt === 'text' || lt === 'paragraph') && !t.rules.other.htmlBeginRegex(4).test(fSrc))) return;
@@ -508,7 +508,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // table (gfm), lheading
         if (token = t.table(fSrc)
             || ((!stockLheading || hasLh(pos, rb.lheading))
-              && (t.lheading(fSrc) || (stockLheading && (afterDef || (!ped && !!clipped && lt === 'paragraph')) && t.lheading('\0' + fSrc))))) {
+              && (t.lheading(fSrc) || (stockLheading && (afterDef || (!ped && clipped > 0 && lt === 'paragraph')) && t.lheading('\0' + fSrc))))) {
           if (c0 && token.raw[0] === '\0') {
             token.raw = token.raw.slice(1);
             token.text = iq.at(-1)!.src = token.text.slice(1).trim();

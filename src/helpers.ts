@@ -49,8 +49,9 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
     const k = args.length - (typeof args.at(-1) === 'string' ? 5 : 6);
     const n = (args[k] ?? args[k + 1]) as string | undefined;
     if (!n) {
-      if (anyPunct) for (let i = 0; i < k; i++) if (args[i] !== undefined) return args[i] === '&' ? '&amp;' : args[i] as string;
-      return anyPunct && m !== '&' ? m : '&amp;';
+      let r = m;
+      for (let i = 0; i < k; i++) if (args[i] !== undefined) { r = args[i] as string; break; }
+      return r === '&' ? '&amp;' : r;
     }
     const code = parseInt(n, args[k] ? 10 : 16);
     return !code || code > 0x10ffff || (code >> 11) === 27 ? '�' : code === 38 ? '&amp;' : String.fromCodePoint(code);
