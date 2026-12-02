@@ -786,10 +786,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           } else if (stockInline && pos >= trailingWsStart) {
             pushRawText(tokens, src, st.inRawBlock);
             break;
-          } else if (fastNoBr && (!hasUrlCue || (pos >= urlFailEnd
-            && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos >= lastAt)
-            && (!URL_CUE_RE.test(raw = FAST_TEXT_RE.exec(src)![0]) || ((urlFailEnd = pos + raw.length), false))))) {
-            if (!hasUrlCue) raw = FAST_TEXT_RE.exec(src)![0];
+          } else if (fastNoBr && (!hasUrlCue || pos >= urlFailEnd)
+            && (raw = FAST_TEXT_RE.exec(src)![0], !hasUrlCue
+              || (((src.charCodeAt(raw.length) !== 95
+                || (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos >= lastAt))
+                && !URL_CUE_RE.test(raw)) || ((urlFailEnd = pos + raw.length), false)))) {
             pushRawText(tokens, raw, st.inRawBlock, hasEntity);
           } else if (token = t.inlineText(clipSrc)) {
             raw = token.raw;

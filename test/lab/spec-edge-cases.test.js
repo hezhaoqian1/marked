@@ -4537,3 +4537,40 @@ describe('Large-doc Cut 1: URL_CUE_RE fast text & zero-alloc 2-delim processDeli
     );
   });
 });
+
+describe('Large-doc Cut 2: email-adjacent FAST_TEXT_RE, zero-regex trimCell, cleanUrl fast path, and list matchers cache', () => {
+  it('preserves email boundaries, cleanUrl encoding/errors, Unicode table cells, and varying-indent lists in O(n)', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const ped = new Marked(PEDANTIC);
+    // Email-adjacent FAST_TEXT_RE: non-underscore stops take fast path while underscore local-parts still autolink
+    assert.strictEqual(
+      gfm.parse('The *boundary* and **token** with foo_bar*baz* and foo\\_bar@baz.com plus a_b_c@d.com and user@example.com.'),
+      '<p>The <em>boundary</em> and <strong>token</strong> with foo_bar<em>baz</em> and foo_<a href="mailto:bar@baz.com">bar@baz.com</a> plus <a href="mailto:a_b_c@d.com">a_b_c@d.com</a> and <a href="mailto:user@example.com">user@example.com</a>.</p>\n',
+    );
+    // Adversarial repeated underscore words before trailing @ must stay strictly O(n)
+    const t0 = performance.now();
+    gfm.parse('foo_bar '.repeat(4000) + 'a@b.com');
+    const dt = performance.now() - t0;
+    assert.ok(dt < 120, `repeated underscore words before @ took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
+    // cleanUrl ASCII fast path vs percent/spaces/parens/Unicode/lone-surrogate fallback
+    assert.strictEqual(
+      gfm.parse('[a](https://example.com/a-b_c.html?x=1&y=2#top) [b](https://example.com/%20%25%2F) [c](<https://example.com/a b>) [d](https://example.com/a(b)) [e](https://example.com/中文) [bad](https://example.com/\ud800)'),
+      '<p><a href="https://example.com/a-b_c.html?x=1&amp;y=2#top">a</a> <a href="https://example.com/%20%25%2F">b</a> <a href="https://example.com/a%20b">c</a> <a href="https://example.com/a(b)">d</a> <a href="https://example.com/%E4%B8%AD%E6%96%87">e</a> bad</p>\n',
+    );
+    // Zero-regex trimCell preserves Unicode whitespace and unescapes \|
+    assert.strictEqual(
+      gfm.parse('| \t\u00a0a\u00a0\t | b\\|c |\n|---|---|\n| \u3000x\u3000 |  \ty\t  |'),
+      '<table>\n<thead>\n<tr>\n<th>\u00a0a\u00a0</th>\n<th>b|c</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>\u3000x\u3000</td>\n<td>y</td>\n</tr>\n</tbody></table>\n',
+    );
+    // Varying list item indents (mIndent cache invalidation) + pedNorm across GFM & Pedantic
+    const mixedList = '- a\n  cont1\n-   b\n    cont2\n- c\n    indented';
+    assert.strictEqual(
+      gfm.parse(mixedList),
+      '<ul>\n<li>a\ncont1</li>\n<li>b\ncont2</li>\n<li>c\n  indented</li>\n</ul>\n',
+    );
+    assert.strictEqual(
+      ped.parse('- a\n  b\n- c\n    d'),
+      '<ul>\n<li>a\nb</li>\n<li>c\nd</li>\n</ul>\n',
+    );
+  });
+});

@@ -309,10 +309,7 @@ function expandLeadingTabs(line: string, rules: Rules, indent = 0): string {
   return line.charCodeAt(i) === 9 ? line.replace(rules.other.leadingSpaceTab, ws => expandTabs(ws, indent)) : line;
 }
 
-function normListLine(raw: string, rules: Rules, pedantic: boolean): [string, string] {
-  const s = pedantic ? raw.replace(rules.other.listReplaceNesting, '  ') : expandLeadingTabs(raw, rules);
-  return [pedantic ? s : raw, s];
-}
+const pedNorm = (s: string, r: Rules, ped: boolean) => ped ? s.replace(r.other.listReplaceNesting, '  ') : s;
 
 function parseTableHeader(row1: string, row2: string, ro: Rules['other']): [string[], string[]] | undefined {
   if (!ro.tableDelimiter.test(row2)) return;
@@ -406,7 +403,7 @@ function getItemLast(it: Tokens.ListItem, ci: number, pedantic: boolean, r: Rule
   const b = isFirst ? (listBulletPrefix.exec(rawLast)?.[0].length ?? 0) : 0;
   return isFirst
     ? (pedantic ? expandTabs(rawLast.slice(b), b) : rawLast.slice(b))
-    : (pedantic ? normListLine(rawLast, r, true)[1].slice(ci) : rawLast);
+    : pedNorm(rawLast, r, pedantic).slice(pedantic ? ci : 0);
 }
 
 type ListMatchers = [
@@ -794,7 +791,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const item = cur.items.at(-1), child = item?.tokens.at(-1), clt = child?.type;
           if (!item || (clt !== 'list' && clt !== 'blockquote') || !this.#canContinue(clt === 'list')) break;
           if (isBqLineInterrupted(curLine, d, r, true)) break;
-          const [firstNext] = normListLine(curLine, r, pedantic);
+          const firstNext = pedNorm(curLine, r, pedantic);
           const ci = tailCache.get(item)?.[1] || computeListItemIndent(item.raw, pedantic);
           const ln2 = getItemLast(item, ci, pedantic, r);
           const m2 = makeListMatchers(r, ci, pedantic), bl2 = isBlankLine(ln2, r);
@@ -1015,8 +1012,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     while (idx < lines.length || pull?.(idx)) {
       const firstRaw = stripQuoteMarkers(lines[idx], stripDepth, r);
       if (isBqLineInterrupted(firstRaw, stripDepth, r, lazyOnly)) break;
-      const [firstNext, firstNoTabs] = normListLine(firstRaw, r, pedantic);
+      const firstNext = pedNorm(firstRaw, r, pedantic);
       if (endsListItem(firstNext, matchers, true)) break;
+      const firstNoTabs = pedantic ? firstNext : expandLeadingTabs(firstRaw, r);
 
       const firstIndent = firstNoTabs.search(ro.nonSpaceChar);
       const firstIsIndentedOrBlank = firstIndent >= itemIndent || isBlankLine(firstNext, r);
@@ -1038,8 +1036,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         while (idx < lines.length || pull?.(idx)) {
           const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
           if (isBqLineInterrupted(rawLine, stripDepth, r)) break;
-          const [nextLine, noTabs] = normListLine(rawLine, r, pedantic);
+          const nextLine = pedNorm(rawLine, r, pedantic);
           if (endsListItem(nextLine, matchers, true)) break;
+          const noTabs = pedantic ? nextLine : expandLeadingTabs(rawLine, r);
           const isBlank = isBlankLine(nextLine, r), lead = noTabs.search(ro.nonSpaceChar);
           if (isBlank || lead >= itemIndent) {
             dedentedLines.push(noTabs.slice(itemIndent));
@@ -1086,8 +1085,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       while (idx < lines.length || pull?.(idx)) {
         const rawLine = stripQuoteMarkers(lines[idx], stripDepth, r);
         if (isBqLineInterrupted(rawLine, stripDepth, r, lazyOnly)) break;
-        const [nextLine, nextLineWithoutTabs] = normListLine(rawLine, r, pedantic);
+        const nextLine = pedNorm(rawLine, r, pedantic);
         if (endsListItem(nextLine, matchers, true)) break;
+        const nextLineWithoutTabs = pedantic ? nextLine : expandLeadingTabs(rawLine, r);
         const li = nextLineWithoutTabs.search(ro.nonSpaceChar);
         if (li === -1 || (!lazyOnly && li >= itemIndent) || li >= minParentIndent) break;
         const isSetext = !pedantic && setextUnderlineWithTabs.test(nextLine) && r.block.lheading.test('a\n' + nextLine);
@@ -1119,7 +1119,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       pull = makePuller(src, lines, (ln, hasNl) => {
         const qe = nextQuoteEnd(ln, 0);
         if (qe > 0) {
-          canLazy = qe < ln.length && (ln.charCodeAt(qe) > 32 || ((!!lines.length || !ln.startsWith('    ', qe)) && !isBlankLine(ln.slice(qe), r)));
+          canLazy = qe < ln.length && (!!lines.length || !ln.startsWith('    ', qe)) && !isBlankLine(ln.slice(qe), r);
           return false;
         }
         return !canLazy || interruptsBlockquoteParagraph(ln, r, hasNl);
@@ -1185,7 +1185,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
       };
       const inBq = this.lexer.state.inBlockquote;
-      let endsWithBlankLine = false, lastLazy = false;
+      let endsWithBlankLine = false, lastLazy = false, mIndent = -1;
+      let cachedMatchers: ListMatchers;
       const finishItem = (item: Tokens.ListItem, itemStart: number, itemContents: string, itemQStart: number) => {
         const raw = listSrc.slice(itemStart, listSrc.length - src.length);
         if (!list.loose) {
@@ -1233,11 +1234,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           if (blankLine && isBlankLine(nextLine = firstLineOf(src), r)) {
             src = src.slice(nextLine.length + 1);
           } else if (src) {
-            const matchers = makeListMatchers(r, indent, pedantic);
+            const matchers = indent === mIndent ? cachedMatchers! : (cachedMatchers = makeListMatchers(r, mIndent = indent, pedantic));
             while (src) {
               const rawLine = firstLineOf(src);
-              const [nl, noTabs] = normListLine(rawLine, r, pedantic);
+              const nl = pedNorm(rawLine, r, pedantic);
               if (endsListItem(nl, matchers, true)) break;
+              const noTabs = pedantic ? nl : expandLeadingTabs(rawLine, r);
               const isBlank = isBlankLine(nl, r), lead = noTabs.search(ro.nonSpaceChar);
               let out: string;
               if (isBlank || lead >= indent) {
@@ -1465,7 +1467,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       let raw = cap[0], text = raw;
       // Indented code cannot interrupt the text, so indented lines continue it
       // up to the next blank line
-      const continuation = ro.textIndentedContinuation.exec(src.slice(raw.length));
+      const continuation = raw.length < src.length ? ro.textIndentedContinuation.exec(src.slice(raw.length)) : null;
       if (continuation) {
         raw += continuation[0];
         text += continuation[0].replace(ro.codeRemoveIndent, '');

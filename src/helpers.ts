@@ -58,7 +58,10 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
   });
 }
 
+const CLEAN_URL_RE = /^[\w:/.\-?#&=]*$/;
+
 export function cleanUrl(href: string) {
+  if (CLEAN_URL_RE.test(href)) return href;
   try {
     return encodeURI(href).replace(other.percentDecode, '%');
   } catch {
@@ -67,7 +70,10 @@ export function cleanUrl(href: string) {
 }
 
 function trimCell(str: string, start: number, end: number, unesc: boolean): string {
-  const s = rtrim(str.slice(start, end).replace(/^[ \t]+/, ''), ' \t');
+  let c: number;
+  while (start < end && ((c = str.charCodeAt(start)) === 32 || c === 9)) start++;
+  while (end > start && ((c = str.charCodeAt(end - 1)) === 32 || c === 9)) end--;
+  const s = str.slice(start, end);
   return unesc ? s.replace(other.slashPipe, '|') : s;
 }
 
@@ -155,7 +161,7 @@ export function findClosingBracket(str: string) {
 
 export function lastCodePoint(str: string, end: number): string {
   if (end <= 0) return '';
-  return (str.charCodeAt(end - 1) & 0xfc00) === 0xdc00 && end > 1 && (str.charCodeAt(end - 2) & 0xfc00) === 0xd800
+  return str.charCodeAt(end - 1) >> 10 === 55 && end > 1 && str.charCodeAt(end - 2) >> 10 === 54
     ? str.slice(end - 2, end)
     : str[end - 1];
 }
