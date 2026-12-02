@@ -86,9 +86,9 @@ function parseTokens<P, R>(
           if (frameStart < 0) return '' as P;
           out = out.slice(0, frameStart);
           idx = cur.length;
-          break;
+        } else {
+          throw new Error(errMsg);
         }
-        throw new Error(errMsg);
       }
     }
 

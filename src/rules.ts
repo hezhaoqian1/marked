@@ -11,11 +11,11 @@ function cachedIndentRegex(pat: string) {
 }
 
 function edit(regex: string | RegExp, ...reps: (string | RegExp)[]) {
-  let s = typeof regex === 'string' ? regex : regex.source;
+  let s = ((regex as RegExp).source ?? regex) as string;
   const opt = reps.length & 1 ? reps.pop() as string : '';
   for (let i = 0; i < reps.length; i += 2) {
     const v = reps[i + 1];
-    s = s.replace(reps[i], (typeof v === 'string' ? v : v.source).replace(other.caret, '$1'));
+    s = s.replace(reps[i], (((v as RegExp).source ?? v) as string).replace(other.caret, '$1'));
   }
   return new RegExp(s, opt);
 }
@@ -37,7 +37,7 @@ const _tag = ci('address|article|aside|base|basefont|blockquote|body|caption'
   + '|tr|track|ul');
 // HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot.
 // Type 5 (`<![CDATA[`) is strictly uppercase per CommonMark 0.31.2 §4.6.
-const _htmlInterruptCore = `(?:</?(?:${_tag})(?:[ \\t]+|\\n|/?>|$)|<(?:(?:${_rawTag})(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`;
+const _htmlInterruptCore = `(?:</?(?:${_tag})(?:[ \\t]+|\\n|/?>|$)|<(?:(?:${_rawTag})(?:[\\s>]|$)|!--)|<\\?|<![a-zA-Z]|<!\\[CDATA\\[)`;
 const _heading = '#{1,6}(?:[ \\t\\n]|$)';
 // CommonMark §4.5: a backtick fence's info string cannot contain backticks, so
 // inline code spans like ```` ```foo``` ```` do not open a fenced code block.
@@ -93,8 +93,8 @@ export const other = {
   endAngleBracket: />$/,
   pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/,
   unicodeAlphaNumeric: /[\p{L}\p{N}]/u,
-  numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/,
-  numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
+  numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([a-fA-F0-9]{1,6}));/,
+  numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([a-fA-F0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
   escapeTest: /[&<>"']/,
   escapeReplace: /[&<>"']/g,
   escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
@@ -209,7 +209,7 @@ const blockNormal = {
     + `<(${_rawTag})(?:[\\s>]|$)[\\s\\S]*?(?:</(?:${_rawTag})>[^\\n]*\\n*|$)` // (1)
     + '|M[^\\n]*(\\n+|$)' // (2)
     + '|<\\?(?:>|[\\s\\S]*?(?:\\?>|$))[^\\n]*\\n*' // (3)
-    + '|<![A-Za-z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
+    + '|<![a-zA-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
     + '|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)' // (5)
     + `|(?:</?(Q)(?:[ \\t]+|\\n|/?>|$)|(?:<(?!(?:${_rawTag})(?![a-zA-Z0-9-]))([a-zA-Z][a-zA-Z0-9-]*)(?:J)*?[ \\t]*/?|</[a-zA-Z][a-zA-Z0-9-]*[ \\t]*)>(?=[ \\t]*(?:\\n|$)))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)` // (6)-(7)
     + ')',
@@ -295,7 +295,7 @@ const _notPunctuationOrSpace = /[^\s\p{P}\p{S}]/u;
 const _punctuationGfmStrongEm = /(?!~)[\p{P}\p{S}]/u;
 
 // sequences em should skip over [title](link), `code`, <html>
-const blockSkip = /\[[^\[\]]*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)|(?<!`)(?<a>`+)[^`]+\k<a>(?!`)|<(?! )/g;
+const blockSkip = /\[[^[\]]*?\]\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)|(?<!`)(`+)[^`]+\1(?!`)|<(?! )/g;
 
 // edit() delimiter keys: J=notPunctSpace, K=punctSpace, M=punct.
 const emStrongLDelimCore = /^(?:\*+(?:((?!\*)M)|([^\s*]))?)|^_+(?:((?!_)M)|([^\s_]))?/;
@@ -438,7 +438,7 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
 
 const gfmBackpedal = /^(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)](?!$))+/;
 const inlineTextGfm = edit(
-  /^(?:[A-Za-z0-9.+-]+(?=@)|(`+|~+|[^`~J])(?=[J]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|K|$)|[^ ](?= {2,}\n)|[^J](?=[J]+@))))/,
+  /^(?:[a-zA-Z0-9.+-]+(?=@)|(`+|~+|[^`~J])(?=[J]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|K|$)|[^ ](?= {2,}\n)|[^J](?=[J]+@))))/,
   /J/g, '\\w.+-',
   // GFM §6.9: extended protocol/email-protocol autolinks cannot start mid-word (e.g. sftp://, foohttp://),
   // and `www.` may only start at line start, after whitespace, or after `*`, `_`, `~`, or `(`.
@@ -453,7 +453,7 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
   delLDelim: edit(/^~~?(?:((?!~)M)|[^\s~])/, /M/g, _punctuation, 'u'),
   delRDelim: buildRDelim(rDelimCore('~', '~', '~~?')),
   url: edit(
-    /^(?:mailto:J|xmpp:J(?:\/[A-Za-z0-9@.]+)?)|^((?:K):\/\/|www\.)[a-zA-Z0-9-][\w.-]*(?![\w.-])(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))[^\s<]*|^M/,
+    /^(?:mailto:J|xmpp:J(?:\/[a-zA-Z0-9@.]+)?)|^((?:K):\/\/|www\.)[a-zA-Z0-9-][\w.-]*(?![\w.-])(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))[^\s<]*|^M/,
     /J/g, _extendedEmail,
     'K', _caseInsensitiveProtocol,
     'M', _extendedEmail.source.replace('@', '(@)'),

@@ -27,7 +27,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   code({ text, lang, escaped }: Tokens.Code): RendererOutput {
-    const langString = lang ? lang.split(/\s/, 1)[0] : '';
+    const langString = lang?.split(/\s/, 1)[0];
 
     // An empty code block has no content, so it must not gain a newline.
     const code = text ? (text.endsWith('\n') ? text : text + '\n') : '';

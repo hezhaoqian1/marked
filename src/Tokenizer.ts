@@ -119,21 +119,21 @@ export function execMaskedLink(
 ): string[] | null {
   const ri = rules.inline, hm = st._h, hit = !preMasked && hm?.[2] === src;
   const mSrc = preMasked ?? (hit ? (hm[1] ? hm[1].slice(hm[0].length - src.length) : src) : scanLinkSpans(src, ri, 0, !pedantic));
-  const masked = !!(preMasked || (hit ? hm[1] : mSrc !== src));
   const mRef = isRef ? ri.reflink.exec(mSrc) : null;
   const cap = mRef || (isRef
     ? ri.nolink.exec(mSrc)
     : (pedantic && ri.link === origPedanticLink
       ? (pedFastLink ??= new RegExp(origPedanticLink.source.slice(0, -7) + PED_LINK_TAIL_RE.source.slice(2)))
       : ri.link).exec(mSrc));
-  if (!cap || !masked) return cap;
+  if (!cap || !(preMasked || (hit ? hm[1] : mSrc !== src))) return cap;
   const len = cap[0].length, ls = cap[0].charCodeAt(0) === 33 ? 2 : 1, le = ls + cap[1].length;
   if (cap[0] === src.slice(0, len) && (!isRef || mRef || src.charCodeAt(le + 1) !== 91)) return cap;
   if (isRef) {
     if (mRef && pedantic) return [src.slice(0, len), src.slice(ls, le), src.slice(len - mRef[2].length - 1, len - 1)];
     const rCap = src.charCodeAt(le + 1) === 91 ? ri.nolink.exec(src.slice(le + 1)) : null;
-    if (rCap?.[1] && (mRef || (mSrc.slice(le + 1, le + rCap[1].length + 3) !== rCap[0] && ri.reflink.test(cap[0] + '[a]')))) {
-      return [src.slice(0, le + rCap[1].length + 3), src.slice(ls, le), rCap[1]];
+    const end = rCap?.[1] ? le + rCap[1].length + 3 : 0;
+    if (end && (mRef || (mSrc.slice(le + 1, end) !== rCap![0] && ri.reflink.test(cap[0] + '[a]')))) {
+      return [src.slice(0, end), src.slice(ls, le), rCap![1]];
     }
     const rawNo = ri.nolink.exec(src);
     return rawNo?.[0].length === (mRef ? le + 1 : len) ? rawNo : null;
@@ -168,7 +168,7 @@ function backpedalUrl(url: string): string {
       end--;
     } else if (ch === ';') {
       let i = end - 2;
-      while (i >= 0 && /[A-Za-z0-9]/.test(url[i])) i--;
+      while (i >= 0 && /[a-zA-Z0-9]/.test(url[i])) i--;
       end = i < end - 2 && url.charCodeAt(i) === 38 ? i : end - 1;
     } else break;
   }
@@ -345,7 +345,7 @@ function stripQuoteMarkers(line: string, depth: number, rules: Rules, offs?: num
       while ((next = nextQuoteEnd(line, pos)) >= 0) o.push(pos = next);
       offs[idx!] = o;
     }
-    pos = o[depth < o.length ? depth : o.length - 1];
+    pos = o[Math.min(depth, o.length - 1)];
   } else {
     while (depth-- > 0 && (next = nextQuoteEnd(line, pos)) >= 0) pos = next;
   }
@@ -752,18 +752,19 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const isBq = lc.type === 'blockquote', r = this.rules, ro = r.other, pedantic = !!this.options.pedantic;
     let d = isBq ? stripDepth + bqShift : stripDepth;
     if (this.#canContinue(!isBq)) {
-      let cur: Tokens.Blockquote | Tokens.List = lc;
+      let cur: Tokens.Blockquote | Tokens.List = lc, curBq = isBq;
       let aq = allowQuoted;
       let curLine = stripQuoteMarkers(lines[idx], d, r);
       const chain: ([Tokens.Blockquote, number, boolean, boolean] | [Tokens.List, number, Tokens.ListItem, number])[] = [];
       for (;;) {
-        const item = cur.type === 'blockquote' ? undefined : cur.items.at(-1);
-        const child = (cur.type === 'blockquote' ? cur.tokens : item?.tokens)?.at(-1), clt = child?.type;
+        const item = curBq ? undefined : (cur as Tokens.List).items.at(-1);
+        const child = (curBq ? (cur as Tokens.Blockquote).tokens : item?.tokens)?.at(-1), clt = child?.type;
         if (!isCont(clt) || !this.#canContinue(clt === 'list') || isBqLineInterrupted(curLine, d, r, true)) break;
-        if (cur.type === 'blockquote') {
-          if (isBlankLine(bqLast(cur), r)) break;
-          chain.push([cur, d, clt === 'blockquote', aq]);
-          if (clt === 'blockquote') {
+        const nextBq = clt === 'blockquote';
+        if (curBq) {
+          if (isBlankLine(bqLast(cur as Tokens.Blockquote), r)) break;
+          chain.push([cur as Tokens.Blockquote, d, nextBq, aq]);
+          if (nextBq) {
             d++;
             curLine = stripQuoteMarkers(curLine, 1, r);
           }
@@ -773,17 +774,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const ln2 = getItemLast(item!, ci, pedantic, r);
           const m2 = makeListMatchers(r, ci, pedantic);
           if (isBlankLine(ln2, r) || endsListItem(firstNext, m2, true) || (pedantic && !canLazyContinuePedantic(ln2, false, m2, r))) break;
-          chain.push([cur, d, item!, ci]);
-          if (clt !== 'list') aq = false;
+          chain.push([cur as Tokens.List, d, item!, ci]);
+          if (nextBq) aq = false;
         }
         cur = child as Tokens.Blockquote | Tokens.List;
+        curBq = nextBq;
       }
-      let nextIdx = cur.type === 'blockquote'
-        ? this.#continueBlockquote(cur, lines, idx, d, aq, pull, false, undefined, undefined, minIndent)
-        : this.#continueList(cur, lines, idx, d, minIndent, pull, true);
+      let nextIdx = curBq
+        ? this.#continueBlockquote(cur as Tokens.Blockquote, lines, idx, d, aq, pull, false, undefined, undefined, minIndent)
+        : this.#continueList(cur as Tokens.List, lines, idx, d, minIndent, pull, true);
       if (nextIdx === idx) return idx;
       const offs: number[][] = [];
-      let childTd = cur.type === 'blockquote' ? '\n' + joinStrippedLines(lines, idx, nextIdx, d, r, offs) : '';
+      let childTd = curBq ? '\n' + joinStrippedLines(lines, idx, nextIdx, d, r, offs) : '';
       for (let k = chain.length - 1; k >= 0; k--) {
         const e = chain[k], cr = joinStrippedLines(lines, idx, nextIdx, e[1], r, offs);
         if (e[0].type === 'list') {
@@ -1052,7 +1054,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       do {
         if (lead === -1 || (!lazyOnly && lead >= itemIndent) || lead >= minParentIndent) break;
         const isSetext = !pedantic && setextUnderlineWithTabs.test(nextLine) && r.block.lheading.test('a\n' + nextLine);
-        const st = isSetext ? noTabs.replace(/^ {0,3}/, '') : '';
+        const st = isSetext ? noTabs.trimStart() : '';
         const sep = addedRaw ? '\n' : '';
         addedRaw += sep + rawLine;
         addedRawText += sep + (lastRt = isSetext ? '    ' + st : nextLine);
@@ -1443,8 +1445,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.inline.tag.exec(src);
     if (cap) {
       const st = this.lexer.state, ro = this.rules.other, t = cap[0];
-      if (st.inLink ? ro.endATag.test(t) : ro.startATag.test(t)) st.inLink = !st.inLink;
-      if (st.inRawBlock ? ro.endPreScriptTag.test(t) : ro.startPreScriptTag.test(t)) st.inRawBlock = !st.inRawBlock;
+      if ((st.inLink ? ro.endATag : ro.startATag).test(t)) st.inLink = !st.inLink;
+      if ((st.inRawBlock ? ro.endPreScriptTag : ro.startPreScriptTag).test(t)) st.inRawBlock = !st.inRawBlock;
 
       return {
         type: 'html',
@@ -1473,17 +1475,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (lastParenIndex === -2) return;
         if (lastParenIndex > -1) {
           href = rawUrl.slice(0, lastParenIndex);
-          cap[0] = cap[0].slice(0, (first === 33 ? 5 : 4) + cap[1].length + lastParenIndex).trim();
+          cap[0] = cap[0].slice(0, 4 + +(first === 33) + cap[1].length + lastParenIndex).trim();
           title = '';
         }
       }
       if (oddTrailingBs(cap[0])) return;
       if (pedantic) {
         const link = ro.pedanticHrefTitle.exec(href);
-        if (link) {
-          href = link[1];
-          title = link[3];
-        }
+        if (link) [, href, , title] = link;
         href = href.trim();
       }
 

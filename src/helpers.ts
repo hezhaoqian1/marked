@@ -37,12 +37,12 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
   if (!text.includes('&') || !text.includes(';') || (!(anyPunct && hasBs) && !other.numericCharacterReference.test(text))) {
     return anyPunct && hasBs ? text.replace(anyPunct, '$1') : text;
   }
-  const ncr = other.numericCharacterReferenceOrAmpersand;
+  const ncr = other.numericCharacterReferenceOrAmpersand, pat = anyPunct ? anyPunct.source + '|' + ncr.source : '';
   const re = !anyPunct
     ? ncr
     : isStock
-      ? (unescRe ??= new RegExp(anyPunct.source + '|' + ncr.source, 'gu'))
-      : new RegExp(anyPunct.source + '|' + ncr.source, anyPunct.flags.replace(/[yg]/g, '') + 'g');
+      ? (unescRe ??= new RegExp(pat, 'gu'))
+      : new RegExp(pat, anyPunct.flags.replace(/[yg]/g, '') + 'g');
   // A decoded character or escaped `&` must not join its neighbours into a new reference,
   // so every `&` that is not already one is escaped here.
   return text.replace(re, (m: string, ...args: unknown[]) => {
@@ -186,8 +186,7 @@ export function expandBlockquoteTabs(lines: string[]) {
   return lines.map((line) => {
     if (inList) return line;
     let i = 0, col = 0, depth = 0, contentCol = 0, prefix = '', indent = '', kIndent = '';
-    const maxDepth = fence ? fDepth : Infinity;
-    while (depth < maxDepth) {
+    while (depth < (fence ? fDepth : Infinity)) {
       let j = i, mc = col;
       while (line[j] === ' ' || line[j] === '\t') mc += line[j++] === '\t' ? 4 - (mc % 4) : 1;
       if (line[j] !== '>' || mc - contentCol > 3) break;
@@ -205,12 +204,12 @@ export function expandBlockquoteTabs(lines: string[]) {
       }
     }
     const rest = line.slice(i), content = ' '.repeat(col - contentCol) + rest;
-    if (fence && fDepth !== depth) fence = undefined;
-    if (fence) {
+    if (fence && fDepth === depth) {
       const cl = other.blockquoteFenceClose.exec(content)?.[1];
       if (cl && cl[0] === fence[0] && cl.length >= fence.length) fence = undefined;
       return prefix + (fence ? kIndent : indent) + rest;
     }
+    fence = undefined;
     if (inList = other.blockquoteListItemStart.test(content)) return line;
     if (fence = other.blockquoteFenceOpen.exec(content)?.[1]) fDepth = depth;
     return prefix + indent + rest;
@@ -330,23 +329,24 @@ export function scanLinkSpans(
         i += lt.exec(src)?.[0].length ?? 0;
       }
     } else if (c === 96 || (doHtml && c === 60)) {
+      const isTick = c === 96;
       let start = i;
-      const end = c === 96
+      const end = isTick
         ? (stockCode ? findClosingBackticks(src, i, bt ??= [null, 0]) : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i)
         : matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]) + i;
       if (end <= i) {
-        if (c === 96) while (src.charCodeAt(i + 1) === 96) i++;
+        if (isTick) while (src.charCodeAt(i + 1) === 96) i++;
         continue;
       }
-      if (c === 96) while (start < end && src.charCodeAt(start) === 96) start++;
+      if (isTick) while (start < end && src.charCodeAt(start) === 96) start++;
       const maskEnd = end - (start - i);
       if (mode !== 2 && maskEnd > start) {
         const seg = src.slice(start, maskEnd);
         const rep = mode === 3
           ? seg.replace(/`/g, '+')
-          : c === 60 && mode
+          : !isTick && mode
             ? (seg.search(HTML_LABEL_SPECIAL_RE) >= 0 ? '<' + 'a'.repeat(maskEnd - start - 2) + '>' : seg)
-            : seg.replace(HTML_LABEL_SPECIAL_RE, c === 96 ? 'b' : 'a');
+            : seg.replace(HTML_LABEL_SPECIAL_RE, isTick ? 'b' : 'a');
         if (rep !== seg) {
           out += src.slice(last, start) + rep;
           last = maskEnd;

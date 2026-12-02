@@ -143,9 +143,8 @@ function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number,
   const b = delimCharClass(before), a = delimCharClass(after), gfmStar = gfm && ch === 42;
   const left = a !== 1 && (a < 2 || (gfmStar && after === '~') || !!b);
   const right = b !== 1 && (b < 2 || (gfmStar && before === '~') || !!a);
-  return ch === 95
-    ? +(left && (!right || b === 2)) | (+(right && (!left || a === 2)) << 1)
-    : +left | (+right << 1);
+  const u = ch === 95;
+  return +(left && (!u || !right || b === 2)) | (+(right && (!u || !left || a === 2)) << 1);
 }
 
 const DELIM_BOTTOM = new Int32Array(14);
