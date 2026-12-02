@@ -5099,5 +5099,53 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
     const dtExt = performance.now() - tExt0;
     assert.ok(!extHtml.includes('<a '), 'inline-ext www-underscore adversarial emits no links');
     assert.ok(dtExt < 120, `inline-ext urlBadEnd adversarial took ${dtExt.toFixed(1)}ms (expected linear < 120ms)`);
+
+    // Audit #7 P1: www._ / www.. prefix misses and trailing backpedaled [._] must not poison urlBadEnd
+    const p1Cases = [
+      ['www-und-3rd', 'www._www.a_b.example.com', '<p>www._<a href="http://www.a_b.example.com">www.a_b.example.com</a></p>\n'],
+      ['www-und-em', 'www._www.ok.com_', '<p>www.<em><a href="http://www.ok.com">www.ok.com</a></em></p>\n'],
+      ['www-und-em-colon', 'www._www.example.com_:', '<p>www.<em><a href="http://www.example.com">www.example.com</a></em>:</p>\n'],
+      ['star-www-und-em', '*www._www.example.com_*', '<p><em>www.<em><a href="http://www.example.com">www.example.com</a></em></em></p>\n'],
+      ['www-dot-em', 'www.._www.ok.com_', '<p>www..<em><a href="http://www.ok.com">www.ok.com</a></em></p>\n'],
+      ['www-a-www-ok-und', 'www.a_www.ok_', '<p>www.a_<a href="http://www.ok">www.ok</a>_</p>\n'],
+      ['www-a-www-ok-dot-und', 'www.a_www.ok._', '<p>www.a_<a href="http://www.ok">www.ok</a>._</p>\n'],
+      ['www-a-www-ok-und-bang', 'www.a_www.ok_!', '<p>www.a_<a href="http://www.ok">www.ok</a>_!</p>\n'],
+      ['www-ab-www-ok-und', 'www.a_b_www.ok_', '<p>www.a_b_<a href="http://www.ok">www.ok</a>_</p>\n'],
+      ['www-a-www-a-und', 'www.a_www.a_', '<p>www.a_<a href="http://www.a">www.a</a>_</p>\n'],
+      // Mixed-case wWW./wWw./wwW. must not poison urlBadEnd
+      ['mixed-wWW', 'wWW.a_www.a_b.example.com', '<p>wWW.a_<a href="http://www.a_b.example.com">www.a_b.example.com</a></p>\n'],
+      ['mixed-wWw', 'wWw.a_www.a_b.example.com', '<p>wWw.a_<a href="http://www.a_b.example.com">www.a_b.example.com</a></p>\n'],
+      ['mixed-wwW', 'wwW.a_www.a_b.example.com', '<p>wwW.a_<a href="http://www.a_b.example.com">www.a_b.example.com</a></p>\n'],
+      ['mixed-wWW-em', 'wWW.a._www.a_b.example.com_/', '<p>wWW.a.<em><a href="http://www.a_b.example.com">www.a_b.example.com</a></em>/</p>\n'],
+      // Mid-domain _ emphasis opener (openMask & 2) must use separate urlBadEndU watermark
+      ['mid-em-dot-ok-com', 'www.a._www.ok.com_.b_c', '<p>www.a.<em><a href="http://www.ok.com">www.ok.com</a></em>.b_c</p>\n'],
+      ['mid-em-dot-ok', 'www.a._www.ok_.b_c', '<p>www.a.<em><a href="http://www.ok">www.ok</a></em>.b_c</p>\n'],
+      ['mid-em-dash-ok-com', 'www.a-_www.ok.com_-b_c', '<p>www.a-<em><a href="http://www.ok.com">www.ok.com</a></em>-b_c</p>\n'],
+      ['mid-strong-ok-com', 'www.a.__www.ok.com__.b_c', '<p>www.a.<strong><a href="http://www.ok.com">www.ok.com</a></strong>.b_c</p>\n'],
+      ['mid-em-3rd-slash', 'www.a._www.b_c.d.e_/', '<p>www.a.<em><a href="http://www.b_c.d.e">www.b_c.d.e</a></em>/</p>\n'],
+      ['mid-em-3rd-paren', 'www.a._www.b_c.d.e_(1)', '<p>www.a.<em><a href="http://www.b_c.d.e">www.b_c.d.e</a></em>(1)</p>\n'],
+      ['mid-em-3rd-entity', 'www.a._www.b_c.d.e_&amp;', '<p>www.a.<em><a href="http://www.b_c.d.e">www.b_c.d.e</a></em>&amp;</p>\n'],
+      ['mid-strong-3rd-slash', 'www.a.__www.b_c.d.e__/', '<p>www.a.<strong><a href="http://www.b_c.d.e">www.b_c.d.e</a></strong>/</p>\n'],
+    ];
+    for (const [name, md, want] of p1Cases) {
+      assert.strictEqual(gfm.parse(md), want, `${name} (stock gfm)`);
+      assert.strictEqual(mExt.parse(md), want, `${name} (inline-ext parity)`);
+    }
+    for (const [name, input, expectedSub] of [
+      ['www-und-repeat', 'www._'.repeat(3000), null],
+      ['www-a-und-repeat', 'www.a_'.repeat(3000), '<a href="http://www.a">www.a</a>_'],
+      ['www-a-dot-und-repeat', 'www.a._'.repeat(3000), '<a href="http://www.a">www.a</a>'],
+      ['www-a-em-bc-repeat', 'www.a._www.b_c_.'.repeat(3000), null],
+      ['star-www-a-em-bc-repeat', '*' + 'www.a._www.b_c_.'.repeat(3000) + '*', null],
+      ['www-a-em-long-bc', 'www.a._' + 'www.b_c_'.repeat(3000) + '_.', null],
+    ]) {
+      gfm.parse(input.slice(0, 120));
+      const t0 = performance.now();
+      const html = gfm.parse(input);
+      const dt = performance.now() - t0;
+      if (expectedSub) assert.ok(html.includes(expectedSub), `${name} preserves trailing valid autolink`);
+      else assert.ok(!html.includes('<a '), `${name} emits no links`);
+      assert.ok(dt < 120, `${name} took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
+    }
   });
 });

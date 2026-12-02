@@ -56,3 +56,25 @@ http://a_b.com:http://c.com
 www.a_b@c.com
 
 a_b@c_d.com
+
+www._www.a_b.example.com
+
+www._www.ok.com_
+
+www._www.example.com_:
+
+*www._www.example.com_*
+
+www.a_www.ok_
+
+www.a_www.ok._
+
+www.a_www.ok_!
+
+www.a_b_www.ok_
+
+wWW.a_www.a_b.example.com
+
+www.a._www.ok.com_.b_c
+
+www.a._www.b_c.d.e_/

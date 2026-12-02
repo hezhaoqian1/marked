@@ -665,7 +665,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         const tokBase = tokens.length;
         let delims: DelimNode[] | null = null;
         let open: number[] | undefined;
-        let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0;
+        let openMask = 0, noUrlEnd = 0, noUrlMask = 0, noUrlClip = 0, urlBadEndU = 0;
         let keepPrevChar = false;
         let prevChar = '';
         let srcLength = Infinity;
@@ -765,10 +765,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
           // url (gfm)
           if (!st.inLink && (!st._e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
-            const lt = firstCode === 119 && pos && ri.url === origInGfm.url && src.startsWith('www.') ? tokens.at(-1)?.type : '';
+            const isWww = firstCode === 119 && src.startsWith('www.');
+            const lt = isWww && pos && ri.url === origInGfm.url ? tokens.at(-1)?.type : '';
             const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
             const isPfx = !bw && URL_PREFIX_RE.test(src);
-            const canUrl = !stockUrlGfm || (isPfx && pos >= urlBadEnd)
+            const canUrl = !stockUrlGfm || (isPfx && pos >= (openMask & 2 ? urlBadEndU : urlBadEnd))
               || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
             if (canUrl) {
               st._u = bw;
@@ -811,7 +812,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 continue;
               }
               if (stockUrlGfm) {
-                if (isPfx && firstCode === 119) urlBadEnd = pos + /^[\w.-]+/.exec(urlSrc)![0].lastIndexOf('_');
+                if (isPfx && isWww && !'._'.includes(urlSrc[4])) {
+                  const end = pos + rtrim(/^[\w.-]+/.exec(urlSrc)![0], '._').lastIndexOf('_');
+                  if (openMask & 2) urlBadEndU = end; else urlBadEnd = end;
+                }
                 if (pos >= noEmailBefore) {
                   const m = NOT_EMAIL_LOCAL_RE.exec(src);
                   noEmailBefore = pos + (m ? m.index + 1 : src.length);
