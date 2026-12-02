@@ -50,10 +50,9 @@
 | 目标项 | 基线 (`38db235`) 实测 / 热点占比 | 状态 / 切刀顺序 |
 |---|---|---|
 | `URL_CUE_RE` 对 `[text](https://...)` 误报 + `processDelims` 2-delim 零分配快路径 + 字节回收 | `prose-1mb` **20.1%**、`table-1mb` **25.9% GC**、`inline-1mb` **23.3%** | **✅ Cut 1 (`49260bf`)** |
-| `blockPedantic.html` (`'<div>\n\n'.repeat(n)`) & `blockPedantic.def` (`'[a\n\n'.repeat(n)`) | `html 5000: 55.87 ms (3.47×)`、`def 8000: 236.05 ms (3.64×)`（真 `O(N²)`） | **Cut 2（进行中）** |
-| `trimCell` 零正则 + `hr`/`text`/`hasLh` 热路径早退 | `table-1mb` `~25–30%`、`prose-1mb` `8.3%`、`realistic-1mb` `3.1%` | **Cut 2（进行中）** |
-| `list` `matchers` 缓存 + `endsListItem` charCode 预筛 | `list-1mb` **50%** | **Cut 3** |
-| `Parser.ts` 扁平内联快循环 + `Renderer.table` 零包装 | `table-1mb` **31%** (`38.2 ms`) | **Cut 4** |
+| 含邮箱段落 `FAST_TEXT_RE` 解锁（仅 `_` 边界回退）+ `trimCell` 零正则 + `cleanUrl` ASCII 快路径 + `list()` `mIndent` 缓存/`pedNorm` 零数组分配/`Tokenizer.text` EOF 早退 | `inline-1mb` `inlineText` **10.6%**、`table-1mb` `trimCell` **4.6%** + `cleanUrl` **2.1–3.1%**、`list-1mb` **50%** | **✅ Cut 2 (`7fd05b0`)** |
+| 深度字节回收（重建 `gz6` 余量）+ `blockPedantic.html` / `blockPedantic.def` 真 `O(N²)` 根除 | `html 5000: 55.87 ms (3.47×)`、`def 8000: 236.05 ms (3.64×)`（真 `O(N²)`） | **Cut 3（进行中）** |
+| `Parser.ts` / `Renderer.table` 渲染提速 + 剩余超线性项排查（`#clipExt` / `stripTaskPrefix`） | `table-1mb` 渲染热点 + 扩展/任务列表线性度 | **Cut 4** |
 
 ### 2.3 逐刀 1 MB 前后耗时与打包字节记录
 
@@ -77,6 +76,27 @@
   - **打包字节（`lib/marked.esm.js`）**：`69,739 B` raw / `27,482 B` gz6 / `27,478 B` gz9 → **`69,441 B` raw (`-298 B`) / `27,422 B` gz6 (`-60 B`, 距 `27,500 B` 上限余量 `78 B`) / `27,412 B` gz9**；`lib/marked.d.ts` **0 泄漏**。
   - **1 MB 交替对比 `20e15f0`（10/10 全胜）**：`realistic` `1.22×`/`1.12×` · `prose` `3.41×` (`110.62 MB/s`)/`2.46×` · `list` `1.63×`/`1.49×` · `table` `1.24×`/`1.52×` · `inline` `1.46×`/`1.37×`。
   - **小文档 & 冷启动（7/7 全胜）**：5 进程冷启动 1 KB **`20.60 vs 25.72 ms (0.80×)`** · `chat-1kb` `1.68×`/`1.62×` · `comment-5kb` `1.52×`/`1.49×` · `readme-20kb` `1.70×`/`1.41×`。
+
+#### Cut 2 (`7fd05b0`) — `perf: unlock email-adjacent FAST_TEXT_RE, restore zero-regex trimCell, add cleanUrl ASCII fast path, and cache list matchers`
+- **改动要点**：
+  1. `Lexer.inlineTokens` 仅在 `FAST_TEXT_RE` 停止符为 `_`（charCode `95`，`[A-Za-z0-9._+-]` 唯一落入停止集的字符）时受 `pos >= lastAt` 约束，并保留 `urlFailEnd` 严格 `O(n)`（`'foo_bar '.repeat(4000) + 'a@b.com'` `< 23 ms`），彻底释放含邮箱段落的 `FAST_TEXT_RE` 快路径；
+  2. `helpers.ts` 恢复零正则 ASCII 空白循环 `trimCell`（保真 `#4297` Unicode 空白与 `\|` 转义）+ `cleanUrl` 保守 ASCII 快路径 `CLEAN_URL_RE = /^[\w:/.\-?#&=]*$/`（跳过常规 URL 的 `encodeURI` + 正则扫描）+ `lastCodePoint` 位移紧凑化；
+  3. `Tokenizer.ts` `list()` 单槽 `mIndent` 复用 `makeListMatchers`、`pedNorm` 替换 `normListLine` 消除列表每行 `[nl, noTabs]` 数组分配并延迟 `expandLeadingTabs`、`Tokenizer.text` 增 `raw.length < src.length` EOF 早退。
+- **独立进程 1 MB 三方对比（`--expose-gc` 7 轮中位数：Before `38db235` / Cut 1 `49260bf` vs After `7fd05b0`，输出 6/6 PASS）**：
+
+| 1 MB 语料 | `38db235` 基线 | Cut 1 (`49260bf`) | Cut 2 (`7fd05b0`) | Cut 2 / Cut 1 | Cut 2 / `38db235` | After 吞吐 | Parity |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **`realistic-1mb`** | `89.5 ms` | `69.5 ms` | **`61.3 ms`** | **`1.13×`** | **`1.46×` (`-31.5%`)** | **`16.31 MB/s`** | PASS |
+| **`stress-inline-1mb`** | `117.3 ms` | `142.6 ms` | **`118.3 ms`** | **`1.21×`** | `0.99×` | `8.46 MB/s` | PASS |
+| **`stress-table-1mb`** | `106.5 ms` | `92.0 ms` | **`88.6 ms`** | **`1.04×`** | **`1.20×` (`-16.8%`)** | `11.30 MB/s` | PASS |
+| `stress-list-1mb` | `89.4 ms` | `76.2 ms` | **`76.1 ms`** | `1.00×` | **`1.18×` (`-14.9%`)** | `13.15 MB/s` | PASS |
+| `stress-blockquote-code-1mb` | `62.8 ms` | `58.4 ms` | **`55.4 ms`** | **`1.05×`** | **`1.13×` (`-11.8%`)** | `18.05 MB/s` | PASS |
+| `stress-prose-1mb` | `20.6 ms` | `15.5 ms` | **`15.3 ms`** | `1.02×` | **`1.35×` (`-25.7%`)** | `65.42 MB/s` | PASS |
+
+- **三组硬指标（`7fd05b0`，`fd934308` `VERDICT: APPROVE`，145/145 Lab / 0/2,028 Oracle / 24/24 LINEAR）**：
+  - **打包字节（`lib/marked.esm.js`）**：`69,441 B` raw / `27,422 B` gz6 → **`69,601 B` raw (`-138 B` vs `38db235`) / `27,494 B` gz6 (`+72 B` vs Cut 1, 距 `27,500 B` 上限余量 `6 B`) / `27,486 B` gz9**；`lib/marked.d.ts` **0 泄漏**。
+  - **1 MB 交替对比 `20e15f0`（10/10 全胜）**：`realistic` `1.16×`/`1.32×` · `prose` **`4.62×` (`222.37 MB/s`)**/`2.15×` · `list` `1.45×`/`1.35×` · `table` `1.16×`/`1.33×` · `inline` `1.48×`/`1.26×`。
+  - **小文档 & 冷启动（7/7 全胜）**：5 进程冷启动 1 KB **`18.14 vs 23.33 ms (0.78×)`**（快于 `commonmark.js` `28.61 ms` 与 `markdown-it` `40.62 ms`）· `chat-1kb` **`2.00×` (`32.89 MB/s`)**/`1.73×` · `comment-5kb` `1.65×`/`1.68×` · `readme-20kb` `1.76×`/`1.54×`（CM 也快过 `markdown-it` `1.15×`）。
 
 ---
 
