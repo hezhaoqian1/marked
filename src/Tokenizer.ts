@@ -481,16 +481,18 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   code(src: string): Tokens.Code | undefined {
-    const cap = this.rules.block.code.exec(src);
+    const r = this.rules, cap = r.block.code.exec(src);
     if (cap) {
-      const raw = this.options.pedantic
-        ? cap[0]
-        : trimTrailingBlankLines(cap[0]);
+      const ped = this.options.pedantic;
+      let raw = ped ? cap[0] : trimTrailingBlankLines(cap[0]);
+      if (!ped && r.block.code === origBlockNormal.code && isTextToken(this.lexer?.state.lastToken)) {
+        raw = raw.replace(/\n[ \t]*\n[\s\S]*/, '');
+      }
       return {
         type: 'code',
         raw,
         codeBlockStyle: 'indented',
-        text: raw.replace(this.rules.other.codeRemoveIndent, ''),
+        text: raw.replace(r.other.codeRemoveIndent, ''),
       };
     }
   }
@@ -1105,8 +1107,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const pedantic = !!this.options.pedantic;
     let cap = (r.block.list === origList ? listBulletPrefix : r.block.list).exec(src);
     if (cap) {
-      const lt = this.lexer.state.lastToken?.type;
-      if (!pedantic && (lt === 'text' || lt === 'def') && !ro.listInterruptsParagraph.test(src)) {
+      const lt = this.lexer.state.lastToken;
+      if (!pedantic && (isTextToken(lt) || lt?.type === 'def') && !ro.listInterruptsParagraph.test(src)) {
         return;
       }
 

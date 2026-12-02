@@ -453,7 +453,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             }
 
             // code
-            if (!afterDef && !(clipped > 1 && lt === 'paragraph') && (token = t.code(fSrc))) {
+            if (!afterDef && !(lt === 'paragraph' && (clipped > 1 || (!ped && clipped && stockLheading && hasLh(pos, rb.lheading)))) && (token = t.code(fSrc))) {
               fSrc = fSrc.slice(token.raw.length);
               // An indented code block cannot interrupt a paragraph.
               if (lt === 'paragraph' || lt === 'text') {
@@ -508,7 +508,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // table (gfm), lheading
         if (token = t.table(fSrc)
             || ((!stockLheading || hasLh(pos, rb.lheading))
-              && (t.lheading(fSrc) || (stockLheading && afterDef && t.lheading('\0' + fSrc))))) {
+              && (t.lheading(fSrc) || (stockLheading && (afterDef || (!ped && !!clipped && lt === 'paragraph')) && t.lheading('\0' + fSrc))))) {
           if (c0 && token.raw[0] === '\0') {
             token.raw = token.raw.slice(1);
             token.text = iq.at(-1)!.src = token.text.slice(1).trim();

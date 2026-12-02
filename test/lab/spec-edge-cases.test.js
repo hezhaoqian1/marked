@@ -4907,3 +4907,66 @@ describe('CommonMark §4.7: 999-character link label limit', () => {
     }
   });
 });
+
+describe('CommonMark §5.1/§4.3/§4.4: blockquote lazy 4-space continuation', () => {
+  it('preserves setext headings, separates indented code across blank lines, and guards non-interrupting lists', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const cm = new Marked(COMMONMARK);
+    const brk = new Marked(GFM_BREAKS);
+
+    const cases = [
+      // Setext headings after lazy 4-space / tab continuation
+      ['lazy-4sp-eq', '> a\n    b\n> ===', '<blockquote>\n<h1>a\nb</h1>\n</blockquote>\n'],
+      ['lazy-4sp-dash', '> a\n    b\n> ---', '<blockquote>\n<h2>a\nb</h2>\n</blockquote>\n'],
+      ['lazy-4sp-1dash', '> a\n    b\n> -', '<blockquote>\n<h2>a\nb</h2>\n</blockquote>\n'],
+      ['lazy-4sp-1dash-sp', '> a\n    b\n> -    ', '<blockquote>\n<h2>a\nb</h2>\n</blockquote>\n'],
+      ['lazy-tab-eq', '> a\n\tb\n> ===', '<blockquote>\n<h1>a\nb</h1>\n</blockquote>\n'],
+      ['lazy-4sp-hash-eq', '> a\n    # h\n> ===', '<blockquote>\n<h1>a\n# h</h1>\n</blockquote>\n'],
+      ['lazy-4sp-def-eq', '> a\n    [x]: /u\n> ===', '<blockquote>\n<h1>a\n[x]: /u</h1>\n</blockquote>\n'],
+      ['lazy-4sp-eq-then-code', '> a\n    b\n> ===\n>     c', '<blockquote>\n<h1>a\nb</h1>\n<pre><code>c\n</code></pre>\n</blockquote>\n'],
+      ['nested-bq-lazy-eq', '> > a\n    b\n> > ===', '<blockquote>\n<blockquote>\n<h1>a\nb</h1>\n</blockquote>\n</blockquote>\n'],
+      ['nested-bq-mid-eq', '> > a\n>     b\n> > ===', '<blockquote>\n<blockquote>\n<h1>a\nb</h1>\n</blockquote>\n</blockquote>\n'],
+      ['list-bq-lazy-eq', '- > a\n      b\n  > ===', '<ul>\n<li><blockquote>\n<h1>a\nb</h1>\n</blockquote>\n</li>\n</ul>\n'],
+      // Indented code after blank line must not be swallowed into paragraph / text
+      ['lazy-4sp-blank-code', '> a\n    b\n>\n>     c', '<blockquote>\n<p>a\nb</p>\n<pre><code>c\n</code></pre>\n</blockquote>\n'],
+      ['lazy-4sp-2lines-blank-code', '> a\n    b\n    c\n>\n>     d', '<blockquote>\n<p>a\nb\nc</p>\n<pre><code>d\n</code></pre>\n</blockquote>\n'],
+      ['lazy-4sp-quoted-blank-code', '> a\n    b\n>     c\n>\n>     d', '<blockquote>\n<p>a\nb\nc</p>\n<pre><code>d\n</code></pre>\n</blockquote>\n'],
+      ['lazy-4sp-wsblank-code', '> a\n    b\n>   \t\n>     c', '<blockquote>\n<p>a\nb</p>\n<pre><code>c\n</code></pre>\n</blockquote>\n'],
+      ['nested-bq-blank-code', '> > a\n    b\n> >\n> >     c', '<blockquote>\n<blockquote>\n<p>a\nb</p>\n<pre><code>c\n</code></pre>\n</blockquote>\n</blockquote>\n'],
+      ['list-bq-blank-code', '- > a\n      b\n  >\n  >     c', '<ul>\n<li><blockquote>\n<p>a\nb</p>\n<pre><code>c\n</code></pre>\n</blockquote>\n</li>\n</ul>\n'],
+      ['bq-list-lazy-blank-code', '> - foo\nx\n>       bar\n>\n>       baz', '<blockquote>\n<ul>\n<li><p>foo\nx\nbar</p>\n<pre><code>baz\n</code></pre>\n</li>\n</ul>\n</blockquote>\n'],
+      // Non-interrupting list markers after lazy 4-space continuation (listGuard)
+      ['lazy-4sp-nonint-ol2', '> a\n    b\n> 2. x', '<blockquote>\n<p>a\nb\n2. x</p>\n</blockquote>\n'],
+      ['lazy-4sp-nonint-empty-ul', '> a\n    b\n> *', '<blockquote>\n<p>a\nb\n*</p>\n</blockquote>\n'],
+      ['lazy-4sp-nonint-empty-ol', '> a\n    b\n> 1.', '<blockquote>\n<p>a\nb\n1.</p>\n</blockquote>\n'],
+      ['lazy-4sp-int-ol1', '> a\n    b\n> 1. x', '<blockquote>\n<p>a\nb</p>\n<ol>\n<li>x</li>\n</ol>\n</blockquote>\n'],
+      // Ordinary lazy 4-space continuation preserves stripped indentation
+      ['lazy-4sp-only', '> a\n    b', '<blockquote>\n<p>a\nb</p>\n</blockquote>\n'],
+      ['lazy-tab-only', '> a\n\tb', '<blockquote>\n<p>a\nb</p>\n</blockquote>\n'],
+    ];
+
+    for (const [name, md, want] of cases) {
+      assert.strictEqual(gfm.parse(md), want, `${name} (gfm)`);
+      assert.strictEqual(cm.parse(md), want, `${name} (cm)`);
+    }
+
+    // breaks: true preserves headings and code blocks while adding <br> inside paragraphs/headings
+    assert.strictEqual(brk.parse('> a\n    b\n> ==='), '<blockquote>\n<h1>a<br>b</h1>\n</blockquote>\n');
+    assert.strictEqual(brk.parse('> a\n    b\n>\n>     c'), '<blockquote>\n<p>a<br>b</p>\n<pre><code>c\n</code></pre>\n</blockquote>\n');
+
+    // GFM table interrupting before a later === must not be hijacked by lheading
+    assert.strictEqual(
+      gfm.parse('> a\n    b\n> | c | d |\n> | - | - |\n> ==='),
+      '<blockquote>\n<p>a\nb</p>\n<table>\n<thead>\n<tr>\n<th>c</th>\n<th>d</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>===</td>\n<td></td>\n</tr>\n</tbody></table>\n</blockquote>\n',
+    );
+
+    // Linear O(n) scaling on repeated blank-separated indented code blocks after lazy paragraph
+    const adv = '> a\n    x\n>\n' + '>     x\n>\n'.repeat(2000) + '>     x\n';
+    gfm.parse(adv.slice(0, 200));
+    const t0 = performance.now();
+    const advHtml = gfm.parse(adv);
+    const dt = performance.now() - t0;
+    assert.ok(advHtml.startsWith('<blockquote>\n<p>a\nx</p>\n<pre><code>x\n'), 'adv separates first lazy line from code block');
+    assert.ok(dt < 100, `lazy-blank-code adversarial took ${dt.toFixed(1)}ms (expected linear < 100ms)`);
+  });
+});
