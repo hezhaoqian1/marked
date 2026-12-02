@@ -43,7 +43,7 @@ function isStockInlineCore(t: { rules: _Tokenizer['rules'] }): boolean {
     && origInlineSets.some(s => sameProps(ri, s as unknown as Record<string, unknown>));
 }
 
-const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
+const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|(?:mailto|xmpp):)/i;
 const NOT_EMAIL_LOCAL_RE = /[^\w.+-]/;
 const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
 const FAST_TEXT_RE = /^(`+|~+|[^`~])[^\\<!\[`*~_]*/;
@@ -765,10 +765,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
           // url (gfm)
           if (!st.inLink && (!st._e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
-            const isWww = firstCode === 119 && src.startsWith('www.');
+            const isWww = firstCode === 119 && /^www\.[a-zA-Z0-9-]/.test(src);
             const lt = isWww && pos && ri.url === origInGfm.url ? tokens.at(-1)?.type : '';
             const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
-            const isPfx = !bw && URL_PREFIX_RE.test(src);
+            const isPfx = !bw && (isWww || URL_PREFIX_RE.test(src));
             const canUrl = !stockUrlGfm || (isPfx && pos >= (openMask & 2 ? urlBadEndU : urlBadEnd))
               || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
             if (canUrl) {
@@ -812,7 +812,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 continue;
               }
               if (stockUrlGfm) {
-                if (isPfx && isWww && !'._'.includes(urlSrc[4])) {
+                if (isPfx && isWww) {
                   const end = pos + rtrim(/^[\w.-]+/.exec(urlSrc)![0], '._').lastIndexOf('_');
                   if (openMask & 2) urlBadEndU = end; else urlBadEnd = end;
                 }

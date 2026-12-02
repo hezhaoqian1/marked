@@ -5126,13 +5126,30 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
       ['mid-em-3rd-paren', 'www.a._www.b_c.d.e_(1)', '<p>www.a.<em><a href="http://www.b_c.d.e">www.b_c.d.e</a></em>(1)</p>\n'],
       ['mid-em-3rd-entity', 'www.a._www.b_c.d.e_&amp;', '<p>www.a.<em><a href="http://www.b_c.d.e">www.b_c.d.e</a></em>&amp;</p>\n'],
       ['mid-strong-3rd-slash', 'www.a.__www.b_c.d.e__/', '<p>www.a.<strong><a href="http://www.b_c.d.e">www.b_c.d.e</a></strong>/</p>\n'],
+      // Non-www-domain prefixes (www._, wWW._, www..) still fall through to email autolinks and avoid noUrlEnd poisoning
+      ['www-und-email', 'www._a@b.com', '<p><a href="mailto:www._a@b.com">www._a@b.com</a></p>\n'],
+      ['mixed-wWW-und-email', 'wWW._a@b.com', '<p><a href="mailto:wWW._a@b.com">wWW._a@b.com</a></p>\n'],
+      ['foo-www-und-email', 'foo_www._a@b.com', '<p><a href="mailto:foo_www._a@b.com">foo_www._a@b.com</a></p>\n'],
+      ['bang-www-email', 'a!www.a@b.com', '<p>a!<a href="mailto:www.a@b.com">www.a@b.com</a></p>\n'],
+      ['bang-www-und-email', 'a!www._a@b.com', '<p>a!<a href="mailto:www._a@b.com">www._a@b.com</a></p>\n'],
+      ['star-www-und-email', '*www._a@b.com*', '<p><em><a href="mailto:www._a@b.com">www._a@b.com</a></em></p>\n'],
+      ['noUrlEnd-wWW-unpoisoned', 'wWW.__@http://wWW.__', '<p>wWW.<strong>@<a href="http://wWW">http://wWW</a>.</strong></p>\n'],
     ];
     for (const [name, md, want] of p1Cases) {
       assert.strictEqual(gfm.parse(md), want, `${name} (stock gfm)`);
       assert.strictEqual(mExt.parse(md), want, `${name} (inline-ext parity)`);
     }
+    assert.strictEqual(
+      gfm.parse('_www._a@b.com_'),
+      '<p><em><a href="mailto:www._a@b.com">www._a@b.com</a></em></p>\n',
+      'em-www-und-email (stock gfm)',
+    );
     for (const [name, input, expectedSub] of [
-      ['www-und-repeat', 'www._'.repeat(3000), null],
+      ['www-und-repeat', 'www._'.repeat(8000) + 'a_b', null],
+      ['www-dot-und-repeat', 'www.._'.repeat(8000), null],
+      ['mixed-wWW-cue-repeat', 'wWW.a_'.repeat(8000) + ' www.ok.com', '<a href="http://www.ok.com">www.ok.com</a>'],
+      ['mixed-Www-cue-repeat', 'Www.a_'.repeat(8000) + ' http://x', '<a href="http://x">http://x</a>'],
+      ['www-und-invalid-at-repeat', 'www._'.repeat(8000) + 'a@!', null],
       ['www-a-und-repeat', 'www.a_'.repeat(3000), '<a href="http://www.a">www.a</a>_'],
       ['www-a-dot-und-repeat', 'www.a._'.repeat(3000), '<a href="http://www.a">www.a</a>'],
       ['www-a-em-bc-repeat', 'www.a._www.b_c_.'.repeat(3000), null],
@@ -5142,6 +5159,20 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
       gfm.parse(input.slice(0, 120));
       const t0 = performance.now();
       const html = gfm.parse(input);
+      const dt = performance.now() - t0;
+      if (expectedSub) assert.ok(html.includes(expectedSub), `${name} preserves trailing valid autolink`);
+      else assert.ok(!html.includes('<a '), `${name} emits no links`);
+      assert.ok(dt < 120, `${name} took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
+    }
+    for (const [name, input, expectedSub] of [
+      ['mExt-www-und-repeat', 'www._'.repeat(8000) + 'a_b', null],
+      ['mExt-www-dot-und-repeat', 'www.._'.repeat(8000), null],
+      ['mExt-mixed-wWW-cue-repeat', 'wWW.a_'.repeat(8000) + ' www.ok.com', '<a href="http://www.ok.com">www.ok.com</a>'],
+      ['mExt-www-und-invalid-at', 'www._'.repeat(8000) + 'a@!', null],
+    ]) {
+      mExt.parse(input.slice(0, 120));
+      const t0 = performance.now();
+      const html = mExt.parse(input);
       const dt = performance.now() - t0;
       if (expectedSub) assert.ok(html.includes(expectedSub), `${name} preserves trailing valid autolink`);
       else assert.ok(!html.includes('<a '), `${name} emits no links`);
