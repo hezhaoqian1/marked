@@ -54,9 +54,8 @@ const setDelimSkip = (st: { _e?: number } | undefined, maskedSrc: string, srcSta
   if (st && n > 1 && maskedSrc.slice(srcStart, srcStart + n) === src.slice(0, n)) st._e = n;
 };
 const takeDefer = (lx: object): BlockFrame[] | null => {
-  if (activeDefer[0] !== lx) return null;
-  const bf = activeDefer[1];
-  activeDefer[1] = null;
+  const bf = activeDefer[0] === lx ? activeDefer[1] : null;
+  if (bf) activeDefer[1] = null;
   return bf;
 };
 const tailCache = new WeakMap<object, [string, number]>();
@@ -82,13 +81,10 @@ function makePuller(src: string, lines: string[], stop?: (ln: string, hasNl: boo
   const o = [0];
   const fn = ((ti: number) => {
     while (lines.length <= ti && pos < src.length) {
-      const nl = src.indexOf('\n', pos), ln = nl < 0 ? src.slice(pos) : src.slice(pos, nl);
-      if (stop?.(ln, nl !== -1)) {
-        pos = src.length;
-        break;
-      }
+      const nl = src.indexOf('\n', pos), end = nl < 0 ? src.length : nl, ln = src.slice(pos, end);
+      if (stop?.(ln, nl >= 0)) { pos = src.length; break; }
       lines.push(ln);
-      o.push(pos = nl < 0 ? src.length : nl + 1);
+      o.push(pos = nl < 0 ? end : nl + 1);
     }
     return ti < lines.length;
   }) as LinePuller;

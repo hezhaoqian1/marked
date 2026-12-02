@@ -274,8 +274,9 @@ export function matchHtmlOrAutolinkLen(
 ): number {
   const ct = ri.tag !== origInGfm.tag || canMatchTagAt(src, pos, hints);
   const ca = ri.autolink !== origInGfm.autolink || canMatchTagAt(src, pos, hints, 3);
-  const s = (ct || ca) ? src.slice(pos) : '';
-  return s ? (((ct ? ri.tag.exec(s) : null) || (ca ? ri.autolink.exec(s) : null))?.[0].length ?? 0) : 0;
+  if (!ct && !ca) return 0;
+  const s = src.slice(pos);
+  return ((ct ? ri.tag.exec(s) : null) || (ca ? ri.autolink.exec(s) : null))?.[0].length ?? 0;
 }
 
 /**

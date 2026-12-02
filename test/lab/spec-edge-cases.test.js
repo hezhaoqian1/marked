@@ -5015,3 +5015,89 @@ describe('CommonMark §5.1/§4.3/§4.4: blockquote lazy 4-space continuation', (
     assert.ok(dt < 200, `list-bq lazy minIndent adversarial took ${dt.toFixed(1)}ms (expected linear < 200ms)`);
   });
 });
+
+describe('GFM §6.9 extended autolink domain-underscore rule', () => {
+  it('rejects underscores in the last two domain segments across presets, preserves custom rules, and scales O(n)', () => {
+    const gfm = new Marked({ gfm: true, breaks: false, pedantic: false });
+    const brk = new Marked({ gfm: true, breaks: true, pedantic: false });
+    const cm = new Marked({ gfm: false, breaks: false, pedantic: false });
+
+    const cases = [
+      ['www-penult', 'www.a_b.com', '<p>www.a_b.com</p>\n'],
+      ['www-last', 'www.a.b_c', '<p>www.a.b_c</p>\n'],
+      ['www-single-und', 'www.a_b', '<p>www.a_b</p>\n'],
+      ['www-trailing-dot-bad', 'www.a_b.c.', '<p>www.a_b.c.</p>\n'],
+      ['www-3rd-ok', 'www.a_b.c.com', '<p><a href="http://www.a_b.c.com">www.a_b.c.com</a></p>\n'],
+      ['www-3rd-dot-ok', 'www.a_b.c.com.', '<p><a href="http://www.a_b.c.com">www.a_b.c.com</a>.</p>\n'],
+      ['www-double-bad', 'www.a_b.c_d.com', '<p>www.a_b.c_d.com</p>\n'],
+      ['http-penult', 'http://a_b.com', '<p>http://a_b.com</p>\n'],
+      ['https-port-bad', 'https://a_b.com:8080/x', '<p>https://a_b.com:8080/x</p>\n'],
+      ['http-path-und-ok', 'http://a.com/a_b', '<p><a href="http://a.com/a_b">http://a.com/a_b</a></p>\n'],
+      ['http-trail-und-path-bad', 'http://a.com_/foo', '<p>http://a.com_/foo</p>\n'],
+      ['www-trail-und-dot-path-bad', 'www.a_./foo', '<p>www.a_./foo</p>\n'],
+      ['em-www-ok', '_www.example.com_', '<p><em><a href="http://www.example.com">www.example.com</a></em></p>\n'],
+      ['em-www-bad', '_www.a_b.com_', '<p><em>www.a_b.com</em></p>\n'],
+      ['em-www-3rd-ok', '_www.a_b.c.com_', '<p><em><a href="http://www.a_b.c.com">www.a_b.c.com</a></em></p>\n'],
+      ['www-tail-after-bad', 'www.a_b_www.com', '<p>www.a_b_<a href="http://www.com">www.com</a></p>\n'],
+      ['http-tail-after-bad', 'http://a.com_:http://a.com_:', '<p>http://a.com_:<a href="http://a.com">http://a.com</a>_:</p>\n'],
+      ['single-label-preserved', 'http://x www.custom', '<p><a href="http://x">http://x</a> <a href="http://www.custom">www.custom</a></p>\n'],
+      ['www-email-fallback', 'www.a_b@c.com', '<p><a href="mailto:www.a_b@c.com">www.a_b@c.com</a></p>\n'],
+      ['email-domain-und-ok', 'a_b@c_d.com', '<p><a href="mailto:a_b@c_d.com">a_b@c_d.com</a></p>\n'],
+    ];
+
+    for (const [name, md, want] of cases) {
+      assert.strictEqual(gfm.parse(md), want, `${name} (gfm)`);
+      assert.strictEqual(brk.parse(md), want, `${name} (breaks)`);
+    }
+    assert.strictEqual(cm.parse('www.a_b.c.com'), '<p>www.a_b.c.com</p>\n');
+
+    // Standalone Tokenizer.url with stock GFM rules
+    const tok = new Tokenizer();
+    tok.rules = { inline: Lexer.rules.inline.gfm, block: Lexer.rules.block.gfm, other: Lexer.rules.other };
+    assert.strictEqual(tok.url('www.a_b.com'), undefined);
+    assert.strictEqual(tok.url('www.a_b.c.com')?.href, 'http://www.a_b.c.com');
+
+    // Custom rules.inline.url override is unaffected
+    const customTok = new Tokenizer();
+    customTok.rules = {
+      ...Lexer.rules,
+      inline: { ...Lexer.rules.inline.gfm, url: /^(custom:\/\/)[^\s<]+/ },
+    };
+    assert.strictEqual(customTok.url('custom://a_b.com')?.href, 'custom://a_b.com');
+
+    // Adversarial O(n) scaling vectors (no quadratic rescanning)
+    const advs = [
+      ['http-ab-colon', 'http://a_b.com:'.repeat(3000), null],
+      ['www-ab-und', 'www.a_b_'.repeat(3000), null],
+      ['www-ab-und-tail', 'www.a_b_'.repeat(1500) + 'www.com', '<a href="http://www.com">www.com</a>'],
+      ['www-abcom-und', 'www.a_b.com_'.repeat(3000), null],
+      ['http-acom-und-colon', 'http://a.com_:'.repeat(3000), '<a href="http://a.com">http://a.com</a>_:'],
+      ['em-www-ab-und', '_' + 'www.a_b_'.repeat(1500) + '_', '<em>'],
+    ];
+    for (const [name, input, expectedSub] of advs) {
+      gfm.parse(input.slice(0, 120));
+      const t0 = performance.now();
+      const html = gfm.parse(input);
+      const dt = performance.now() - t0;
+      if (expectedSub) assert.ok(html.includes(expectedSub), `${name} preserves expected output`);
+      else assert.ok(!html.includes('<a '), `${name} emits no links`);
+      assert.ok(dt < 120, `${name} took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
+    }
+
+    // Inline extension: iFrames suspend/resume must preserve urlBadEnd (O(n)) and stateless HTML_LABEL_SPECIAL_RE
+    const mExt = new Marked({
+      gfm: true,
+      extensions: [{ name: 'noop', level: 'inline', tokenizer() { return undefined; } }],
+    });
+    const htmlInLink = '[<x a="]">](u) *foo [<x a="]">*](u)*';
+    assert.strictEqual(mExt.parse(htmlInLink), gfm.parse(htmlInLink), 'stateless HTML_LABEL_SPECIAL_RE (call 1)');
+    assert.strictEqual(mExt.parse(htmlInLink), gfm.parse(htmlInLink), 'stateless HTML_LABEL_SPECIAL_RE (call 2)');
+    const extAdv = 'www.a_b._a_._'.repeat(1500);
+    mExt.parse(extAdv.slice(0, 120));
+    const tExt0 = performance.now();
+    const extHtml = mExt.parse(extAdv);
+    const dtExt = performance.now() - tExt0;
+    assert.ok(!extHtml.includes('<a '), 'inline-ext www-underscore adversarial emits no links');
+    assert.ok(dtExt < 120, `inline-ext urlBadEnd adversarial took ${dtExt.toFixed(1)}ms (expected linear < 120ms)`);
+  });
+});

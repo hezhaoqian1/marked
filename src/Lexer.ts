@@ -44,7 +44,7 @@ function isStockInlineCore(t: { rules: _Tokenizer['rules'] }): boolean {
 }
 
 const URL_PREFIX_RE = /^(?:(?:https?|ftp):\/\/|www\.|(?:mailto|xmpp):)/i;
-const NOT_EMAIL_LOCAL_RE = /[^A-Za-z0-9._+-]/;
+const NOT_EMAIL_LOCAL_RE = /[^\w.+-]/;
 const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
 const FAST_TEXT_RE = /^(`+|~+|[^`~])[^\\<!\[`*~_]*/;
 const mkMap = (s: string) => {
@@ -633,11 +633,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     activeInlineDefer[0] = activeInlineDefer[1] = null;
     type InlineFrame = [
       string, Token[], string, string, boolean, [string, string, string] | undefined,
-      number, number, Token, ReturnType<typeof delimCache.get>,
+      number, number, number, Token, ReturnType<typeof delimCache.get>,
       boolean, boolean, boolean, number, HtmlCloserHints | null, BacktickState | null,
     ];
     let iFrames: InlineFrame[] | undefined;
-    let fullSrc!: string, maskedSrc!: string, noEmailBefore!: number, lastAt!: number, urlFailEnd!: number, resumed = false;
+    let fullSrc!: string, maskedSrc!: string, noEmailBefore!: number, lastAt!: number, urlFailEnd!: number, urlBadEnd!: number, resumed = false;
     let fastNoBr!: boolean, hasUrlCue!: boolean, hasEntity!: boolean, trailingWsStart!: number;
     let htmlHints!: HtmlCloserHints | null, btState!: BacktickState | null;
     try {
@@ -656,7 +656,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             maskedSrc = (!useDelimStack || maskHook) && (maskHook || !stockInline || /[*_~]/.test(src)) ? this.#maskSrc(src, hm !== src) : src;
             st.linkParenPossible = src.includes(')');
             st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
-            noEmailBefore = urlFailEnd = 0;
+            noEmailBefore = urlFailEnd = urlBadEnd = 0;
             lastAt = -2;
             trailingWsStart = stockInline && !st._b && fullSrc.includes('\n') ? fullSrc.trimEnd().length : fullSrc.length;
             htmlHints = btState = null;
@@ -748,7 +748,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                   activeInlineDefer[1] = null;
                   (iFrames ??= []).push([
                     src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
-                    noEmailBefore, lastAt, token, delimCache.get(this),
+                    noEmailBefore, lastAt, urlBadEnd, token, delimCache.get(this),
                     fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
                   ]);
                   src = sub[0];
@@ -769,7 +769,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             const lt = firstCode === 119 && pos && ri.url === origInGfm.url && src.startsWith('www.') ? tokens.at(-1)?.type : '';
             const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
             const isPfx = !bw && URL_PREFIX_RE.test(src);
-            const canUrl = !stockUrlGfm || isPfx
+            const canUrl = !stockUrlGfm || (isPfx && pos >= urlBadEnd)
               || (pos >= noEmailBefore && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt));
             if (canUrl) {
               st._u = bw;
@@ -811,9 +811,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 tokens.push(token);
                 continue;
               }
-              if (stockUrlGfm && pos >= noEmailBefore) {
-                const m = NOT_EMAIL_LOCAL_RE.exec(src);
-                noEmailBefore = pos + (m ? m.index + 1 : src.length);
+              if (stockUrlGfm) {
+                if (isPfx && firstCode === 119) urlBadEnd = pos + /^[\w.-]+/.exec(urlSrc)![0].lastIndexOf('_');
+                if (pos >= noEmailBefore) {
+                  const m = NOT_EMAIL_LOCAL_RE.exec(src);
+                  noEmailBefore = pos + (m ? m.index + 1 : src.length);
+                }
               }
             }
           }
@@ -854,7 +857,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         let tok: Token, dc: ReturnType<typeof delimCache.get>;
         [
           src, tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
-          noEmailBefore, lastAt, tok, dc,
+          noEmailBefore, lastAt, urlBadEnd, tok, dc,
           fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
         ] = iFrames.pop()!;
         tokens.push(tok);

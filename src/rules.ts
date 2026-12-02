@@ -368,7 +368,7 @@ const _boundedInlineLabel = edit(
 );
 
 const _caseInsensitiveProtocol = ci('https?|ftp');
-const _extendedEmail = /[A-Za-z0-9._+-]+@[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+const _extendedEmail = /[\w.+-]+@[\w-]+(?:\.[\w-]*[a-zA-Z0-9])+(?![\w-])/;
 
 /**
  * Normal Inline Grammar
@@ -439,7 +439,7 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
 const gfmBackpedal = /^(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)](?!$))+/;
 const inlineTextGfm = edit(
   /^(?:[A-Za-z0-9.+-]+(?=@)|(`+|~+|[^`~J])(?=[J]+@)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|K|$)|[^ ](?= {2,}\n)|[^J](?=[J]+@))))/,
-  /J/g, 'A-Za-z0-9._+-',
+  /J/g, '\\w.+-',
   // GFM §6.9: extended protocol/email-protocol autolinks cannot start mid-word (e.g. sftp://, foohttp://),
   // and `www.` may only start at line start, after whitespace, or after `*`, `_`, `~`, or `(`.
   'K', '(?<![a-zA-Z0-9])(?:(?:M):\\/\\/|(?:mailto|xmpp):)|(?<![^\\s*_~(])www\\.',
@@ -453,7 +453,7 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
   delLDelim: edit(/^~~?(?:((?!~)M)|[^\s~])/, /M/g, _punctuation, 'u'),
   delRDelim: buildRDelim(rDelimCore('~', '~', '~~?')),
   url: edit(
-    /^(?:mailto:J|xmpp:J(?:\/[A-Za-z0-9@.]+)?)|^((?:K):\/\/|www\.)[a-zA-Z0-9\-][^\s<]*|^M/,
+    /^(?:mailto:J|xmpp:J(?:\/[A-Za-z0-9@.]+)?)|^((?:K):\/\/|www\.)[a-zA-Z0-9-][\w.-]*(?![\w.-])(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))[^\s<]*|^M/,
     /J/g, _extendedEmail,
     'K', _caseInsensitiveProtocol,
     'M', _extendedEmail.source.replace('@', '(@)'),
