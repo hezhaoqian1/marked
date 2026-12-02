@@ -226,9 +226,9 @@
 
 ---
 
-## 6. 结构空间回收 + 3-Way 共识清零（`1 → 0`）+ GFM §6.9 域名下划线修复（`2a2e0c4`、`26bd737`、`1f9969a`）
+## 6. 结构空间回收 + 3-Way 共识清零（`1 → 0`）+ GFM §6.9 域名下划线修复 & Audit #7 双审全闭环（`a3d4eef..10a10b4`）
 
-> **Audit #7 (`a3d4eef..1f9969a`) 状态**：全部 3 笔 `src/` 提交均获 `Pre-Commit Auditor` (`fd934308`) 逐笔 **`VERDICT: APPROVE`**（其中 `1f9969a` 初审抓出 `/g` `HTML_LABEL_SPECIAL_RE.test` 跨调用污染与 `iFrames` 恢复清空 `urlBadEnd` 两处阻塞项，均已彻底修复并复审 `APPROVE`），现已送 `Strict Retrospective Auditor` (`4478a01a`) 进行区间严格回溯审计 #7。
+> **Audit #7 双审闭环结论**：`Pre-Commit Auditor` (`fd934308`) 逐笔 `VERDICT: APPROVE` + `Strict Retrospective Auditor` (`4478a01a`) 对全区间 `a3d4eef..10a10b4`（`2a2e0c4` + `26bd737` + `1f9969a` + `5ae677b` + `10a10b4`）给出最终 **`VERDICT: APPROVE`**（期间 `4478a01a` 独立抓出 `1f9969a` `urlBadEnd` 对 `www._`/`www..` 与尾 `[._]` 误跳，随后 `fd934308` 50,030 样本不变式模糊再抓出混写 `wWW.` 与域内 `_` 强调 `openMask & 2` 边界，均已由 `10a10b4` 彻底清零；最终 `4478a01a` 20,000 篇 stock GFM + 5,000 篇 `mExt` 纯优化不变式核验 **`0/25,000` 差异**、`5ae677b` `0/2,000` 4 预设差异、`27,480 B` gz6 余量 `20 B`）。
 
 ### `2a2e0c4` — `refactor: remove dead continuation slots, closures, and cache lookups (-68 B gz6)`
 - **改动要点**：纯内部零语义变更减负（0 公共 API / `.d.ts` / `rules.other` / Oracle 变更，D20 余量从 `28 B` 扩至 **`96 B`**）：`Tokenizer.#appendDedentedLinesToItem` 消除每调用 `prependRaw` 闭包改用 `oldRaw`、`#appendDedentedLinesToItem`/`#continueList` 改用 `tailCache.has(...)`、`#continueChild` 删除未读 `chain` 槽 `e[2]` 与死变量 `leafOldLen`、`list` `finishItem` 简化为 `isLazy: boolean`、`def` 改用 `.split(..., 1)[0]`、`emStrong` 默认 `after = ''`；`Lexer` 简化 `pos >= pedCl['']` 与 `clipped > 0`；`helpers.decodeNumericCharacterReferences` 合并 `!n` 分支。
@@ -253,6 +253,14 @@
 - **三组硬指标（`fd934308` 复审 `VERDICT: APPROVE`，全量 build/types+attw/lint/specs 2,152/unit/umd/cjs + Lab **153/153** `0/2,028` Oracle + `redos-inline-check` 24/24 LINEAR + `recheck: safe`）**：
   - **打包体积 (`lib/marked.esm.js`)**：**`69,601 B` raw (`+134 B` vs `26bd737`) / `27,500 B` gz6（严守 D20 `<= 27,500 B`，余量 `0 B`）/ `27,486 B` gz9**；`.d.ts` **0 泄漏**。
   - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `1.20×`/`1.05×`、`prose` `3.21×`/`2.24×`、`list` `1.28×`/`1.33×`、`table` `1.59×`/`1.29×`、`inline` `1.55×`/`1.06×`）；小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`33.02 → 29.72 ms (0.90×)`**，`chat-1kb` `1.59×`/`1.82×`、`comment-5kb` `1.73×`/`1.22×`、`readme-20kb` `1.06×`/`1.50×`）；7 轮 1 MB vs `38db235`/`26bd737` 6/6 SHA-256 一致（`realistic` `1.15×` vs `38db235` / `0.96×` vs `26bd737`）。
+
+### `5ae677b` + `10a10b4` — 结构空间回收 (`-70 B` gz6) + Audit #7 `[P1]` `urlBadEnd` 全面硬化闭环
+- **改动要点**：
+  - `5ae677b`：纯内部零行为变更空间回收（`rules.ts` `edit()` / `blockSkip` `\1` / `a-zA-Z` LZ77 对齐、`Tokenizer.ts` `execMaskedLink` `rCap?.[1]` / `#continueChild` `curBq` / `#continueList` `trimStart()`、`helpers.ts` `expandBlockquoteTabs` / `scanLinkSpans` `isTick` / `pat`、`Lexer.ts` `classifyDelimRun`、`Parser.ts`、`Renderer.ts`），将 `gz6` 由 `27,500 B` 压至 **`27,430 B`（`-70 B`）**，经 `4478a01a` 2,000 篇 4 预设差分 `0/2,000` 差异、`recheck: safe`。
+  - `10a10b4`：彻底修复 Audit #7 `[P1]` 与 50,030 样本不变式模糊发现的 3 类 `urlBadEnd` 边界：`Lexer.ts:668,768-773,813-817` 复用小写 `isWww` 并守卫 `!'._'.includes(urlSrc[4])`、以 `rtrim(..., '._')` 修剪尾部回退字符后再取 `lastIndexOf('_')`、按 `openMask & 2` 拆分 `urlBadEnd` 与 `urlBadEndU` 双水位线；增补 11 组 spec 与 22 组 stock-vs-`mExt` 一致性 + 6 条 `O(n)` 回归守卫；`4478a01a` 纯优化不变式核验 **0/20,000 stock + 0/5,000 `mExt` 差异**，4 条对抗向量在 `N=4,000` 均 `1.32–13.04 ms`。
+- **三组硬指标（`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，全量 build/types+attw/lint/specs 2,152/unit/umd/cjs + Lab **153/153** `0/2,028` Oracle + `redos-inline-check` 24/24 LINEAR）**：
+  - **打包体积 (`lib/marked.esm.js`)**：**`69,430 B` raw (`-171 B` vs `1f9969a`) / `27,480 B` gz6 (`-20 B` vs `1f9969a`, 余量 `20 B` `<= 27,500 B`) / `27,465 B` gz9**；`.d.ts` **0 泄漏**。
+  - **vs `20e15f0` 基线**：1 MB 交替 **10/10 全胜**（`realistic` `1.38×`/`1.28×`、`prose` `3.29×`/`2.31×`、`list` `1.76×`/`1.34×`、`table` `1.31×`/`1.43×`、`inline` `1.41×`/`1.39×`）；小文档 & 冷启动 **7/7 全胜**（冷启动 1 KB **`29.37 → 25.26 ms (0.86×)`**，`chat-1kb` `1.55×`/`1.69×`、`comment-5kb` `1.35×`/`1.05×`、`readme-20kb` `1.11×`/`1.06×`）。
 
 ---
 
