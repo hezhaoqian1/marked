@@ -42,7 +42,7 @@ function buildDelimEv(re: RegExp, target: string, lim: number): number[] {
   return out;
 }
 
-const TBL_L2 = / {0,3}[|:-]/y;
+const TBL_L2 = / {0,3}[|:-][ \t|:-]*(?:\n|$)/y;
 export const defLinks = new WeakSet<object>();
 export const trimInline = new WeakSet<Token[]>();
 export type BlockFrame = [string, Token[], boolean | Token, boolean, boolean, string?, number?, number?, number?, number?, (Record<string, number> | null)?] | ((fs: BlockFrame[]) => void);

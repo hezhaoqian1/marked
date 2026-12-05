@@ -36,18 +36,19 @@ const TOK_KEYS = Object.keys(origTok);
 const BLK_KEYS = TOK_KEYS.slice(2, 10);
 const INL_KEYS = TOK_KEYS.slice(14);
 const INL_DEF_KEYS = INL_KEYS.slice(4, 9);
-const [origInGfm] = origInlineSets;
-const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys = Object.keys(b)) => keys.every(k => a[k] === b[k]);
+const [origInGfm] = origInlineSets, INL_R_KEYS = Object.keys(origInGfm);
+const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys = INL_R_KEYS) => keys.every(k => a[k] === b[k]);
 function isStockInlineCore(t: { rules: _Tokenizer['rules'] }): boolean {
   const ri = t.rules.inline as unknown as Record<string, unknown>;
   return sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS)
-    && origInlineSets.some(s => sameProps(ri, s as unknown as Record<string, unknown>));
+    && origInlineSets.some(s => ri.url === s.url && ri.br === s.br && sameProps(ri, s as unknown as Record<string, unknown>));
 }
 
 const URL_PREFIX_RE = /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i;
 const NOT_EMAIL_LOCAL_RE = /[^\w.+-]/;
 const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
-const FAST_TEXT_RE = /^(`+|~+|[^`~])[^\\<![`*~_]*/;
+const FAST_TEXT_RE = /^(?:`+|~+|[^`~])[^\\<![`*~_]*/;
+const FAST_TOK_RE = /[\\<![`*~_]/;
 const mkMap = (s: string) => {
   const a: number[] = [];
   for (let i = 0; i < s.length; i++) a[s.charCodeAt(i)] = 1;
@@ -395,7 +396,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, pedDef = 0, lastEndsNl: boolean;
     let pedCl: Record<string, number> | null = null;
     const hasLh = (pos0: number, re: RegExp) => {
-      if (nextSetext < pos0) { SETEXT_RE.lastIndex = pos0; nextSetext = SETEXT_RE.exec(fullSrc)?.index ?? Infinity; }
+      if (nextSetext < pos0) nextSetext = fullSrc.indexOf('\n', pos0) < 0 ? Infinity : (SETEXT_RE.lastIndex = pos0, SETEXT_RE.exec(fullSrc)?.index ?? Infinity);
       if (nextSetext === Infinity) return false;
       if (nextBlank < pos0) {
         const sep = lhSep[re === origLheadingGfm ? 1 : 0] ||= new RegExp(
@@ -642,7 +643,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           fastNoBr = stockInline && !src.includes(ri.br === origInGfm.br ? '  \n' : '\n');
           hasUrlCue = stockUrlGfm && URL_CUE_RE.test(src);
           hasEntity = fastNoBr && src.includes('&#');
-          if (fastNoBr && !hasUrlCue && !maskHook && src && !IS_TOK[src.charCodeAt(0)] && FAST_TEXT_RE.exec(src)![0].length === src.length) {
+          if (fastNoBr && !hasUrlCue && !maskHook && src && !FAST_TOK_RE.test(src)) {
             pushRawText(tokens, src, st.inRawBlock, hasEntity);
             src = '';
           } else {
@@ -861,9 +862,11 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             break;
           }
           src = src.slice(raw.length);
-          const lc = lastCodePoint(raw, raw.length);
-          if (lc !== '_' || src[0] !== '_') prevChar = lc; // Track prevChar before string of ____ started
-          keepPrevChar = true;
+          if (!useDelimStack) {
+            const lc = lastCodePoint(raw, raw.length);
+            if (lc !== '_' || src[0] !== '_') prevChar = lc; // Track prevChar before string of ____ started
+            keepPrevChar = true;
+          }
         }
 
         if (pushed) continue;
