@@ -139,7 +139,7 @@ const canCloseUrl = (f: number, ch: number, n: number, top?: DelimNode) =>
 function classifyDelimRun(fullSrc: string, pos: number, len: number, ch: number, gfm: boolean): number {
   if (ch === 126 && len > 2) return 0;
   const before = lastCodePoint(fullSrc, pos), cp = fullSrc.codePointAt(pos + len);
-  const after = cp === undefined ? '' : String.fromCodePoint(cp);
+  const after = cp! >= 0 ? String.fromCodePoint(cp!) : '';
   const b = delimCharClass(before), a = delimCharClass(after), gfmStar = gfm && ch === 42;
   const left = a !== 1 && (a < 2 || (gfmStar && after === '~') || !!b);
   const right = b !== 1 && (b < 2 || (gfmStar && before === '~') || !!a);
@@ -206,8 +206,8 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     const innerStart = o[4] + o[1], wi = nodes.length;
     nodes.push(mkDelimTok(ch, use, fullSrc, innerStart, c[4], inner));
 
-    if (o[1] -= use) (nodes[o[5]] as Tokens.Text).raw = (nodes[o[5]] as Tokens.Text).text = nodes[o[5]].raw.slice(0, o[1]);
-    if (c[1] -= use) (nodes[c[5]] as Tokens.Text).raw = (nodes[c[5]] as Tokens.Text).text = nodes[c[5]].raw.slice(0, c[1]);
+    if (o[1] -= use) { const n = nodes[o[5]] as Tokens.Text; n.raw = n.text = n.raw.slice(0, o[1]); }
+    if (c[1] -= use) { const n = nodes[c[5]] as Tokens.Text; n.raw = n.text = n.raw.slice(0, c[1]); }
     c[4] += use;
 
     const L = o[1] ? o[5] : prev[o[5]], R = c[1] ? c[5] : next[c[5]];
@@ -536,10 +536,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             }
             if (pedEnd > pos) {
               let end = pedEnd, q = fullSrc.indexOf('\n', pos) + 1;
+              const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
               while (q > 0 && q < end) {
                 const hit = hasLh(q, origLheading);
                 if (nextSetext === Infinity) break;
-                const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
                 if (hit && ((leadRe.lastIndex = q), !leadRe.test(fullSrc))) {
                   end = q - 1;
                   break;
@@ -816,16 +816,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 tokens.push(token);
                 continue;
               }
-              if (stockUrlGfm) {
-                if (lt) {
-                  const end = pos + rtrim(lt, '._').lastIndexOf('_');
-                  if (uEm) urlBadEndU = end; else urlBadEnd = end;
-                }
-                if (pos >= (uEm ? noEmailBeforeU : noEmailBefore)) {
-                  const m = NOT_EMAIL_LOCAL_RE.exec(urlSrc);
-                  const next = pos + (m ? m.index + 1 : urlSrc.length);
-                  if (uEm) noEmailBeforeU = next; else noEmailBefore = next;
-                }
+              if (lt) {
+                const end = pos + rtrim(lt, '._').lastIndexOf('_');
+                if (uEm) urlBadEndU = end; else urlBadEnd = end;
+              }
+              if (canUrl) {
+                const m = NOT_EMAIL_LOCAL_RE.exec(urlSrc);
+                const next = pos + (m ? m.index + 1 : urlSrc.length);
+                if (uEm) noEmailBeforeU = next; else noEmailBefore = next;
               }
             }
           }
@@ -833,9 +831,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // text
           let raw: string;
           const clipSrc = ext?.startInline ? this.#clipExt(src, ext.startInline) : src;
-          const emE = st._e && clipSrc.length >= st._e ? st._e : 0;
-          if (emE) {
-            raw = src.slice(0, emE);
+          if (st._e && clipSrc.length >= st._e) {
+            raw = src.slice(0, st._e);
             st._e = 0;
             pushRawText(tokens, raw, st.inRawBlock);
           } else if (stockInline && pos >= trailingWsStart) {

@@ -33,9 +33,9 @@ let unescRe: RegExp | undefined;
  * resolved in a single left-to-right pass per CommonMark §2.4/§2.5.
  */
 export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp): string {
-  const isStock = anyPunct === origInGfm.anyPunctuation, hasBs = !isStock || text.includes('\\');
-  if (!text.includes('&') || !text.includes(';') || (!(anyPunct && hasBs) && !other.numericCharacterReference.test(text))) {
-    return anyPunct && hasBs ? text.replace(anyPunct, '$1') : text;
+  const isStock = anyPunct === origInGfm.anyPunctuation, dp = anyPunct && (!isStock || text.includes('\\'));
+  if (!text.includes('&') || !text.includes(';') || (!dp && !other.numericCharacterReference.test(text))) {
+    return dp ? text.replace(anyPunct, '$1') : text;
   }
   const ncr = other.numericCharacterReferenceOrAmpersand, pat = anyPunct ? anyPunct.source + '|' + ncr.source : '';
   const re = !anyPunct
@@ -154,7 +154,7 @@ export function findClosingBracket(str: string) {
     else if (c === 41 && --level < 0) return i;
   }
 
-  return level > 0 ? -2 : -1;
+  return level ? -2 : -1;
 }
 
 export function lastCodePoint(str: string, end: number): string {
@@ -303,8 +303,8 @@ export function scanLinkSpans(
     if (c === 92) {
       if (mode === 3) {
         const cp = src.codePointAt(i + 1);
-        if (cp !== undefined && origPunct.test(String.fromCodePoint(cp))) {
-          const len = cp > 0xffff ? 3 : 2;
+        if (cp! >= 0 && origPunct.test(String.fromCodePoint(cp!))) {
+          const len = cp! > 0xffff ? 3 : 2;
           out += src.slice(last, i) + '+'.repeat(len);
           last = i + len;
           i += len - 1;

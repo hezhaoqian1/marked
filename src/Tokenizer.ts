@@ -144,7 +144,7 @@ export function execMaskedLink(
 }
 
 function oddTrailingBs(s: string): boolean {
-  return (s.length - rtrim(s.slice(0, -1), '\\').length) % 2 === 0;
+  return !((s.length - rtrim(s.slice(0, -1), '\\').length) & 1);
 }
 
 /**
@@ -193,13 +193,12 @@ function hasLooseSpace(toks: Token[], from: number, anyLine: RegExp): boolean {
 }
 
 function attachCheckbox(item: Tokens.ListItem, cb: Tokens.Checkbox, loose: boolean): void {
-  if (!loose) { item.tokens.unshift(cb); return; }
-  const f = item.tokens[0], r = cb.raw;
-  if (isTextToken(f) && f.tokens) {
+  const ts = item.tokens, f = ts[0], r = cb.raw;
+  if (loose && isTextToken(f) && f.tokens) {
     f.raw = r + f.raw;
     f.text = r + f.text;
     f.tokens.unshift(cb);
-  } else item.tokens.unshift({ type: 'paragraph', raw: r, text: r, tokens: [cb] });
+  } else ts.unshift(loose ? { type: 'paragraph', raw: r, text: r, tokens: [cb] } : cb);
 }
 
 function stripTaskPrefix(
@@ -386,10 +385,10 @@ function computeListItemIndent(item: Tokens.ListItem, pedantic: boolean): number
   if (c) return c;
   const raw = item.raw, b = pedantic ? 0 : (listBulletPrefix.exec(raw)?.[0].length ?? 0);
   if (!b) return 2;
-  let i = b, col = b;
-  for (let ch; (ch = raw.charCodeAt(i)) === 32 || ch === 9; i++) col += ch === 9 ? 4 - (col % 4) : 1;
+  let i = b, col = b, ch;
+  for (; (ch = raw.charCodeAt(i)) === 32 || ch === 9; i++) col += ch === 9 ? 4 - (col % 4) : 1;
   const ci = col - b;
-  return b + (i === raw.length || raw.charCodeAt(i) === 10 || ci > 4 ? 1 : ci);
+  return b + (!(ch >= 0) || ch === 10 || ci > 4 ? 1 : ci);
 }
 
 function getItemLast(it: Tokens.ListItem, ci: number, pedantic: boolean, r: Rules): string {
@@ -530,11 +529,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   hr(src: string): Tokens.Hr | undefined {
-    if (this.rules.block.hr === origHr) {
+    const hr = this.rules.block.hr;
+    if (hr === origHr) {
       const line = firstLineOf(src);
       return isHrLine(line, 3) ? { type: 'hr', raw: line } : undefined;
     }
-    const cap = this.rules.block.hr.exec(src);
+    const cap = hr.exec(src);
     if (cap) {
       return {
         type: 'hr',
@@ -741,7 +741,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   ): number {
     const lc = parentToks.at(-1) as Tokens.Blockquote | Tokens.List;
     const isBq = lc.type === 'blockquote', r = this.rules, ro = r.other, pedantic = !!this.options.pedantic;
-    let d = isBq ? stripDepth + bqShift : stripDepth;
+    let d = stripDepth + (isBq ? bqShift : 0);
     if (this.#canContinue(!isBq)) {
       let cur: Tokens.Blockquote | Tokens.List = lc, curBq = isBq;
       let aq = allowQuoted;
@@ -1140,7 +1140,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         const raw = listSrc.slice(itemStart, listSrc.length - src.length);
         if (!list.loose) {
           if (endsWithBlankLine) list.loose = true;
-          else if (raw.includes('\n')) endsWithBlankLine = ro.doubleBlankLine.test(raw);
+          else endsWithBlankLine = raw.includes('\n') && ro.doubleBlankLine.test(raw);
         }
         item.raw = raw;
         item.task = !!this.options.gfm && ro.listIsTask.test(itemContents);
@@ -1403,7 +1403,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       let raw = cap[0], text = raw;
       // Indented code cannot interrupt the text, so indented lines continue it
       // up to the next blank line
-      const continuation = raw.length < src.length ? ro.textIndentedContinuation.exec(src.slice(raw.length)) : null;
+      const continuation = raw.length < src.length && ro.textIndentedContinuation.exec(src.slice(raw.length));
       if (continuation) {
         raw += continuation[0];
         text += continuation[0].replace(ro.codeRemoveIndent, '');
@@ -1434,8 +1434,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.inline.tag.exec(src);
     if (cap) {
       const st = this.lexer.state, ro = this.rules.other, t = cap[0];
-      if ((st.inLink ? ro.endATag : ro.startATag).test(t)) st.inLink = !st.inLink;
-      if ((st.inRawBlock ? ro.endPreScriptTag : ro.startPreScriptTag).test(t)) st.inRawBlock = !st.inRawBlock;
+      st.inLink = st.inLink !== (st.inLink ? ro.endATag : ro.startATag).test(t);
+      st.inRawBlock = st.inRawBlock !== (st.inRawBlock ? ro.endPreScriptTag : ro.startPreScriptTag).test(t);
 
       return {
         type: 'html',
@@ -1551,9 +1551,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       ev = entry[0];
       baseOff = -srcStart;
       let scanStart = windowStart;
-      if (entry[2]) {
-        entry[2].lastIndex = windowStart;
-        scanStart += entry[2].exec(maskedSrc)?.[0].length ?? 0;
+      const sk = entry[2];
+      if (sk) {
+        sk.lastIndex = windowStart;
+        scanStart += sk.exec(maskedSrc)?.[0].length ?? 0;
       }
       const nEv = ev.length >> 2;
       for (let hi = nEv; k < hi;) {
@@ -1568,7 +1569,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           for (let i = nEv - 1, mc = 0; i >= 0; i--) {
             const o = i << 2, rLen = ev[o + 2], kind = ev[o + 3];
             if (!isDel || rLen === cid + 1) {
-              if (!kind) mc = mc > rLen ? mc - rLen : 0;
+              if (!kind) mc = Math.max(0, mc - rLen);
               else if (skipMod === -1 || !(kind === 2 || canClose) || rLen % 3 !== skipMod) mc += rLen;
             }
             arr[i] = mc;

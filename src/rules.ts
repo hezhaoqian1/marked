@@ -195,7 +195,7 @@ const blockNormal = {
   blockquote,
   code: /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/,
   def: edit(
-    /^ {0,3}\[(J)\]:[ \t]*(?:\n[ \t]*)?([^<\x00-\x20\x7f][^\x00-\x20\x7f]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(K))?[ \t]*(?:\n+|$)/,
+    /^ {0,3}\[(J)\]:[ \t]*(?:\n[ \t]*)?([^<\x00- \x7f][^\x00- \x7f]*|<(?:\\.|[^\n<>\\])*>)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(K))?[ \t]*(?:\n+|$)/,
     'J', _blockLabel,
     // CommonMark §4.7 / §6.3: titles may span lines, must consume an escaped
     // delimiter, and cannot contain a blank line (empty or spaces/tabs only).
@@ -305,7 +305,7 @@ const buildRDelim = (core: string, gfm?: boolean) => edit(
   /J/g, gfm ? /(?:[^\s\p{P}\p{S}]|~)/u : _notPunctuationOrSpace,
   /K/g, gfm ? /(?!~)[\s\p{P}\p{S}]/u : _punctuationOrSpace,
   /M/g, gfm ? _punctuationGfmStrongEm : _punctuation,
-  /N/g, _notPunctuationOrSpace,
+  'N', _notPunctuationOrSpace,
   /R/g, _punctuation,
   'gu',
 );
@@ -326,7 +326,7 @@ const emStrongRDelimAstCore = rDelimCore('*', '\\*', '\\*+', '__');
 // span, so a code span (matched like `inline.code`), or a backtick run that
 // opens none, is matched whole and kept; only the escapes outside code spans
 // are masked.
-const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(M)/, /M/g, _punctuation, 'gu');
+const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(M)/, 'M', _punctuation, 'gu');
 
 // One matched pair of brackets, holding no bracket of its own.
 const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^[\]\\])*\]/;
@@ -342,7 +342,7 @@ const _inlineLabel = edit(
 // least three levels of nesting) and backslash escapes, but must stop before
 // an unmatched ')' so adjacent links like `[a](b)[a](b)...` don't scan to the
 // end of the paragraph on every link.
-const _bareHrefChar = /\\[^\x00-\x20\x7f]|\\(?=[ \t\n])|[^\x00-\x20\x7f\\()]/;
+const _bareHrefChar = /\\[^\x00- \x7f]|\\(?=[ \t\n])|[^\x00- \x7f\\()]/;
 let _bareHrefParens = '';
 for (let i = 0; i < 3; i++) {
   _bareHrefParens = `\\((?:${_bareHrefChar.source}${_bareHrefParens && '|' + _bareHrefParens})*\\)`;
@@ -376,10 +376,10 @@ const _extendedEmail = /[\w.+-]+@[\w-]+(?:\.[\w-]*[a-zA-Z0-9])+(?![\w-])/;
 
 const inlineNormal = {
   _backpedal: noopTest, // only used for GFM url
-  anyPunctuation: edit(/\\(M)/, /M/g, _punctuation, 'gu'),
+  anyPunctuation: edit(/\\(M)/, 'M', _punctuation, 'gu'),
   anyPunctuationOutsideCode,
   autolink: edit(
-    /^<(J:[^\x00-\x20\x7f<>]*|K)>/,
+    /^<(J:[^\x00- \x7f<>]*|K)>/,
     'J', /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/,
     'K', /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*/,
   ),
@@ -401,7 +401,7 @@ const inlineNormal = {
     'M', _title,
   ),
   nolink: edit(/^!?\[(K)\](?:\[\])?/, 'K', _blockLabel),
-  punctuation: edit(/^((?![*_])K)/, /K/g, _punctuationOrSpace, 'u'),
+  punctuation: edit(/^((?![*_])K)/, 'K', _punctuationOrSpace, 'u'),
   reflink: edit(/^!?\[(J)\]\[(K)\]/, 'J', _inlineLabel, 'K', _blockLabel),
   reflinkSearch: edit(
     /!?\[(J)\]\[(K)\]|!?\[(K)\](?:\[\])?(?!\()/,
@@ -450,7 +450,7 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   emStrongRDelimAst: buildRDelim(emStrongRDelimAstCore, true),
   emStrongLDelim: edit(emStrongLDelimCore, /M/g, _punctuationGfmStrongEm, 'u'),
-  delLDelim: edit(/^~~?(?:((?!~)M)|[^\s~])/, /M/g, _punctuation, 'u'),
+  delLDelim: edit(/^~~?(?:(M)|[^\s~])/, 'M', _punctuationGfmStrongEm, 'u'),
   delRDelim: buildRDelim(rDelimCore('~', '~', '~~?')),
   url: edit(
     /^(?:mailto:J|xmpp:J(?:\/[a-zA-Z0-9@.]+)?|((?:K):\/\/|www\.)[a-zA-Z0-9-][\w.-]*(?![\w.-])(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))[^\s<]*|M)/,
