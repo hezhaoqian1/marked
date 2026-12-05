@@ -197,17 +197,17 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
       continue;
     }
 
-    const o = delims[oi], use = o[1] > 1 && c[1] > 1 ? 2 : 1;
+    const o = delims[oi], on = o[5], cn = c[5], use = o[1] > 1 && c[1] > 1 ? 2 : 1;
     const inner: Token[] = [];
-    for (let cur = next[o[5]]; cur !== c[5]; cur = next[cur]) pushNode(inner, nodes[cur], true);
-    const innerStart = o[4] + o[1], wi = nodes.length;
-    nodes.push(mkDelimTok(ch, use, fullSrc, innerStart, c[4], inner));
+    for (let cur = next[on]; cur !== cn; cur = next[cur]) pushNode(inner, nodes[cur], true);
+    const wi = nodes.length;
+    nodes.push(mkDelimTok(ch, use, fullSrc, o[4] + o[1], c[4], inner));
 
-    if (o[1] -= use) { const n = nodes[o[5]] as Tokens.Text; n.raw = n.text = n.raw.slice(0, o[1]); }
-    if (c[1] -= use) { const n = nodes[c[5]] as Tokens.Text; n.raw = n.text = n.raw.slice(0, c[1]); }
+    if (o[1] -= use) { const n = nodes[on] as Tokens.Text; n.raw = n.text = n.raw.slice(0, o[1]); }
+    if (c[1] -= use) { const n = nodes[cn] as Tokens.Text; n.raw = n.text = n.raw.slice(0, c[1]); }
     c[4] += use;
 
-    const L = o[1] ? o[5] : prev[o[5]], R = c[1] ? c[5] : next[c[5]];
+    const L = o[1] ? on : prev[on], R = c[1] ? cn : next[cn];
     prev.push(L);
     next.push(R);
     if (L >= 0) next[L] = wi; else head = wi;
@@ -527,13 +527,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (st.top) {
           if (ped && stockPara && rb.paragraph === origBlockPed.paragraph && cutSrc === fSrc) {
             if (pos >= pedEnd) {
-              const cap = (pedNoLh ??= new RegExp(origBlockPed.paragraph.source.replace('|' + origLheading.source.slice(1), ''))).exec(fSrc);
-              pedEnd = cap ? pos + cap[0].length : pos;
+              pedEnd = pos + ((pedNoLh ??= new RegExp(origBlockPed.paragraph.source.replace('|' + origLheading.source.slice(1), ''))).exec(fSrc)?.[0].length ?? 0);
             }
             if (pedEnd > pos) {
               let end = pedEnd, q = fullSrc.indexOf('\n', pos) + 1;
               const leadRe = lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
-              while (q > 0 && q < end) {
+              while (q && q < end) {
                 const hit = hasLh(q, origLheading);
                 if (nextSetext === Infinity) break;
                 if (hit && ((leadRe.lastIndex = q), !leadRe.test(fullSrc))) {
@@ -661,7 +660,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         const dSrc = maskHook ? maskedSrc : fullSrc;
         const tokBase = tokens.length;
-        let delims: DelimNode[] | null = null;
+        let delims: DelimNode[] | undefined;
         let open: Int32Array | undefined, opStack: number[] | undefined;
         let openMask = 0;
         let keepPrevChar = false;
@@ -905,7 +904,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     if (!findLink && blockSkip === origBlockSkip && !/[`<[]/.test(src)) {
       return src;
     }
-    let htmlHints: HtmlCloserHints | null = null, masked = '', last = 0, match: RegExpExecArray | null;
+    let htmlHints: HtmlCloserHints | undefined, masked = '', last = 0, match: RegExpExecArray | null;
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
       const start = match.index, m0 = match[0];

@@ -54,7 +54,7 @@ function parseTokens<P, R>(
             const st = stack ??= [];
             if (idx < cur.length) st.push([cur, idx, frameStart]);
             st.push(`</${tag}>\n`);
-            for (let j = list.items.length - 1; j >= 0; j--) st.push('</li>\n', [list.items[j].tokens, 0, -2], '<li>');
+            for (let j = list.items.length; j--;) st.push('</li>\n', [list.items[j].tokens, 0, -2], '<li>');
             idx = cur.length;
             continue;
           }

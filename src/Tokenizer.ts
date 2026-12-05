@@ -94,13 +94,12 @@ function makePuller(src: string, lines: string[], stop?: (ln: string, hasNl: boo
 }
 
 function indentCodeCompensation(raw: string, text: string, rules: Rules, canExpandTabs: boolean) {
-  const ro = rules.other, m = ro.indentCodeCompensation.exec(raw);
-  if (!m) return text;
-  const indent = m[1].length;
+  const ro = rules.other, indent = ro.indentCodeCompensation.exec(raw)?.[1].length;
+  if (!indent) return text;
   return text.split('\n').map(node => {
-    const n = ro.beginningSpace.exec(node);
-    if (!n) return node;
-    const ind = n[0], tab = ind.indexOf('\t'), hit = tab !== -1 && tab < indent;
+    const ind = ro.beginningSpace.exec(node)?.[0];
+    if (!ind) return node;
+    const tab = ind.indexOf('\t'), hit = tab >= 0 && tab < indent;
     return hit && canExpandTabs ? ' '.repeat(4 - indent) + node.slice(tab + 1) : hit && raw[indent] === '~' ? node : node.slice(Math.min(ind.length, indent));
   }).join('\n');
 }
@@ -335,9 +334,8 @@ function stripQuoteMarkers(line: string, depth: number, rules: Rules, offs?: num
   if (offs) {
     let o = offs[idx!];
     if (!o) {
-      o = [0];
+      offs[idx!] = o = [0];
       while ((next = nextQuoteEnd(line, pos)) >= 0) o.push(pos = next);
-      offs[idx!] = o;
     }
     pos = o[Math.min(depth, o.length - 1)];
   } else {
@@ -420,12 +418,12 @@ function makeListMatchers(rules: Rules, indent: number, pedantic: boolean): List
   ];
 }
 
-function endsListItem(line: string, m: ListMatchers, includeBlockquoteAndBullet: boolean): boolean {
-  return (includeBlockquoteAndBullet && (m[4].test(line) || m[3].test(line)))
-    || m[0].test(line)
-    || m[1].test(line)
-    || m[2].test(line)
-    || (typeof m[5] === 'number' ? isHrLine(line, m[5]) : m[5].test(line));
+function endsListItem(line: string, [f, h, ht, bq, nb, hr]: ListMatchers, includeBlockquoteAndBullet: boolean): boolean {
+  return (includeBlockquoteAndBullet && (nb.test(line) || bq.test(line)))
+    || f.test(line)
+    || h.test(line)
+    || ht.test(line)
+    || (typeof hr === 'number' ? isHrLine(line, hr) : hr.test(line));
 }
 
 function tailTokens(toks: Token[], r?: Rules, stopType?: string): Token[] | undefined {
@@ -462,13 +460,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   space(src: string): Tokens.Space | undefined {
-    const cap = this.rules.block.newline.exec(src);
-    if (cap?.[0]) {
-      return {
-        type: 'space',
-        raw: cap[0],
-      };
-    }
+    const raw = this.rules.block.newline.exec(src)?.[0];
+    if (raw) return { type: 'space', raw };
   }
 
   code(src: string): Tokens.Code | undefined {
@@ -502,7 +495,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return {
         type: 'code',
         raw,
-        lang: cap[2] ? decodeNumericCharacterReferences(cap[2].trim(), r.inline.anyPunctuation) : cap[2],
+        lang: cap[2] && decodeNumericCharacterReferences(cap[2].trim(), r.inline.anyPunctuation),
         text,
       };
     }
@@ -584,7 +577,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const t = oldChild as Tokens.Table;
           let n = t.header.length;
           for (const r of t.rows) n += r.length;
-          if (n && t.header[0]?.tokens && iq[iq.length - n]?.tokens === t.header[0].tokens) {
+          if (t.header[0]?.tokens && iq[iq.length - n]?.tokens === t.header[0].tokens) {
             iq.length -= n;
           }
         }
@@ -749,8 +742,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       for (;;) {
         const item = curBq ? undefined : (cur as Tokens.List).items.at(-1);
         const child = (curBq ? (cur as Tokens.Blockquote).tokens : item?.tokens)?.at(-1), clt = child?.type;
-        if (!isCont(clt) || !this.#canContinue(clt === 'list') || isBqLineInterrupted(curLine, d, r, true)) break;
         const nextBq = clt === 'blockquote';
+        if (!isCont(clt) || !this.#canContinue(!nextBq) || isBqLineInterrupted(curLine, d, r, true)) break;
         if (curBq) {
           if (isBlankLine(bqLast(cur as Tokens.Blockquote), r)) break;
           chain.push([cur as Tokens.Blockquote, d, nextBq, aq]);
@@ -776,7 +769,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       if (nextIdx === idx) return idx;
       const offs: number[][] = [];
       let childTd = curBq ? '\n' + joinStrippedLines(lines, idx, nextIdx, d, r, offs) : '';
-      for (let k = chain.length - 1; k >= 0; k--) {
+      for (let k = chain.length; k--;) {
         const [node, dep, v2, v3] = chain[k], cr = joinStrippedLines(lines, idx, nextIdx, dep, r, offs);
         if (node.type === 'list') {
           appendListRaw(node, v2 as Tokens.ListItem, cr, cr, v3 as number);
@@ -1007,9 +1000,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           idx++;
         } while (read());
 
-        const consumedRawStr = trimTrailingBlankLines(pull && !stripDepth ? pull.s(cIdx, idx) : consumedRawLines.join('\n'), 0);
         const dedentedStr = trimTrailingBlankLines(dedentedLines.join('\n'), 0);
-        appendListRaw(listToken, lastItem, consumedRawStr, dedentedStr, itemIndent, consumedRawLines.at(-1)!);
+        appendListRaw(listToken, lastItem, trimTrailingBlankLines(pull && !stripDepth ? pull.s(cIdx, idx) : consumedRawLines.join('\n'), 0), dedentedStr, itemIndent, consumedRawLines.at(-1)!);
         if (this.#appendDedentedLinesToItem(listToken, lastItem, dedentedLines, bf, onCont, dedentedStr)) return -1;
         continue;
       }
@@ -1244,7 +1236,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           list.loose ||= list.items.some(it => hasLooseSpace(it.tokens, 0, ro.anyLine));
           const leaf = tailTokens(lastItem.tokens, undefined, lastLazy ? undefined : 'list')?.at(-1);
           if (isTextToken(leaf) && leaf.tokens) trimInline.add(leaf.tokens);
-          for (let i = list.items.length - 1, qEnd = iq.length; i >= 0; i--) {
+          for (let i = list.items.length, qEnd = iq.length; i--;) {
             const item = list.items[i], itemToken = item.tokens[0], qs = queueStarts[i];
             if (item.task) {
               if (isTextToken(itemToken)) {
@@ -1314,13 +1306,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
         if (s.length < raw.length && (!(cap = r.block.def.exec(s)) || !(raw = rtrim(cap[0], '\n')))) return;
       }
-      if (cap[2][0] !== '<' && findClosingBracket(cap[2]) !== -1) return;
+      const [, tag, href, title] = cap;
+      if (href[0] !== '<' && findClosingBracket(href) !== -1) return;
       return {
         type: 'def',
-        tag: normalizeLabel(cap[1]),
+        tag: normalizeLabel(tag),
         raw,
-        href: cap[2] ? decodeNumericCharacterReferences(cap[2].replace(ro.hrefBrackets, '$1'), ap) : '',
-        title: cap[3] ? decodeNumericCharacterReferences(cap[3].slice(1, -1), ap) : cap[3],
+        href: href ? decodeNumericCharacterReferences(href.replace(ro.hrefBrackets, '$1'), ap) : '',
+        title: title && decodeNumericCharacterReferences(title.slice(1, -1), ap),
       };
     }
   }
@@ -1564,7 +1557,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if (!arr) {
           const skipMod = !isDel && cid ? 3 - (cid >> 1) : -1, canClose = !!(cid & 1);
           arr = entry![1][cid] = new Int32Array(nEv + 1);
-          for (let i = nEv - 1, mc = 0; i >= 0; i--) {
+          for (let i = nEv, mc = 0; i--;) {
             const o = i << 2, rLen = ev[o + 2], kind = ev[o + 3];
             if (!isDel || rLen === cid + 1) {
               if (!kind) mc = Math.max(0, mc - rLen);

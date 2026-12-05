@@ -37,8 +37,8 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
   if (!text.includes('&') || !text.includes(';') || (!dp && !other.numericCharacterReference.test(text))) {
     return dp ? text.replace(anyPunct, '$1') : text;
   }
-  const ncr = other.numericCharacterReferenceOrAmpersand, pat = anyPunct ? anyPunct.source + '|' + ncr.source : '';
-  const re = !anyPunct
+  const ncr = other.numericCharacterReferenceOrAmpersand, pat = anyPunct && anyPunct.source + '|' + ncr.source;
+  const re = !pat
     ? ncr
     : isStock
       ? (unescRe ??= new RegExp(pat, 'gu'))
@@ -49,8 +49,7 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
     const k = args.length - (typeof args.at(-1) === 'string' ? 5 : 6);
     const n = (args[k] ?? args[k + 1]) as string | undefined;
     if (!n) {
-      let r = m;
-      for (let i = 0; i < k; i++) if (args[i] !== undefined) { r = args[i] as string; break; }
+      const r = (args.find((a, i) => i < k && a !== undefined) as string) ?? m;
       return r === '&' ? '&amp;' : r;
     }
     const code = parseInt(n, args[k] ? 10 : 16);
