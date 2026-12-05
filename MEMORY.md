@@ -1,9 +1,17 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-03 · Audit #8 `10a10b4..45bafa4` 双审全闭环 `VERDICT: APPROVE`）
+## 当前主线状态（2026-12-06 · 严格质量回溯审计 #9 `10a10b4..ba8433f` 双审全闭环 `VERDICT: APPROVE`）
 
-- **HEAD**: `45bafa4`（+ Audit #8 闭环文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
-- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `45bafa4`：**`69,409 B` raw** / **`27,490 B` gz6** / `27,475 B` gz9，余量 **`10 B`**，`.d.ts` 0 泄漏）。
+- **HEAD**: `ba8433f`（+ Audit #9 闭环文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
+- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `ba8433f`：**`69,251 B` raw** / **`27,489 B` gz6** / `27,474 B` gz9，余量 **`11 B`**，`lib/marked.d.ts` `0` 内部泄漏，仅 3 处上游 `#private;`）。
+- **严格质量回溯审计 #9 (`10a10b4..ba8433f`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，0 阻塞 / 0 回归)**:
+  - **`b31b4fd`**: `refactor: compact url/delim guards, tokenizer helpers, and regex classes (-58 B gz6)`（`69,244 B` raw / `27,435 B` gz6 余量 `65 B`；0/4,000 HTML+AST 差异 vs `fca3193`）。
+  - **`ba8433f`**: `fix(security): eliminate O(n^2) url-clip watermarks, close Rule 9/10 & blockquote-tab/mergePara regressions, and compact bundle`（关闭 `4478a01a` 严格严审 5 项实问题 + 首轮复审 2 项新回归）：
+    1. `[P0]` **`O(n²)` `noUrlEnd` / Mod-3 水位线覆写根除 (`src/Lexer.ts`)**：`open` 扩为 `Int32Array(40)`（`[0..13]` 计数、`[14..27]` 统一 `/[\s<]/` + 任意活跃闭合符单调裁剪缓存、`[28..33]` 分 `_` 桶 `urlBadEnd`、`[34..39]` 分 `_` 桶 `noEmailBefore`），合并写入与 `minU` 选择循环，`delimMask` `O(1)` 预检与收紧 `URL_PREFIX_RE` / `mailto:` / `xmpp:`；所有对抗向量（含 6 条 Mod-3 向量如 `fnEmail` `5,981→31.7 ms` `189×`、`audit-3-www-plus` `2,884→25.1 ms` `115×`）精确 `2.00×` 线性，`0 / 15,013` 缓存关闭纯优化不变式差异；`redos-inline-check.js` 扩至 **38 向量**（`0 SUPERLINEAR`, `12/12` 语义 PASS）。
+    2. `[P1]` **CommonMark Rule 9/10 `urlCloseMask` & pre-`@` 闭合符一致性 (`src/Lexer.ts`)**：统一 14 槽 `delimSlot`/`urlCloseMask` 与摊还 `O(1)` `opStack` 弹栈，移除 pre-`@` 跳过与伪 fallback 重试；`0/17` 精确对齐 `mExt`、`0/120` 全 24 方法 no-op `return false` 差异，修正 Oracle `#394/#406`。
+    3. `[P1]` **CommonMark §2.2 引用块多列表项/双 Tab/HR (`src/helpers.ts:184-222`)**：`listLim = lm[0].length` + `fDepth` + `!other.hrRegex(4).test(content)` + `col < contentCol + listLim + 4` 保持 `>\t\t` 列位 + `depth !== fDepth` 重置；`4478a01a` 独立 3,000 篇随机差分 **`750` 修复 / `0` 回归**；`blockquote_tab_before_list.{md,html}` 新增 10 条 `renderExact: true` 用例；Oracle 仅更新 15 篇经核实 fuzz 文档（`0/28` 仓内文档、`0/500` pedantic，含 `#59/#138/#142/#236` 对齐 `commonmark@0.31.2`）。
+    4. `[P1]` **扩展兼容 (`src/Lexer.ts`, `src/Tokenizer.ts`)**：`mergePara` 绑定 `origGfmParagraph` / `stockLhRule` 与 `activeDefer[2]` built-in token 身份（`finally` 清零），自定义 `rules.block.{paragraph,lheading}` 与 `return false` 透传均与 `20e15f0` 逐字节一致。
+    5. `[P1]` **打包体积与三组基准**：`69,251 B` raw / **`27,489 B` gz6 (`11 B` 余量)** / `27,474 B` gz9；1 MB 7 轮交替 vs `HEAD b31b4fd` 零回退（`realistic 1.04×`、`list 1.06×`、`table 1.00×`、`inline 0.99×`），vs `20e15f0` `realistic GFM 1.05×`、`prose 3.09×/3.25×`、`list 1.06×/1.25×`、`table CM 1.14×`、`inline 1.31×/1.62×`；小文档 & 冷启动（vs `20e15f0`）冷 1 KB **`51.29→40.16 ms (0.78×)`**、`chat-1kb 1.50×/1.77×`、`comment-5kb 1.71×/1.24×`、`readme-20kb` GFM `2.04×`（11 轮交替 CM vs `HEAD 1.01×`）。
 - **严格回溯审计 #8 (`10a10b4..45bafa4`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，0 阻塞 / 0 回归)**:
   - **`c8cdb6d`**: `fix: preserve expanded tab indentation before list markers in blockquotes (CommonMark §2.2)`（`helpers.ts:213` 首行保留 `prefix + indent + rest` 且保持后续 `if (inList) return line;`；5k 差分 vs `commonmark@0.31.2` `422` 精确 / `445` 结构修复、`0` 回归；`4478a01a` 独立 2k 611 修复 / 0 回归；`69,428 B` raw / `27,479 B` gz6 余量 `21 B`；10/10 1 MB、7/7 小文档、6/6 vs `38db235` 全胜）。
   - **`1762648`**: `fix(security): eliminate O(n^2) email-branch rescan on www._, www.._, and mixed-case wWW. prefixes`（`Lexer.ts:46,768-771,815` 关闭 Audit #7 顺带发现的 L0/ReDoS，收紧 `isWww` 为 `/^www\.[a-zA-Z0-9-]/` 并删冗余 `!'._'.includes(urlSrc[4])`；`N=8,000` `www._`×8000 `322.86 → 10.12 ms` 32× 加速，`www.._`/`wWW.`/`Www.`/`a@!` 全线性；`4478a01a` `0/20,000` stock + `0/5,000` `mExt` 纯优化不变式 0 差异、`recheck: safe`；`69,412 B` raw / `27,487 B` gz6 余量 `13 B`）。
@@ -35,16 +43,19 @@
   - 保留 `blockPedantic.def` 的 `[^\]]+`（`pedantic docs-400-449` 依赖多行 def）、`Tokenizer.table` 的 `!tableRule.source`（`Lexer.test.js:339` mock）与 `Instance.ts` `pushValues` 索引循环（`marked.test.js:1403`）。
 - **递归防爆栈赛道已闭环（双审 `VERDICT: APPROVE`）**:
   - `fd934308` 逐笔 `APPROVE` `461cb03..38db235`；`4478a01a` 对全区间 `0efbcd3..38db235` 给出最终 `VERDICT: APPROVE`。
-- **下一步候选方向（当前 `45bafa4` `gz6 = 27,490 B` 余量 `10 B`，Audit #8 已双审闭环）**:
-  1. **零语义结构体积回收（目标 `-50..-90 B` gz6）**：`b51c8b09` 正在勘察下一批零 API/零 Oracle/零热路径损耗回收点，将 `gz6` 余量从 `10 B` 拉回 `60–100 B`。
-  2. **Rank #3 — 引用块内未闭合围栏代码块丢尾空行**（`> ```\n>` → `<code>\n</code>`）与 **Rank #4 — GFM §6.9 非末两段前导 `_` 域名**（`http://_a.b.c`、`www._a.b.c`，不破 `http://_` / `www._` / `O(n)` 水位线）与 **Rank #2b — 失败表头后 `===` Setext 下划线**。
+- **下一步候选方向（当前 `ba8433f` `gz6 = 27,489 B` 余量 `11 B`，Audit #9 已双审闭环）**:
+  1. **零语义结构体积回收 Batch 4（目标 `-40..-80 B` gz6）**：派 `b51c8b09` 勘察下一批零 API/零 Oracle/零热路径损耗回收点，将 `gz6` 余量从 `11 B` 拉回 `50–90 B`。
+  2. **用户最能感受到的下一项规格/性能收益**：
+     - **Rank #3** — 引用块内未闭合围栏代码块尾空行（`> ```\n>` → `<code>\n</code>`，`src/Tokenizer.ts:502-508`，约 `+15..20 B` gz6，同步 Oracle `doc#110`）；
+     - **高感知解析加速**（如 1 MB / 小文档热点微优化，不增 gz6 或净减 gz6）；
+     - **Rank #2b** — 失败表头后 `===` Setext 下划线（`a | b\n--- | --- | ---\n===`，约 `+50 B` gz6）。
   3. **`#4050`（CommonMark §2.2 列表内代码块保留 `\t`）**：`Option E2-slim`（43/43 非启发式）需 `+266 B` gz6，待用户决定是否放宽 D20 至 `27,750 B`。
   4. **上游高价值独立 PR 拆分清单与 Demo 链接就绪文档**。
 - **活跃长会话角色（复用勿重开）**:
-  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382`..`45bafa4`，全 `APPROVE`）。
-  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 Audit #4/#5/#6/#7/#8 最终 `VERDICT: APPROVE`）。
-  - **Spec and Size Researcher (`research`, 只读)**: `b51c8b09-d878-406d-bc15-e54ebb245557`（正在勘察下一批 `-50..-90 B` 回收与 Rank #3/#4/#2b 最小字节设计）。
-  - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-5511`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382`..`ba8433f`，全 `APPROVE`）。
+  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 Audit #4/#5/#6/#7/#8/#9 最终 `VERDICT: APPROVE`）。
+  - **Spec and Size Researcher (`research`, 只读)**: `b51c8b09-d878-406d-bc15-e54ebb245557`（复用其零语义压缩与规格边界调研能力）。
+  - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-6095`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
 
 ---
 

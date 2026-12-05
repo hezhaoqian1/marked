@@ -1,4 +1,21 @@
-# Hourly Brief — Marked Perf & Security Lab (深层嵌套去递归全闭环 `58a8357..38db235` + 大文档 `O(n²)` 赛道三刀收官 `49260bf..528fe0a`)
+# Hourly Brief — Marked Perf & Security Lab (严格质量回溯审计 #9 双审全闭环 `10a10b4..ba8433f`)
+
+## 0. 严格质量回溯审计 #9 全闭环（`b31b4fd` + `ba8433f` · 双审 `VERDICT: APPROVE`）
+
+- **双审计全闭环**：针对用户抽查并要求的只读严格质量复审（覆盖规范回归、ReDoS/复杂度、打包体积超预算、扩展兼容四维），`Strict Retrospective Auditor`（`4478a01a`）首轮检出 5 项真实问题（`1 [P0]` + `4 [P1]`）、次轮与 `Pre-Commit Auditor`（`fd934308`）共同检出 2 项新增回归（`1 [P0]` Mod-3 水位线覆写、`1 [P1]` `>\t\t` 列位偏移）。全部 7 项问题已于 **`ba8433f`** 根除并获双审最终 **`VERDICT: APPROVE`**。
+- **核心改动摘要**：
+  1. **`[P0]` 消除 `noUrlEnd` & Mod-3 `O(n²)` 水位线覆写 (`src/Lexer.ts`)**：`open` 扩为 `Int32Array(40)`（`[0..13]` 计数、`[14..27]` 统一 `/[\s<]/` + 任意活跃闭合符裁剪缓存、`[28..33]` 分 `_` 桶 `urlBadEnd`、`[34..39]` 分 `_` 桶 `noEmailBefore`），合并更新与 `minU` 选择循环，引入 `delimMask` `O(1)` 预检并收紧 `URL_PREFIX_RE` / `mailto:` / `xmpp:`；所有对抗向量精确 `2.00×` 线性（`fnEmail` `5,981→31.7 ms` `189×`、`audit-3-www-plus` `2,884→25.1 ms` `115×`、`star-mailto-tilde` `1,469→18.9 ms` `78×`），缓存关闭纯优化不变式 `0 / 15,013` 差异；`benchmarks/lab/redos-inline-check.js` 扩至 **38 向量**（`37 LINEAR / 1 WATCH (3.48ms) / 0 SUPERLINEAR`, `12/12` 语义 PASS）。
+  2. **`[P1]` CommonMark Rule 9/10 `urlCloseMask` & pre-`@` 闭合符 (`src/Lexer.ts`)**：14 槽 `delimSlot`/`urlCloseMask` 与摊还 `O(1)` `opStack` 弹栈统一至 `processDelims` 与 `inlineTokens`，移除 pre-`@` 跳过与伪 fallback 重试；`0/17` 精确对齐 `mExt`、`0/120` 全 24 方法 no-op `return false` 差异，修复 Oracle `#394/#406`。
+  3. **`[P1]` CommonMark §2.2 引用块多列表项、双 Tab 与 HR (`src/helpers.ts`)**：`listLim = lm[0].length` + `fDepth` + `!other.hrRegex(4).test(content)` + `col < contentCol + listLim + 4` 保持 `>\t\t` 列位 + `depth !== fDepth` 重置；3,000 篇随机差分 vs `commonmark@0.31.2` **`750` 修复 / `0` 回归**；`test/specs/new/blockquote_tab_before_list.{md,html}` 新增 10 条 `renderExact: true` 用例；同步 15 篇经核实 fuzz Oracle 文档（`0/28` 仓内文档、`0/500` pedantic）。
+  4. **`[P1]` `mergePara` 扩展兼容 (`src/Lexer.ts`, `src/Tokenizer.ts`)**：绑定 `origGfmParagraph` / `stockLhRule` 与 `activeDefer[2]` built-in token 身份（`finally` 清零），自定义 `rules.block.{paragraph,lheading}` 与 `return false` 透传均与 `20e15f0` 逐字节一致。
+  5. **`[P1]` 零行为变更体积压缩 (`src/{Instance,Lexer,Parser,Renderer,Tokenizer,helpers,rules}.ts`)**：`b31b4fd`（`-58 B` gz6）+ `ba8433f` 压舱后严守 D20 `<= 27,500 B` 硬上限。
+- **三组强制指标（`HEAD = ba8433f`）**：
+  - **打包体积（`lib/marked.esm.js`）**：**`69,251 B` raw（`-2.6%` vs `20e15f0` `71,093 B`） / `27,489 B` gz6（距 `27,500 B` 上限余量 `11 B`） / `27,474 B` gz9**；`lib/marked.d.ts` **0 内部泄漏**（仅 3 处上游 `#private;`）。
+  - **1 MB 大文档**：7 轮交替 vs `b31b4fd` 零回退（`realistic 1.04×`、`list 1.06×`、`table 1.00×`、`inline 0.99×`）；交替 vs `20e15f0`：`realistic GFM 1.05×`、`prose 3.09× / 3.25×`、`list 1.06× / 1.25×`、`table CM 1.14×`、`inline 1.31× / 1.62×`；`recheck -- inline.gfm.url` SAFE。
+  - **小文档 & 冷启动（5 轮，vs `20e15f0`）**：冷启动 1 KB **`51.29 → 40.16 ms (0.78×)`**（快于 `commonmark.js` `64.71 ms` 与 `markdown-it` `92.11 ms`）· `chat-1kb` **`1.50× / 1.77×`** · `comment-5kb` **`1.71× / 1.24×`** · `readme-20kb` GFM **`2.04×`**（11 轮交替 CM vs `b31b4fd` **`1.01×`**）。
+  - **全量门禁**：`build` / `test:lint` / `test:types`（`tsc` + `attw`） / `test:specs`（100%，CM Emphasis 132/132，GFM Autolinks 14/14） / `test:unit`（277/277） / `test:umd` / `test:cjs` / `differential-oracle`（6/6） / `extensions-compat`（22/22） / `fuzz`（5/5） / `Strict Audit remediation` PASS / `redos-inline-check`（38 向量 0 SUPERLINEAR）。
+
+---
 
 ## 1. 深层嵌套防爆栈（递归改迭代）全闭环总结（`#111 af3c47a` / `#114 58a8357` → `38db235`）
 
