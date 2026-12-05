@@ -1,4 +1,23 @@
-# Hourly Brief — Marked Perf & Security Lab (严格质量回溯审计 #9 双审全闭环 `10a10b4..ba8433f`)
+# Hourly Brief — Marked Perf & Security Lab (Batch 4 压缩 `21f02bf` + V8 热点 Tokenize 提速 `796cfa0`)
+
+## 0A. V8 CPU 热点定位 → Batch 4 零闭包压缩（`21f02bf`）+ Tokenize 提速（`796cfa0`）
+
+- **动手前实测基线剖面（`5e79a50`，V8 `inspector` CPU Profiler + 真实 `for-of` 队列分阶段计时）**：
+  - `realistic-1mb`：`block 29%` · **`inlineTokens 60%`**（`iq=14,635`）· `render 11%`；V8 自耗时 `inlineTokens 22.1%` + `GC 10.5%` + `lex 5.0%`
+  - `stress-table-1mb`：`block 16%` · **`inlineTokens 62%`**（`iq=45,684`）· `render 22%`；V8 自耗时 `inlineTokens 25.3%` + **`GC 20.0%`** + `lex 7.7%`
+  - `stress-inline-1mb`：`block 4%` · **`inlineTokens 86%`**（`iq=2,440`）· `render 10%`；V8 自耗时 **`GC 25.2%`** + `inlineTokens 24.9%` + `lex 6.1%`
+  - `stress-list-1mb`：**`block 58%`** · `inlineTokens 33%`（`iq=12,792`）· `render 9%`（根因：`TBL_L2` 在 0 表文档误触 `4,264` 次 `tableHeader.exec`，`SETEXT_RE` 单行项空跑 `7,337` 次）
+  - `readme-20kb`：`block 38%` · **`inlineTokens 54%`**（`iq=318`）· `render 9%`；包体前三模块：`Tokenizer.ts 39.9% (27,362 B)`、`Lexer.ts 22.0% (15,078 B)`、`rules.ts 15.3% (10,517 B)`。
+- **两笔本地提交（`Pre-Commit Auditor` `fd934308` 逐笔 `VERDICT: APPROVE`，Oracle `0/2,028` 差异，38 向量 ReDoS `0 SUPERLINEAR`）**：
+  1. **`21f02bf`** — `refactor: compact countdown loops, optional chains, and helper bindings (-60 B gz6)`：
+     - **体积**：`69,251 → 69,098 B` raw（`-153 B`） / **`27,489 → 27,429 B` gz6（`-60 B`，余量 `71 B`）** / `27,414 B` gz9，`0` `.d.ts` 泄漏，`0` 正则改动。
+     - **小文档 & 1 MB（vs `20e15f0`）**：冷启动 1 KB `51.66 → 38.29 ms (0.74×)`、`chat-1kb 1.74×/1.79×`、`comment-5kb 3.67×/1.57×`、`readme-20kb 1.91×/2.71×`、`realistic-1mb 1.29×/1.25×`。
+  2. **`796cfa0`** — `perf: tighten table align lookahead, skip single-line setext scans, and remove inline fast-path allocations`（2 文件 `+13/-10` 行，`recheck`: `TBL_L2` / `FAST_TEXT_RE` / `FAST_TOK_RE` 全 safe，`0/65,536` BMP 差异）：
+     - **打包体积（Before `21f02bf` / `ba8433f` → After `796cfa0`）**：`69,098 → 69,158 B` raw（较 `ba8433f` **`-93 B`**） / **`27,429 → 27,458 B` gz6（`+29 B`；较 `ba8433f` 净减 `-31 B`，距 `27,500 B` 硬上限余量 `42 B`）** / `27,444 B` gz9；`lib/marked.d.ts` 0 泄漏。
+     - **大文档 1 MB（Before `21f02bf` → After `796cfa0`，7 轮交替，6/6 Hash PASS）**：`stress-list-1mb` **`185.4 → 143.8 ms (1.29×)`**、`stress-inline-1mb` **`217.9 → 194.4 ms (1.12×)`**、`stress-table-1mb` **`182.4 → 173.6 ms (1.05×)`**；分阶段 `realistic-1mb` **`block 38.38 → 34.34 ms (1.12×)` / `inline 75.64 → 71.02 ms (1.06×)` / `total 134.74 → 123.58 ms (1.09×)`**；vs `20e15f0`：`list-1mb 1.53×/1.45×`、`table-1mb GFM 1.19×`、`inline-1mb 1.38×/1.20×`、`prose-1mb 2.94×/1.92×`、`realistic-1mb CM 1.15×`；vs `38db235`：`realistic-1mb 1.23× (11.44 MB/s)`、`stress-blockquote-code-1mb 1.33×`。
+     - **小文档 & 冷启动（vs `20e15f0`）**：冷启动 1 KB **`57.96 → 42.26 ms (0.73×)`**（快于 `commonmark.js 69.95 ms` 与 `markdown-it 88.04 ms`）· `chat-1kb` **`1.52× / 1.48×`** · `comment-5kb` **`1.29× / 1.11×`** · 25 轮交替 `readme-20kb` **`1.01× GFM / 1.07× CM`**（CM 较 `21f02bf` `3038 → 2938 µs, 1.03×`）。
+
+---
 
 ## 0. 严格质量回溯审计 #9 全闭环（`b31b4fd` + `ba8433f` · 双审 `VERDICT: APPROVE`）
 

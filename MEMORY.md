@@ -1,9 +1,12 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-06 · 严格质量回溯审计 #9 `10a10b4..ba8433f` 双审全闭环 `VERDICT: APPROVE`）
+## 当前主线状态（2026-12-06 · Batch 4 压缩 `21f02bf` + V8 热点 Tokenize 提速 `796cfa0` 已落地）
 
-- **HEAD**: `ba8433f`（+ Audit #9 闭环文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
-- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `ba8433f`：**`69,251 B` raw** / **`27,489 B` gz6** / `27,474 B` gz9，余量 **`11 B`**，`lib/marked.d.ts` `0` 内部泄漏，仅 3 处上游 `#private;`）。
+- **HEAD**: `796cfa0`（+ 阶段文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
+- **硬体积上限（D20，`DECISIONS.md:27`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`**（当前 `796cfa0`：**`69,158 B` raw** / **`27,458 B` gz6** / `27,444 B` gz9，较 `ba8433f` 净减 **`-31 B` gz6**，余量 **`42 B`**，`lib/marked.d.ts` `0` 内部泄漏，仅 3 处上游 `#private;`）。
+- **最新两笔提交（`fd934308` 逐笔 `VERDICT: APPROVE`，Oracle `0/2,028` 差异，38 向量 ReDoS `0 SUPERLINEAR`）**:
+  - **`21f02bf`**: `refactor: compact countdown loops, optional chains, and helper bindings (-60 B gz6)`（零闭包零行为变更压缩 `src/{Tokenizer,helpers,Lexer,Parser}.ts`；`69,251 → 69,098 B` raw `-153 B` / `27,489 → 27,429 B` gz6 `-60 B` 余量 `71 B`；小文档 vs `20e15f0` 7/7 全胜：冷启动 `0.74×`、`chat-1kb 1.74×/1.79×`、`comment-5kb 3.67×/1.57×`、`readme-20kb 1.91×/2.71×`）。
+  - **`796cfa0`**: `perf: tighten table align lookahead, skip single-line setext scans, and remove inline fast-path allocations`（仅 2 文件 `+13/-10` 行：`TBL_L2` 收紧对齐行消除 `stress-list-1mb` 4,264 次误触表头、`hasLh` 单行 `\n` 跳过 50–76% `SETEXT_RE`、`INL_R_KEYS` + 非捕获 `FAST_TEXT_RE`（消除 `stress-table-1mb` 53,750 次 `m[1]`）+ 零分配 SIMD `FAST_TOK_RE`（0/65,536 BMP 差异）+ `useDelimStack` 跳过无效 `lastCodePoint`；3 条正则 `recheck: safe`；**体积** `69,098 → 69,158 B` raw / `27,429 → 27,458 B` gz6 `+29 B`（余量 `42 B`）；**1 MB 交替 vs `21f02bf`**：`stress-list-1mb 185.4→143.8 ms (1.29×)`、`stress-inline-1mb 217.9→194.4 ms (1.12×)`、`stress-table-1mb 182.4→173.6 ms (1.05×)`，分阶段 `realistic-1mb` `block 1.12× / inline 1.06× / total 1.09×`；**vs `20e15f0`**：`list-1mb 1.53×/1.45×`、`table-1mb GFM 1.19×`、`inline-1mb 1.38×/1.20×`、冷 1 KB `57.96→42.26 ms (0.73×)`、`chat-1kb 1.52×/1.48×`、`comment-5kb 1.29×/1.11×`、`readme-20kb` 交替 `1.01×/1.07×`）。
 - **严格质量回溯审计 #9 (`10a10b4..ba8433f`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，0 阻塞 / 0 回归)**:
   - **`b31b4fd`**: `refactor: compact url/delim guards, tokenizer helpers, and regex classes (-58 B gz6)`（`69,244 B` raw / `27,435 B` gz6 余量 `65 B`；0/4,000 HTML+AST 差异 vs `fca3193`）。
   - **`ba8433f`**: `fix(security): eliminate O(n^2) url-clip watermarks, close Rule 9/10 & blockquote-tab/mergePara regressions, and compact bundle`（关闭 `4478a01a` 严格严审 5 项实问题 + 首轮复审 2 项新回归）：
@@ -43,14 +46,11 @@
   - 保留 `blockPedantic.def` 的 `[^\]]+`（`pedantic docs-400-449` 依赖多行 def）、`Tokenizer.table` 的 `!tableRule.source`（`Lexer.test.js:339` mock）与 `Instance.ts` `pushValues` 索引循环（`marked.test.js:1403`）。
 - **递归防爆栈赛道已闭环（双审 `VERDICT: APPROVE`）**:
   - `fd934308` 逐笔 `APPROVE` `461cb03..38db235`；`4478a01a` 对全区间 `0efbcd3..38db235` 给出最终 `VERDICT: APPROVE`。
-- **下一步候选方向（当前 `ba8433f` `gz6 = 27,489 B` 余量 `11 B`，Audit #9 已双审闭环）**:
-  1. **零语义结构体积回收 Batch 4（目标 `-40..-80 B` gz6）**：派 `b51c8b09` 勘察下一批零 API/零 Oracle/零热路径损耗回收点，将 `gz6` 余量从 `11 B` 拉回 `50–90 B`。
-  2. **用户最能感受到的下一项规格/性能收益**：
-     - **Rank #3** — 引用块内未闭合围栏代码块尾空行（`> ```\n>` → `<code>\n</code>`，`src/Tokenizer.ts:502-508`，约 `+15..20 B` gz6，同步 Oracle `doc#110`）；
-     - **高感知解析加速**（如 1 MB / 小文档热点微优化，不增 gz6 或净减 gz6）；
-     - **Rank #2b** — 失败表头后 `===` Setext 下划线（`a | b\n--- | --- | ---\n===`，约 `+50 B` gz6）。
+- **下一步候选方向（当前 `796cfa0` `gz6 = 27,458 B` 余量 `42 B`，下一步若再动 `src/` 建议合入下一轮严格回溯审计 #10）**:
+  1. **深挖 `inlineTokens` / `GC` 剩余最大头（实测 `inlineTokens` 仍占 `realistic 60%` / `table 62%` / `inline 86%`）**：优先评估零/低字节方案（如 `inlineTokens` 减少 `src.slice` / 合并热路径分配、或 `Tokenizer.table` 细胞内联管线），严格实测 before/after 耗时与 `gz6` 才动手。
+  2. **Rank #3 — 引用块内未闭合围栏代码块尾空行**（`> ```\n>` → `<code>\n</code>`，`src/Tokenizer.ts:498-500`，实测 `+18 B` gz6，可直接装进现有 `42 B` 余量，同步 Oracle `doc#110`）。
   3. **`#4050`（CommonMark §2.2 列表内代码块保留 `\t`）**：`Option E2-slim`（43/43 非启发式）需 `+266 B` gz6，待用户决定是否放宽 D20 至 `27,750 B`。
-  4. **上游高价值独立 PR 拆分清单与 Demo 链接就绪文档**。
+  4. **严格回溯审计 #10（`ba8433f..HEAD`）** + 上游高价值独立 PR 拆分清单与 Demo 链接就绪文档。
 - **活跃长会话角色（复用勿重开）**:
   - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382`..`ba8433f`，全 `APPROVE`）。
   - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 Audit #4/#5/#6/#7/#8/#9 最终 `VERDICT: APPROVE`）。
