@@ -182,21 +182,21 @@ export function expandTabs(line: string, indent = 0) {
  * the item's columns and the fences inside it are not tracked here.
  */
 export function expandBlockquoteTabs(lines: string[]) {
-  let fence: string | undefined, fDepth = 0, inList = false;
+  let fence: string | undefined, fDepth = 0, listLim = 0;
   return lines.map((line) => {
-    if (inList) return line;
     let i = 0, col = 0, depth = 0, contentCol = 0, prefix = '', indent = '', kIndent = '';
     while (depth < (fence ? fDepth : Infinity)) {
       let j = i, mc = col;
       while (line[j] === ' ' || line[j] === '\t') mc += line[j++] === '\t' ? 4 - (mc % 4) : 1;
-      if (line[j] !== '>' || mc - contentCol > 3) break;
+      if (line[j] !== '>' || mc - contentCol > 3 || (listLim && depth === fDepth && mc - contentCol >= listLim)) break;
       prefix += ' '.repeat(mc - col) + '>';
       depth++;
       col = mc + 1;
       contentCol = line[i = j + 1] === ' ' || line[i] === '\t' ? col + 1 : col;
     }
+    if (depth !== fDepth) listLim = 0;
     if (depth) {
-      while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + 4) {
+      while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + listLim + 4) {
         const ch = line[i++], n = ch === '\t' ? 4 - (col % 4) : 1, sp = ' '.repeat(n);
         indent += sp;
         kIndent += col < contentCol && n > 1 ? sp : ch;
@@ -210,7 +210,13 @@ export function expandBlockquoteTabs(lines: string[]) {
       return prefix + (fence ? kIndent : indent) + rest;
     }
     fence = undefined;
-    if (!(inList = other.blockquoteListItemStart.test(content)) && (fence = other.blockquoteFenceOpen.exec(content)?.[1])) fDepth = depth;
+    if (listLim && rest && col - contentCol < listLim) listLim = 0;
+    if (!listLim) {
+      const lm = !other.hrRegex(4).test(content) && other.blockquoteListItemStart.exec(content);
+      if (lm) listLim = lm[0].length;
+      else fence = other.blockquoteFenceOpen.exec(content)?.[1];
+      fDepth = depth;
+    }
     return prefix + indent + rest;
   }).join('\n');
 }
@@ -242,8 +248,8 @@ export type BacktickState = [Map<number, number> | null, number];
 export function findClosingBackticks(src: string, openPos: number, state: BacktickState): number {
   let openEnd = openPos + 1;
   while (src.charCodeAt(openEnd) === 96) openEnd++;
-  const openLen = openEnd - openPos, cached = state[0];
-  if (!cached || openPos < state[1] || (cached.get(openLen) ?? 0) > openPos) {
+  const openLen = openEnd - openPos, [cached, builtFrom] = state;
+  if (!cached || openPos < builtFrom || (cached.get(openLen) ?? 0) > openPos) {
     let map: Map<number, number> | null = null, scan = openEnd, tick: number;
     while ((tick = src.indexOf('`', scan)) !== -1) {
       let end = tick + 1;
@@ -317,7 +323,7 @@ export function scanLinkSpans(
       i++;
     } else if (skipLinkTail && c === 91) {
       depth++;
-    } else if (skipLinkTail && c === 93 && depth > 0) {
+    } else if (skipLinkTail && c === 93 && depth) {
       depth--;
       if (src.charCodeAt(i + 1) === 40 && (lastParen === -2 ? (lastParen = src.lastIndexOf(')')) : lastParen) > i + 1) {
         const lt = skipHtml
@@ -330,8 +336,8 @@ export function scanLinkSpans(
       const isTick = c === 96;
       let start = i;
       const end = isTick
-        ? (stockCode ? findClosingBackticks(src, i, bt ??= [null, 0]) : (ri.code.exec(src.slice(i))?.[0].length ?? 0) + i)
-        : matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]) + i;
+        ? (stockCode ? findClosingBackticks(src, i, bt ??= [null, 0]) : i + (ri.code.exec(src.slice(i))?.[0].length ?? 0))
+        : i + matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]);
       if (end <= i) {
         if (isTick) while (src.charCodeAt(i + 1) === 96) i++;
         continue;

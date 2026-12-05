@@ -86,10 +86,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     const values: MaybePromise[] = [];
     const custom = this.walkTokens !== origWalkTokens;
     const stack: [Token[] | TokensList, number][] = [[tokens, 0]];
-    const walk = (ts: Token[] | TokensList) => {
-      if (custom) pushValues(values, this.walkTokens(ts, callback));
-      else stack.push([ts, 0]);
-    };
+    const walk = (ts: Token[] | TokensList) => custom ? pushValues(values, this.walkTokens(ts, callback)) : stack.push([ts, 0]);
     while (stack.length) {
       const top = stack.at(-1)!;
       if (top[1] >= top[0].length) {

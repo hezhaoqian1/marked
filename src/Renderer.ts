@@ -166,9 +166,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   text(token: Tokens.Text | Tokens.Escape): RendererOutput {
-    const textToken = token as Tokens.Text;
-    return textToken.tokens
-      ? this.parser.parseInline(textToken.tokens) as unknown as RendererOutput
-      : (textToken.escaped ? textToken.text as RendererOutput : escapeHtmlEntities(textToken.text) as RendererOutput);
+    const { tokens, text, escaped } = token as Tokens.Text;
+    return (tokens ? this.parser.parseInline(tokens) : escaped ? text : escapeHtmlEntities(text)) as RendererOutput;
   }
 }

@@ -4,9 +4,8 @@ const listItemRegexCache = new Map<string, RegExp>();
 function cachedIndentRegex(pat: string) {
   const cache: RegExp[] = [];
   return (indent: number) => {
-    const i = Math.max(0, Math.min(3, indent - 1));
-    cache[i] ??= new RegExp('^ {0,' + i + '}' + pat);
-    return cache[i];
+    indent = Math.max(0, Math.min(3, indent - 1));
+    return (cache[indent] ??= new RegExp('^ {0,' + indent + '}' + pat));
   };
 }
 

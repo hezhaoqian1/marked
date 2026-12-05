@@ -5318,3 +5318,131 @@ describe('GFM §4.10/§4.3: failed table followed by setext heading merges into 
     assert.ok(dt < 120, `rejected-table setext adversarial took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
   });
 });
+
+describe('Strict Audit remediation: noUrlEnd O(n), Rule 9/10 opStack, blockquote tabbed lists/HR, and mergePara extension compat', () => {
+  it('closes all 5 audit findings across spec parity, extension pass-through, and linear O(n) scaling', () => {
+    const gfm = new Marked({ gfm: true });
+    const cm = new Marked({ gfm: false });
+    const mExt = new Marked({
+      gfm: true,
+      extensions: [{ name: 'noop', level: 'inline', tokenizer() { return undefined; } }],
+    });
+
+    // Finding #2: Rule 9/10 urlCloseMask + opStack interior-delim popping + pre-@ closing '_'
+    const f2Cases = [
+      ['rule9-f2-both2-dot', '-__.a@b.c_', '<p>-__.a@b.c_</p>\n'],
+      ['rule9-f2-both1-plus', '._+foo@ok.com__', '<p>._+foo@ok.com__</p>\n'],
+      ['rule9-f2-both1-a-plus', 'a+_+foo@ok.com__', '<p>a+_+foo@ok.com__</p>\n'],
+      ['rule9-f2-both1-dash', 'a-_.a@b.c__', '<p>a-_.a@b.c__</p>\n'],
+      ['rule9-f2-both2-plus', 'a+__+foo@ok.com_', '<p>a+__+foo@ok.com_</p>\n'],
+      ['rule9-nested-em-email', 'a.__._a@b.c_', '<p>a.__.<em><a href="mailto:a@b.c">a@b.c</a></em></p>\n'],
+      ['rule9-nested-em-foo', 'a+__._foo@ok.com_', '<p>a+__.<em><a href="mailto:foo@ok.com">foo@ok.com</a></em></p>\n'],
+      ['rule9-nested-em-strong', '-_+_foo@ok.com__', '<p>-_+<em><a href="mailto:foo@ok.com">foo@ok.com</a></em>_</p>\n'],
+      ['consumed-closer-stack', '____~a~_.foo@ok.com__.foo@ok.com', '<p>_<strong><em><del>a</del></em><a href="mailto:.foo@ok.com">.foo@ok.com</a></strong><a href="mailto:.foo@ok.com">.foo@ok.com</a></p>\n'],
+      ['pre-at-plus-em', '+_a_@b.c_', '<p>+<em>a</em>@b.c_</p>\n'],
+      ['pre-at-dot-em', '._a_@b.c_', '<p>.<em>a</em>@b.c_</p>\n'],
+      ['pre-at-word-dot-em', 'a._b_@c.d_', '<p>a.<em>b</em>@c.d_</p>\n'],
+      ['pre-at-plus-strong', '+__a__@b.c_', '<p>+<strong>a</strong>@b.c_</p>\n'],
+      ['pre-at-dot-strong4', '.__a____@b.c_', '<p>.<strong>a</strong>__@b.c_</p>\n'],
+      ['pre-at-bare-em', '_a_@b.c', '<p><em>a</em>@b.c</p>\n'],
+      ['pre-at-bare-strong4', '__a____@b.c_', '<p><strong>a</strong>__@b.c_</p>\n'],
+      ['post-at-em-domain', '_a@b_.c.d', '<p><em>a@b</em>.c.d</p>\n'],
+      ['post-at-em-domain-tail', '_a@b_.c.d_', '<p><em>a@b</em>.c.d_</p>\n'],
+      ['post-at-strong-domain', '__a@b_.c.d__', '<p><em><em>a@b</em>.c.d</em>_</p>\n'],
+      ['post-at-double-at', '_a@b_@c.d', '<p><em>a@b</em>@c.d</p>\n'],
+      ['orphaned-inner-delim', '**~~-www.ok.com+*~**www.www.ok.com**www.ok.com*foo', '<p><strong>~~-www.ok.com+*~</strong><a href="http://www.www.ok.com**www.ok.com*foo">www.www.ok.com**www.ok.com*foo</a></p>\n'],
+      ['new-u-bit-resets-urlBadEndU-pure', 'www.a.__www.b_._www.ok.com_.c_d', '<p>www.a._<em><a href="http://www.b">www.b</a></em>.<em><a href="http://www.ok.com">www.ok.com</a></em>.c_d</p>\n'],
+      ['new-u-bit-resets-urlBadEndU-both2', 'www.a.__.www.b_c._www.ok.com_.c_d', '<p>www.a.__.www.b_c.<em><a href="http://www.ok.com">www.ok.com</a></em>.c_d</p>\n'],
+      ['interleaved-star-tilde-urls', '*~http://a*http://b~', '<p><em>~<a href="http://a">http://a</a></em><a href="http://b">http://b</a>~</p>\n'],
+      ['interleaved-star-tilde-urls-tail', '*~http://a*http://b~x', '<p><em>~<a href="http://a">http://a</a></em><a href="http://b~x">http://b~x</a></p>\n'],
+      ['interleaved-tilde-star-urls', '~*http://a*http://b~', '<p><del><em><a href="http://a">http://a</a></em><a href="http://b">http://b</a></del></p>\n'],
+      ['mailto-after-dot', 'foo.mailto:a@b.c', '<p>foo.<a href="mailto:a@b.c">mailto:a@b.c</a></p>\n'],
+      ['mailto-inside-em', '_mailto:a@b.c_', '<p><em><a href="mailto:a@b.c">mailto:a@b.c</a></em></p>\n'],
+      ['mailto-upper-ignored', 'MAILTO:a@b.c', '<p>MAILTO:<a href="mailto:a@b.c">a@b.c</a></p>\n'],
+    ];
+    for (const [name, md, want] of f2Cases) {
+      assert.strictEqual(gfm.parse(md), want, `${name} (stock gfm)`);
+      assert.strictEqual(mExt.parse(md), want, `${name} (mExt parity)`);
+    }
+
+    // All 11 inline no-op return-false tokenizer overrides must match stock gfm on Finding #2 repros
+    for (const key of ['escape', 'tag', 'link', 'reflink', 'emStrong', 'codespan', 'br', 'del', 'autolink', 'url', 'inlineText']) {
+      const mNoop = new Marked({ gfm: true, tokenizer: { [key]() { return false; } } });
+      for (const md of ['-__.a@b.c_', 'a.__._a@b.c_', '+_a_@b.c_', '+__a__@b.c_']) {
+        assert.strictEqual(mNoop.parse(md), gfm.parse(md), `inline no-op ${key} parity on ${md}`);
+      }
+    }
+
+    // Finding #4: Multi-item tabbed blockquote lists, ordered lists, tabbed HR, and post-list outer fence
+    const f4Cases = [
+      ['bq-tab-ul-siblings', '> \t* a\n> \t* b', '<blockquote>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n</blockquote>\n'],
+      ['bq-2sp-tab-ul-siblings', '>  \t* a\n>  \t* b', '<blockquote>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n</blockquote>\n'],
+      ['bq-tab-dash-siblings', '> \t- a\n> \t- b', '<blockquote>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n</blockquote>\n'],
+      ['bq-tab-loose-siblings', '> \t* a\n>\n> \t* b', '<blockquote>\n<ul>\n<li><p>a</p>\n</li>\n<li><p>b</p>\n</li>\n</ul>\n</blockquote>\n'],
+      ['bq-tab-ol-siblings', '> \t1. a\n> \t2. b', '<blockquote>\n<ol>\n<li>a</li>\n<li>b</li>\n</ol>\n</blockquote>\n'],
+      ['bq-tab-hr-then-heading', '> \t- - -\n> \t# heading', '<blockquote>\n<hr>\n<h1>heading</h1>\n</blockquote>\n'],
+      ['bq-tab-hr-then-para', '> \t- - -\n> \tfoo', '<blockquote>\n<hr>\n<p>  foo</p>\n</blockquote>\n'],
+      ['bq-tab-list-then-fence', '> \t- a\n> ```\n> \t1. a\n> \t\tcode', '<blockquote>\n<ul>\n<li>a</li>\n</ul>\n<pre><code>\t1. a\n\t\tcode\n</code></pre>\n</blockquote>\n'],
+      ['bq-list-fence-literal-gt', '> - ```\n>\t>\tfoo\n>   ```', '<blockquote>\n<ul>\n<li><pre><code>&gt;\tfoo\n</code></pre>\n</li>\n</ul>\n</blockquote>\n'],
+      ['bq-list-dbltab-hr', '>- \n>\t\t- - -', '<blockquote>\n<ul>\n<li><pre><code>- - -\n</code></pre>\n</li>\n</ul>\n</blockquote>\n'],
+      ['bq-list-dbltab-atx', '> * a\n>\t\t# h', '<blockquote>\n<ul>\n<li>a\n# h</li>\n</ul>\n</blockquote>\n'],
+      ['bq-list-dbltab-code', '> * a\n>\t\tcode', '<blockquote>\n<ul>\n<li>a\ncode</li>\n</ul>\n</blockquote>\n'],
+      ['bq-list-dbltab-ol', '> * # h\n>\t\t1. ', '<blockquote>\n<ul>\n<li><h1>h</h1>\n<pre><code>1. \n</code></pre>\n</li>\n</ul>\n</blockquote>\n'],
+      ['bq-list-tab-space-tab', '>* a\n>\t   \tcode', '<blockquote>\n<ul>\n<li>a\ncode</li>\n</ul>\n</blockquote>\n'],
+      ['bq-list-5col-dbltab', '>\t - \n>\t\t  \tcode', '<blockquote>\n<ul>\n<li><pre><code> code\n</code></pre>\n</li>\n</ul>\n</blockquote>\n'],
+    ];
+    for (const [name, md, want] of f4Cases) {
+      assert.strictEqual(gfm.parse(md), want, `${name} (gfm)`);
+      assert.strictEqual(cm.parse(md), want, `${name} (cm)`);
+    }
+
+    // Finding #5: Extension compatibility for custom rules.block.paragraph/lheading and pass-through return false
+    const customRulesLex = new Lexer({ gfm: true });
+    customRulesLex.tokenizer.rules.block.paragraph = /^([^\n]+)(?:\n|$)/;
+    customRulesLex.tokenizer.rules.block.lheading = /^([^\n]+)\n(===+)(?:\n|$)/;
+    assert.deepStrictEqual(
+      customRulesLex.lex('a\nb\n===').map(t => [t.type, t.text]),
+      [['paragraph', 'a'], ['heading', 'b']],
+      'Finding #5a: custom rules.block.paragraph + lheading are not merged',
+    );
+    const mLhFalse = new Marked({ gfm: true, tokenizer: { lheading() { return false; } } });
+    const mPaFalse = new Marked({ gfm: true, tokenizer: { paragraph() { return false; } } });
+    const mBothFalse = new Marked({ gfm: true, tokenizer: { lheading() { return false; }, paragraph() { return false; } } });
+    for (const md of ['a | b\n--- | --- | ---\nc\n---', 'p\na | b\n--- | --- | ---\n---', 'a | b\n--- | --- | ---\nc']) {
+      const want = gfm.parse(md);
+      assert.strictEqual(mLhFalse.parse(md), want, `Finding #5b lheading return false: ${md}`);
+      assert.strictEqual(mPaFalse.parse(md), want, `Finding #5b paragraph return false: ${md}`);
+      assert.strictEqual(mBothFalse.parse(md), want, `Finding #5b both return false: ${md}`);
+    }
+
+    // Finding #1 [P0]: O(n) scaling across noUrlEnd cache clobbering & opStack adversarial vectors (ratio-checked)
+    for (const [name, gen] of [
+      ['star-mailto-tilde', n => '*' + 'mailto:a~mailto:a~'.repeat(n)],
+      ['star-mailto-tilde-at', n => '*' + 'mailto:a~mailto:a~'.repeat(n) + '@!'],
+      ['und-mailto-star', n => '_' + 'mailto:a*mailto:a*'.repeat(n)],
+      ['star-xmpp-tilde', n => '*' + 'xmpp:a~xmpp:a~'.repeat(n)],
+      ['star-http-und-tilde', n => '*' + 'http://_~http://_~'.repeat(n)],
+      ['star-http-a-und-tilde', n => '*' + 'http://a_~http://a_~'.repeat(n)],
+      ['und-http-a-und-star', n => '_' + 'http://a_*http://a_*'.repeat(n)],
+      ['star-www-ab-plus-tilde', n => '*' + 'www.a_b+~www.a_b~+'.repeat(n)],
+      ['nested-long-tilde', n => '*http://a_~' + 'http://a_'.repeat(n) + '~'],
+      ['buried-opstack-rule9', n => '(_' + '(__'.repeat(n) + 'foo@ok.com_'],
+      ['pre-at-und-repeat', n => '_a_'.repeat(n) + '@!'],
+      ['mod3-u-dot2', n => '_' + '.__.a_b.__.a_b'.repeat(n) + '@!'],
+      ['mod3-uu-dot1', n => '__' + '._.a_b._.a_b'.repeat(n) + '@!'],
+      ['mod3-www-plus', n => '_' + '.__.www.a_b+.__.www.a_b+'.repeat(n) + '@!'],
+      ['mod3-www-noat', n => '_' + '.__._www.a_b.__._www.a_b'.repeat(n)],
+      ['mod3-fnwww', n => '._.' + '.__a.__._www.c_d'.repeat(n)],
+      ['mod3-fnemail', n => '._.' + '.__a.__._a'.repeat(n) + '@!'],
+    ]) {
+      gfm.parse(gen(50));
+      const t10 = performance.now();
+      gfm.parse(gen(1000));
+      const dt1 = performance.now() - t10;
+      const t20 = performance.now();
+      gfm.parse(gen(2000));
+      const dt2 = performance.now() - t20;
+      assert.ok(dt2 < 250 && (dt2 < 30 || dt2 / Math.max(dt1, 1) < 3.2), `${name} non-linear: N=1k ${dt1.toFixed(1)}ms -> N=2k ${dt2.toFixed(1)}ms`);
+    }
+  });
+});

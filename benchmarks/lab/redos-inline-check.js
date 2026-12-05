@@ -9,6 +9,10 @@ const REPO_ROOT = resolve(__dirname, '../..');
 const DEFAULT_TARGET = resolve(REPO_ROOT, 'lib/marked.esm.js');
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
+const GFM_INLINE_EXT = {
+  ...DEFAULT_GFM,
+  extensions: [{ name: 'noop', level: 'inline', tokenizer() { return undefined; } }],
+};
 const GFM_BREAKS = { gfm: true, breaks: true, pedantic: false };
 const PEDANTIC = { gfm: false, breaks: false, pedantic: true };
 
@@ -34,6 +38,104 @@ export const CHECK_VECTORS = [
     options: DEFAULT_GFM,
     sizes: [1000, 2000],
     build: (n) => 'a_'.repeat(n) + '@',
+  },
+  {
+    id: 'p0-4-www-und',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => 'www._'.repeat(n) + 'a_b',
+  },
+  {
+    id: 'p0-4-www-ab-plus-und',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => 'www.a_b+_'.repeat(n) + 'a@!',
+  },
+  {
+    id: 'p0-4-clipped-em-www-ab-plus',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '_www.a_b_+_'.repeat(n) + '@!',
+  },
+  {
+    id: 'p0-4-inline-ext-urlbadend',
+    group: 'P0-4',
+    options: GFM_INLINE_EXT,
+    sizes: [1000, 2000],
+    build: (n) => 'www.a_b._a_._'.repeat(n),
+  },
+  {
+    id: 'p0-4-nourlend-mailto-tilde',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '*' + 'mailto:a~mailto:a~'.repeat(n) + '@!',
+  },
+  {
+    id: 'p0-4-nourlend-http-tilde',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '*' + 'http://a_~http://a_~'.repeat(n),
+  },
+  {
+    id: 'p0-4-delim-opstack-rule9',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '(_' + '(__'.repeat(n) + 'foo@ok.com_',
+  },
+  {
+    id: 'p0-4-pre-at-und',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '_a_'.repeat(n) + '@!',
+  },
+  {
+    id: 'p0-4-mod3-u-dot2',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '_' + '.__.a_b.__.a_b'.repeat(n) + '@!',
+  },
+  {
+    id: 'p0-4-mod3-uu-dot1',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '__' + '._.a_b._.a_b'.repeat(n) + '@!',
+  },
+  {
+    id: 'p0-4-mod3-www-plus',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '_' + '.__.www.a_b+.__.www.a_b+'.repeat(n) + '@!',
+  },
+  {
+    id: 'p0-4-mod3-www-noat',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '_' + '.__._www.a_b.__._www.a_b'.repeat(n),
+  },
+  {
+    id: 'p0-4-mod3-fnwww',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '._.' + '.__a.__._www.c_d'.repeat(n),
+  },
+  {
+    id: 'p0-4-mod3-fnemail',
+    group: 'P0-4',
+    options: DEFAULT_GFM,
+    sizes: [1000, 2000],
+    build: (n) => '._.' + '.__a.__._a'.repeat(n) + '@!',
   },
 
   // P0-5: emStrong / del closer-bypass O(n^2)

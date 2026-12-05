@@ -80,15 +80,12 @@ function parseTokens<P, R>(
         }
         out += (renderer[type as keyof _TextRenderer] as (t: MarkedToken) => R)(token);
       } else {
-        const errMsg = 'Token with "' + type + '" type was not found.';
-        if (parser.options.silent) {
-          console.error(errMsg);
-          if (frameStart < 0) return '' as P;
-          out = out.slice(0, frameStart);
-          idx = cur.length;
-        } else {
-          throw new Error(errMsg);
-        }
+        const errMsg = `Token with "${type}" type was not found.`;
+        if (!parser.options.silent) throw new Error(errMsg);
+        console.error(errMsg);
+        if (frameStart < 0) return '' as P;
+        out = out.slice(0, frameStart);
+        idx = cur.length;
       }
     }
 
@@ -97,9 +94,8 @@ function parseTokens<P, R>(
     if (typeof next === 'string') {
       out += next;
     } else {
-      cur = next[0];
-      idx = next[1];
-      frameStart = next[2] < -1 ? out.length : next[2];
+      [cur, idx, frameStart] = next;
+      if (frameStart < -1) frameStart = out.length;
     }
   }
 

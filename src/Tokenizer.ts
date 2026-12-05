@@ -46,7 +46,7 @@ const TBL_L2 = / {0,3}[|:-]/y;
 export const defLinks = new WeakSet<object>();
 export const trimInline = new WeakSet<Token[]>();
 export type BlockFrame = [string, Token[], boolean | Token, boolean, boolean, string?, number?, number?, number?, number?, (Record<string, number> | null)?] | ((fs: BlockFrame[]) => void);
-export const activeDefer: [object | null, BlockFrame[] | null] = [null, null];
+export const activeDefer: [object | null, BlockFrame[] | null, Token | undefined] = [null, null, undefined];
 export const activeInlineDefer: [object | null, [string, Token[]] | null] = [null, null];
 type DelimCacheEntry = [string, Map<RegExp, [number[], Int32Array[], RegExp | null]>];
 export const delimCache = new WeakMap<object, DelimCacheEntry | undefined>();
@@ -154,13 +154,12 @@ function oddTrailingBs(s: string): boolean {
  */
 function backpedalUrl(url: string): string {
   let end = url.length, diff: number | undefined;
-  while (end > 0) {
+  while (end) {
     const ch = url[end - 1];
     if ('!"\'*,.:?_~'.includes(ch)) end--;
     else if (ch === ')') {
       diff ??= url.slice(0, end).split(')').length - url.slice(0, end).split('(').length;
-      if (diff <= 0) break;
-      diff--;
+      if (diff-- <= 0) break;
       end--;
     } else if (ch === ';') {
       let i = end - 2;
@@ -326,7 +325,7 @@ function nextQuoteEnd(line: string, pos: number): number {
  * O(1) zero-allocation fast path when `line` does not start with a quote marker.
  */
 function stripQuoteMarkers(line: string, depth: number, rules: Rules, offs?: number[][], idx?: number): string {
-  if (depth <= 0) return line;
+  if (!depth) return line;
   if (rules.other.blockquoteSetextReplace2 !== origBlockquoteSetextReplace2) {
     let result = line, next;
     while (depth-- > 0 && (next = result.replace(rules.other.blockquoteSetextReplace2, '')) !== result) result = next;
@@ -365,11 +364,11 @@ function interruptsBlockquoteParagraph(line: string, rules: Rules, hasNewline = 
   if (isBlankLine(line, rules)) return hasNewline || !line;
   let pos = 0;
   while (pos < 4 && line.charCodeAt(pos) === 32) pos++;
-  if (pos > 3 || line.charCodeAt(pos) === 9) {
-    return minIndent < Infinity && expandLeadingTabs(line, rules).search(rules.other.nonSpaceChar) >= minIndent;
+  const ro = rules.other, c = line.charCodeAt(pos);
+  if (pos > 3 || c === 9) {
+    return minIndent < Infinity && expandLeadingTabs(line, rules).search(ro.nonSpaceChar) >= minIndent;
   }
   if (pos >= minIndent) return true;
-  const ro = rules.other, c = line.charCodeAt(pos);
   return c === 35
     ? ro.headingBeginRegex(4).test(line)
     : c === 60
@@ -490,10 +489,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   fences(src: string): Tokens.Code | undefined {
-    const cap = this.rules.block.fences.exec(src);
+    const r = this.rules, cap = r.block.fences.exec(src);
     if (cap) {
-      const raw = cap[0];
-      let text = indentCodeCompensation(raw, cap[3] || '', this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+      const raw = cap[0], st = this.lexer.state;
+      let text = indentCodeCompensation(raw, cap[3] || '', r, st.top && !st.inBlockquote);
       // The fence pattern consumes the final content newline outside the capture.
       // Keep it when the captured content ends in a blank line.
       if (cap[3] !== undefined && (!text || text.endsWith('\n'))) {
@@ -503,7 +502,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return {
         type: 'code',
         raw,
-        lang: cap[2] ? decodeNumericCharacterReferences(cap[2].trim(), this.rules.inline.anyPunctuation) : cap[2],
+        lang: cap[2] ? decodeNumericCharacterReferences(cap[2].trim(), r.inline.anyPunctuation) : cap[2],
         text,
       };
     }
@@ -778,17 +777,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       const offs: number[][] = [];
       let childTd = curBq ? '\n' + joinStrippedLines(lines, idx, nextIdx, d, r, offs) : '';
       for (let k = chain.length - 1; k >= 0; k--) {
-        const e = chain[k], cr = joinStrippedLines(lines, idx, nextIdx, e[1], r, offs);
-        if (e[0].type === 'list') {
-          appendListRaw(e[0], e[2] as Tokens.ListItem, cr, cr, e[3] as number);
+        const [node, dep, v2, v3] = chain[k], cr = joinStrippedLines(lines, idx, nextIdx, dep, r, offs);
+        if (node.type === 'list') {
+          appendListRaw(node, v2 as Tokens.ListItem, cr, cr, v3 as number);
         } else {
-          const bq = e[0];
-          childTd = appendBq(bq, cr, e[2] ? childTd : cr, e[2] as boolean);
-          if (e[3] && (nextIdx < lines.length || pull?.(nextIdx))
-            && ro.blockquoteStart.test(stripQuoteMarkers(lines[nextIdx], e[1], r, offs, nextIdx))) {
+          childTd = appendBq(node, cr, v2 ? childTd : cr, v2 as boolean);
+          if (v3 && (nextIdx < lines.length || pull?.(nextIdx))
+            && ro.blockquoteStart.test(stripQuoteMarkers(lines[nextIdx], dep, r, offs, nextIdx))) {
             const beforeNext = nextIdx;
-            nextIdx = this.#continueBlockquote(bq, lines, nextIdx, e[1], true, pull);
-            if (nextIdx > beforeNext) childTd += '\n' + joinStrippedLines(lines, beforeNext, nextIdx, e[1], r, offs);
+            nextIdx = this.#continueBlockquote(node, lines, nextIdx, dep, true, pull);
+            if (nextIdx > beforeNext) childTd += '\n' + joinStrippedLines(lines, beforeNext, nextIdx, dep, r, offs);
           }
         }
       }
@@ -1276,12 +1274,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   html(src: string): Tokens.HTML | undefined {
-    const cap = this.rules.block.html.exec(src);
+    const r = this.rules, cap = r.block.html.exec(src);
     if (cap) {
       // an html block of type 7 cannot interrupt a paragraph, so a lazy
       // continuation line that starts one continues the paragraph instead
       const lt = this.lexer.state.lastToken;
-      if ((isTextToken(lt) || (!this.options.pedantic && lt?.type === 'def')) && !this.rules.other.htmlBeginRegex(4).test(src)) {
+      if ((isTextToken(lt) || (!this.options.pedantic && lt?.type === 'def')) && !r.other.htmlBeginRegex(4).test(src)) {
         return;
       }
 
@@ -1373,13 +1371,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.block.lheading.exec(src);
     if (cap) {
       const text = cap[1].trim();
-      return {
+      return (activeDefer[2] = {
         type: 'heading',
         raw: rtrim(cap[0], '\n'),
         depth: cap[2][0] === '=' ? 1 : 2,
         text,
         tokens: this.lexer.inline(text),
-      };
+      });
     }
   }
 
@@ -1387,12 +1385,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.block.paragraph.exec(src);
     if (cap) {
       const text = cap[1].endsWith('\n') ? cap[1].slice(0, -1) : cap[1];
-      return {
+      return (activeDefer[2] = {
         type: 'paragraph',
         raw: cap[0],
         text,
         tokens: this.lexer.inline(text),
-      };
+      });
     }
   }
 
@@ -1718,15 +1716,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   inlineText(src: string): Tokens.Text | undefined {
     const cap = this.rules.inline.text.exec(src);
     if (cap) {
-      const escaped = this.lexer.state.inRawBlock;
-      return {
-        type: 'text',
-        raw: cap[0],
-        // raw HTML keeps whatever it was written with, everywhere else a numeric
-        // character reference stands for the character itself
-        text: escaped ? cap[0] : decodeNumericCharacterReferences(cap[0]),
-        escaped,
-      };
+      const escaped = this.lexer.state.inRawBlock, raw = cap[0];
+      return { type: 'text', raw, text: escaped ? raw : decodeNumericCharacterReferences(raw), escaped };
     }
   }
 }
