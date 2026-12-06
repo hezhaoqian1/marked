@@ -27,7 +27,7 @@ function parseTokens<P, R>(
   const stockR = stockP && renderer === pr;
   const stockT = isIn && stockP && (renderer as _TextRenderer<R>).parser === parser;
   let out = '', idx = 0, frameStart = -1;
-  let stack: ([Token[], number, number] | string)[] | undefined;
+  let stack: (Token[] | number | string)[] | undefined;
 
   for (;;) {
     while (idx < tokens.length) {
@@ -49,16 +49,16 @@ function parseTokens<P, R>(
           const tag = (token as Tokens.List).ordered ? 'ol' : 'ul';
           out += `<${tag}${(token as Tokens.List).ordered && (token as Tokens.List).start !== 1 ? ` start="${(token as Tokens.List).start}"` : ''}>\n`;
           stack ??= [];
-          if (idx < tokens.length) stack.push([tokens, idx, frameStart]);
+          if (idx < tokens.length) stack.push(tokens, idx, frameStart);
           stack.push(`</${tag}>\n`);
-          for (let j = (token as Tokens.List).items.length; j--;) stack.push('</li>\n', [(token as Tokens.List).items[j].tokens, 0, -2], '<li>');
+          for (let j = (token as Tokens.List).items.length; j--;) stack.push('</li>\n', (token as Tokens.List).items[j].tokens, 0, -2, '<li>');
           idx = tokens.length;
           continue;
         }
         const isFmt = type === 'em' || type === 'strong' || type === 'del';
         const isR = stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type] && (isFmt || type === 'blockquote');
         if (isR || (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type] && (isFmt || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens)) {
-          if (idx < tokens.length) (stack ??= []).push([tokens, idx, frameStart]);
+          if (idx < tokens.length) (stack ??= []).push(tokens, idx, frameStart);
           if (isR) {
             out += `<${type}>${type === 'blockquote' ? '\n' : ''}`;
             (stack ??= []).push(`</${type}>${type === 'blockquote' ? '\n' : ''}`);
@@ -83,8 +83,9 @@ function parseTokens<P, R>(
     if (typeof next === 'string') {
       out += next;
     } else {
-      [tokens, idx, frameStart] = next;
-      if (frameStart < -1) frameStart = out.length;
+      frameStart = (next as number) < -1 ? out.length : next as number;
+      idx = stack.pop() as number;
+      tokens = stack.pop() as Token[];
     }
   }
 
