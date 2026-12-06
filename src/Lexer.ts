@@ -1,4 +1,4 @@
-import { _Tokenizer, LEX_INT, activeDefer, activeInlineDefer, defLinks, delimCache, execMaskedLink, origTok, trimInline } from './Tokenizer.ts';
+import { _Tokenizer, LEX_INT, activeDefer, activeInlineDefer, defLinks, delimCache, execMaskedLink, matchCodespan, origTok, trimInline } from './Tokenizer.ts';
 import type { BlockFrame, LexInt } from './Tokenizer.ts';
 
 export const origMask: [unknown] = [0];
@@ -23,7 +23,6 @@ import {
 import {
   canMatchTagAt,
   decodeNumericCharacterReferences,
-  findClosingBackticks,
   lastCodePoint,
   matchHtmlOrAutolinkLen,
   normalizeLabel,
@@ -773,7 +772,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               if (!useDelimStack && this.inlineTokens === origInlineTokens
                 && (stockCore || sameProps(t as unknown as Record<string, unknown>, origTok, INL_DEF_KEYS))) activeInlineDefer[0] = this;
               token = (!useDelimStack && t.emStrong(src, maskedSrc, prevChar))
-                || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) && t.codespan(src))
+                || (stockInline ? (firstCode === 96 && matchCodespan(fullSrc, pos, btState ??= [null, 0, 0], t.rules.other)) : t.codespan(src))
                 || ((!stockInline || pos < trailingWsStart) && t.br(src))
                 || (!useDelimStack && t.del(src, maskedSrc, prevChar))
                 || t.autolink(src);

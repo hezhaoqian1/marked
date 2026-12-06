@@ -176,8 +176,8 @@ export function canMatchTagAt(src: string, pos: number, hints: HtmlCloserHints, 
   return (hints[k] === -2 ? (hints[k] = src.lastIndexOf(['-->', '?>', ']]>', '>'][k])) : hints[k]) >= pos + 2;
 }
 
-/** Tuple `[lastPosByLen, builtFrom]` for lazy backtick run-length indexing. */
-export type BacktickState = [Map<number, number> | null, number];
+/** Tuple `[lastPosByLen, builtFrom, lastOpenLen]` for lazy backtick run-length indexing. */
+export type BacktickState = [Map<number, number> | null, number, number];
 
 /**
  * Find the exclusive end of the matching closing backtick run for the run
@@ -194,7 +194,7 @@ export function findClosingBackticks(src: string, openPos: number, state: Backti
     while ((tick = src.indexOf('`', scan)) !== -1) {
       let end = tick + 1;
       while (src.charCodeAt(end) === 96) end++;
-      if (end - tick === openLen) return end;
+      if (end - tick === openLen) { state[2] = openLen; return end; }
       if (!cached) (map ??= new Map()).set(end - tick, tick);
       scan = end;
     }
@@ -276,7 +276,7 @@ export function scanLinkSpans(
       const isTick = c === 96;
       let start = i;
       const end = isTick
-        ? (stockCode ? findClosingBackticks(src, i, bt ??= [null, 0]) : i + (ri.code.exec(src.slice(i))?.[0].length ?? 0))
+        ? (stockCode ? findClosingBackticks(src, i, bt ??= [null, 0, 0]) : i + (ri.code.exec(src.slice(i))?.[0].length ?? 0))
         : i + matchHtmlOrAutolinkLen(src, i, ri, hints ??= [-2, -2, -2, -2]);
       if (end <= i) {
         if (isTick) while (src.charCodeAt(i + 1) === 96) i++;

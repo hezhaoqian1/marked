@@ -2,6 +2,7 @@ import { _defaults } from './defaults.ts';
 import {
   rtrim,
   splitCells,
+  findClosingBackticks,
   findClosingBracket,
   expandTabs,
   normalizeLabel,
@@ -26,6 +27,7 @@ import {
   origPedanticLink,
   origTable,
 } from './rules.ts';
+import type { BacktickState } from './helpers.ts';
 import type { Rules } from './rules.ts';
 import type { _Lexer } from './Lexer.ts';
 import type { Links, Tokens, Token } from './Tokens.ts';
@@ -1631,18 +1633,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   codespan(src: string): Tokens.Codespan | undefined {
     if (src.charCodeAt(0) !== 96) return; // `
     const cap = this.rules.inline.code.exec(src);
-    if (cap) {
-      const ro = this.rules.other;
-      let text = cap[2].replace(ro.newLineCharGlobal, ' ');
-      if (text[0] === ' ' && text.at(-1) === ' ' && ro.nonSpaceChar.test(text)) {
-        text = text.slice(1, -1);
-      }
-      return {
-        type: 'codespan',
-        raw: cap[0],
-        text,
-      };
-    }
+    if (cap) return mkCodespan(cap[0], cap[2], this.rules.other);
   }
 
   br(src: string): Tokens.Br | undefined {
@@ -1710,6 +1701,17 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return { type: 'text', raw, text: escaped ? raw : decodeNumericCharacterReferences(raw), escaped };
     }
   }
+}
+
+function mkCodespan(raw: string, inner: string, ro: Rules['other']): Tokens.Codespan {
+  let text = inner.replace(ro.newLineCharGlobal, ' ');
+  if (text[0] === ' ' && text.at(-1) === ' ' && ro.nonSpaceChar.test(text)) text = text.slice(1, -1);
+  return { type: 'codespan', raw, text };
+}
+
+export function matchCodespan(src: string, pos: number, state: BacktickState, ro: Rules['other']): Tokens.Codespan | undefined {
+  const end = findClosingBackticks(src, pos, state);
+  if (end > 0) return mkCodespan(src.slice(pos, end), src.slice(pos + state[2]!, end - state[2]!), ro);
 }
 
 export const origTok = snapProto(_Tokenizer.prototype);
