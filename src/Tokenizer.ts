@@ -250,10 +250,10 @@ function isHrLine(str: string, maxSpaces: number): boolean {
 }
 
 function appendBq(bq: Tokens.Blockquote, cr: string, td: string, isChildBq: boolean): string {
-  const added = (bq.raw ? '\n' : '') + cr;
+  const prev = bq.raw, added = (prev ? '\n' : '') + cr;
   bq.raw += added;
   bq.text += (isChildBq || !bq.text ? '' : '\n') + td;
-  tailCache.set(bq, [lastLineOf(td), 0]);
+  if (prev) tailCache.set(bq, [lastLineOf(td), 0]);
   return added;
 }
 
