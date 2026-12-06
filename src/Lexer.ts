@@ -58,7 +58,7 @@ const wwwBadAt = (s: string, e: number): number => {
   const u = s.lastIndexOf('_', e - 1);
   return u >= 0 && s.slice(u + 1, e).split('.', 3).length < 3 ? u : -1;
 };
-const FAST_TEXT_RE = /^(?:`+|~+|[^`~])[^\\<![`*~_]*/;
+const FAST_TEXT_RE = /(?:`+|~+|[^`~])[^\\<![`*~_]*/y;
 const IS_TOK: number[] = [], IS_BLK: number[] = [];
 for (const c of '\\<![`*~_') IS_TOK[c.charCodeAt(0)] = 1;
 for (const c of ' \t\n`~#>_*-+0123456789<[') IS_BLK[c.charCodeAt(0)] = 1;
@@ -862,9 +862,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             pushRawText(tokens, src, st.inRawBlock);
             break;
           } else if (fastNoBr && (!hasUrlCue || pos >= urlFailEnd)
-            && (raw = FAST_TEXT_RE.exec(src)![0], !hasUrlCue
-              || (((src.charCodeAt(raw.length) !== 95 || pos >= lastAt)
-                && !URL_CUE_RE.test(raw)) || ((urlFailEnd = pos + raw.length), false)))) {
+            && (FAST_TEXT_RE.lastIndex = pos, FAST_TEXT_RE.test(fullSrc), raw = fullSrc.slice(pos, FAST_TEXT_RE.lastIndex), !hasUrlCue
+              || (((fullSrc.charCodeAt(FAST_TEXT_RE.lastIndex) !== 95 || pos >= lastAt)
+                && !URL_CUE_RE.test(raw)) || ((urlFailEnd = FAST_TEXT_RE.lastIndex), false)))) {
             pushRawText(tokens, raw, st.inRawBlock, hasEntity);
           } else if (token = t.inlineText(clipSrc)) {
             raw = token.raw;
