@@ -46,6 +46,18 @@ const isStockInlineCore = (t: { rules: _Tokenizer['rules'] }) =>
   && origInlineSets.some(s => sameProps(t.rules.inline as unknown as Record<string, unknown>, s as unknown as Record<string, unknown>));
 
 const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
+const EMAIL_LEAD_RE = /[\w.+-]*(@[\w-]+\.)?/y;
+const leadAt = (s: string, pos: number, chk: number): number => {
+  if (pos < Math.abs(chk)) return chk;
+  EMAIL_LEAD_RE.lastIndex = pos;
+  const m = EMAIL_LEAD_RE.exec(s)!;
+  return m[1] ? EMAIL_LEAD_RE.lastIndex - m[1].length : -(EMAIL_LEAD_RE.lastIndex + 1);
+};
+const wwwBadAt = (s: string, e: number): number => {
+  while (s[e - 1] === '.') e--;
+  const u = s.lastIndexOf('_', e - 1);
+  return u >= 0 && s.slice(u + 1, e).split('.', 3).length < 3 ? u : -1;
+};
 const FAST_TEXT_RE = /^(?:`+|~+|[^`~])[^\\<![`*~_]*/;
 const IS_TOK: number[] = [], IS_BLK: number[] = [];
 for (const c of '\\<![`*~_') IS_TOK[c.charCodeAt(0)] = 1;
@@ -155,8 +167,8 @@ const mkDelimTok = (ch: number, use: number, fullSrc: string, innerStart: number
   tokens,
 } as Token);
 
-function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fullSrc: string, leadMap?: Record<number, number>): number | void {
-  if (!leadMap && delims.length === 2) {
+function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fullSrc: string, pairMap?: Record<number, number>): number | void {
+  if (!pairMap && delims.length === 2) {
     const o = delims[0], c = delims[1], use = o[1];
     if ((o[3] & 1) && (c[3] & 2) && o[0] === c[0] && use === c[1] && use <= 2) {
       const oi = tokBase + o[5], ci = tokBase + c[5];
@@ -194,9 +206,15 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
       continue;
     }
 
-    if (leadMap && (o[3] & 4)) { leadMap[o[4] + o[1]] = c[4]; o[3] &= ~4; }
     const use = o[1] > 1 && c[1] > 1 ? 2 : 1, inner: Token[] = [], wi = nodes.length;
-    for (let cur = next[o[5]]; cur !== c[5]; cur = next[cur]) pushNode(inner, nodes[cur], true);
+    if (pairMap) {
+      // Paired opener/closer slices are disjoint by char offset: encode distance & `use` (1|2) with sign (+open/-close).
+      const s = o[4] + o[1] - use, k = (c[4] - s) * 2 + use - 1;
+      pairMap[s] = k;
+      pairMap[c[4]] = -k;
+    } else {
+      for (let cur = next[o[5]]; cur !== c[5]; cur = next[cur]) pushNode(inner, nodes[cur], true);
+    }
     nodes.push(mkDelimTok(c[0], use, fullSrc, o[4] + o[1], c[4], inner));
 
     o[7] = ci;
@@ -212,9 +230,9 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     if (R >= 0) prev[R] = wi;
   }
 
-  if (leadMap) {
-    for (const d of delims) if (d[1] && (d[3] & 4)) { leadMap[d[4]] = 0; leadMap[d[4] + d[1] - d[2]] = d[2] - d[1]; }
-    for (const k in leadMap) if (k) return 1;
+  if (pairMap) {
+    for (const d of delims) if (d[1]) pairMap[d[4]] = 0;
+    return 1;
   }
   tokens.length = tokBase;
   for (let cur = head; cur >= 0; cur = next[cur]) pushNode(tokens, nodes[cur], true);
@@ -623,8 +641,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       number, number, number, Token, ReturnType<typeof delimCache.get>,
       boolean, boolean, boolean, number, HtmlCloserHints | null, BacktickState | null,
     ];
-    let iFrames: InlineFrame[] | undefined, leadMap: Record<number, number> | undefined;
-    let fullSrc!: string, maskedSrc!: string, noEmailBefore!: number, lastAt!: number, urlFailEnd!: number, urlBadEnd!: number, leadChk = 0, resumed = false;
+    let iFrames: InlineFrame[] | undefined, pairMap: Record<number, number> | undefined;
+    let fullSrc!: string, maskedSrc!: string, noEmailBefore!: number, noEmailEnd!: number, noEmailDot!: number, lastAt!: number, urlFailEnd!: number, urlBadEnd!: number, urlBadLim!: number, leadChk = 0, resumed = false;
     let fastNoBr!: boolean, hasUrlCue!: boolean, hasEntity!: boolean, trailingWsStart!: number;
     let htmlHints!: HtmlCloserHints | null, btState!: BacktickState | null;
     try {
@@ -641,7 +659,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             li.h = src.includes('[') ? [src, (maskedSrc = scanLinkSpans(src, ri, 0, !ped)) === src ? '' : maskedSrc, src] : undefined;
             maskedSrc = hasMask || (!useDelimStack && (!stockInline || /[*_~]/.test(src))) ? this.#maskSrc(src, !!li.h?.[1]) : src;
             st.linkParenPossible = src.includes(')');
-            noEmailBefore = urlFailEnd = urlBadEnd = 0;
+            noEmailBefore = urlFailEnd = urlBadEnd = leadChk = 0;
             lastAt = hasUrlCue ? src.lastIndexOf('@') : -1;
             trailingWsStart = stockInline && !li.b && src.includes('\n') ? src.trimEnd().length : src.length;
             htmlHints = btState = null;
@@ -649,7 +667,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
         const tokBase = tokens.length;
         let delims: DelimNode[] | undefined;
-        let open: Int32Array | undefined, opStack: number[] | undefined;
+        let open: Int32Array | undefined, opStack: number[] | undefined, pStack: number[] | undefined;
         let openMask = 0;
         let keepPrevChar = false;
         let prevChar = '';
@@ -663,6 +681,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
 
           const pos = fullSrc.length - src.length;
+          // Pop Pass-1 pairs whose closer was jumped over by a newly exposed Pass-2 codespan/tag/autolink.
+          if (pStack) while (pStack.at(-1)! < pos) pStack.length -= 2;
 
           if (!keepPrevChar) {
             prevChar = '';
@@ -678,7 +698,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             continue;
           }
 
-          const firstCode = src.charCodeAt(0);
+          let firstCode = src.charCodeAt(0);
           if (!stockInline || IS_TOK[firstCode] || (!fastNoBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
             if (li.h) li.h[2] = src;
             // escape, tag, link
@@ -699,30 +719,42 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
             li.e = 0;
             if (useDelimStack && delimMask(firstCode, hasDel)) {
-              let n = 1;
-              while (src.charCodeAt(n) === firstCode) n++;
-              let flags = classifyDelimRun(fullSrc, pos, n, firstCode, hasDel);
-              const origN = n;
-              if (flags && firstCode === 95) {
-                if (resumed) {
-                  if (pos in leadMap!) { if (leadMap![pos]) n = leadMap![pos]; else flags = 0; }
-                } else if (!st.inLink && pos < lastAt) {
-                  if (pos >= Math.abs(leadChk)) {
-                    const m = /^[\w.+-]*(@[\w-]+\.)?/.exec(src)!;
-                    leadChk = m[1] ? pos + m[0].length - m[1].length : -(pos + m[0].length);
+              let n = 1, flags = 0;
+              const pm = resumed ? pairMap : undefined, pv = pm?.[pos];
+              if (pv) {
+                const a = Math.abs(pv);
+                n = (a & 1) + 1;
+                if (pv > 0) {
+                  flags = 1;
+                  (pStack ??= []).push(pos, pos + (a >>> 1));
+                } else if (pStack?.at(-2) === pos - (a >>> 1)) {
+                  pStack.length -= 2;
+                  flags = 2;
+                }
+              } else {
+                while (src.charCodeAt(n) === firstCode) {
+                  if (pm && pos + n in pm) break;
+                  n++;
+                }
+                // Unmatched prefix of a partially matched opener run (e.g. `__www.a@b.c/foo_`): skip `t.url`.
+                if (pm && pm[pos + n] > 0) firstCode = 0;
+                else if (pv !== 0) {
+                  flags = classifyDelimRun(fullSrc, pos, n, firstCode, hasDel);
+                  if (flags && firstCode === 95 && !st.inLink && pos < lastAt) {
+                    leadChk = leadAt(fullSrc, pos, leadChk);
+                    if (pos < leadChk) { if (pm) flags = 0; else pairMap ??= {}; }
                   }
-                  if (leadChk > 0) { leadMap ??= {}; flags |= 4; }
                 }
               }
               if (flags) {
                 raw = src.slice(0, n);
                 delims ??= [];
                 if (delims.length) delims.at(-1)![7] = delims.length;
-                delims.push([firstCode, n, origN, flags, pos, tokens.length - tokBase, delims.length - 1, -1]);
-                if (stockUrlGfm && hasUrlCue) {
-                  open ??= new Int32Array(40);
+                delims.push([firstCode, n, n, flags, pos, tokens.length - tokBase, delims.length - 1, -1]);
+                if (!resumed && hasUrlCue) {
+                  open ??= new Int32Array(14);
                   opStack ??= [];
-                  const cm = urlCloseMask(firstCode, origN, flags);
+                  const cm = urlCloseMask(firstCode, n, flags);
                   let rem = n;
                   while (rem && (openMask & cm)) {
                     const u = opStack.pop()!, b = opStack.pop()!, use = rem > 1 && u > 1 ? 2 : 1;
@@ -730,7 +762,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                     else if (!--open[b]) openMask &= ~(1 << b);
                   }
                   if (rem && (flags & 1)) {
-                    const b = delimSlot(firstCode, origN, flags);
+                    const b = delimSlot(firstCode, n, flags);
                     opStack.push(b, rem);
                     if (!open[b]++) openMask |= 1 << b;
                   }
@@ -775,66 +807,56 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           if (!st.inLink && (!li.e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
             const isWww = firstCode === 119 && /^www\.[a-zA-Z0-9-]/.test(src);
             let lt: string | undefined = isWww && pos && ri.url === origInlineSets[0].url ? tokens.at(-1)?.type : '';
-            const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]) ? 1 : lt === 'delim' ? delims!.at(-1)![3] & 4 : 0;
-            const isPfx = bw !== 1 && (isWww || /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i.test(src) || (pos < lastAt && /^(?:mailto|xmpp):/.test(src)));
-            if (!stockUrlGfm || isPfx || pos < lastAt) {
-              let end = leadMap?.[pos] || fullSrc.length, minU = -1;
-              if (openMask) {
-                let mask = 0;
-                if (end === fullSrc.length) {
-                  for (let b = 0; b < 14; b++) {
-                    if (openMask & (1 << b)) {
-                      if (open![b + 14] <= pos) mask |= 1 << b;
-                      else if (open![b + 14] < end) end = open![b + 14];
+            const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
+            const isWeb = (isWww && !bw) || /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i.test(src);
+            const isPfx = isWeb || (pos < lastAt && /^(?:mailto|xmpp):/.test(src));
+            const isEm = pos < lastAt && pos < (leadChk = leadAt(fullSrc, pos, leadChk));
+            if (!stockUrlGfm || isPfx || isEm) {
+              // Defer GFM autolinks inside matching open delimiters to Pass 2 (`pairMap`), where exact CommonMark
+              // delimiter pairs (incl. Rule 9/10, `f === 3`, escapes, and nested `_` openers) provide exact clip bounds.
+              // Emails/`mailto:`/`xmpp:` can only contain `_` (bits 6..11 = 4032), never `*` or `~`.
+              if (!resumed && (openMask & (isWeb ? 16383 : 4032))) {
+                pairMap ??= {};
+              } else {
+                const end = pStack?.at(-1) ?? fullSrc.length;
+                const canUrl = isEm && end > leadChk + 3 && (pos >= noEmailBefore || (end <= noEmailEnd && end > noEmailDot && /[a-zA-Z0-9]/.test(fullSrc[end - 1])));
+                let pfxOk = isPfx;
+                if (pfxOk && pos < urlBadEnd && (pfxOk = end < urlBadLim)) {
+                  // Cache rightmost offending `_` index under negative key `-end` (disjoint from `>= 0` delim indices)
+                  // so repeated intra-word `_www.` runs sharing the same `end` stay O(1), even across interleaved spans.
+                  pfxOk = pos > (pairMap![-end] ??= wwwBadAt(fullSrc, end));
+                }
+                if (!stockUrlGfm || pfxOk || canUrl) {
+                  li.u = bw;
+                  const urlSrc = end < fullSrc.length ? src.slice(0, end - pos) : src;
+                  lt = stockUrlGfm && isPfx && isWww ? /^[\w.-]+/.exec(urlSrc)![0] : '';
+                  if (!lt || canUrl || urlSrc[lt.length] !== '+' || ri.url.test(lt + '+')) token = t.url(urlSrc);
+                  li.u = false;
+                  if (token) {
+                    li.e = 0;
+                    src = src.slice(token.raw.length);
+                    tokens.push(token);
+                    continue;
+                  }
+                  if (lt) {
+                    const be = pos + rtrim(lt, '._').lastIndexOf('_');
+                    if (be >= urlBadEnd) {
+                      urlBadEnd = be;
+                      urlBadLim = pos + lt.length;
                     }
                   }
-                  if (mask) {
-                    for (let i = li.e; i < end - pos; i++) {
-                      if (/[\s<]/.test(src[i])) {
-                        end = pos + i;
-                        break;
-                      }
-                      if (mask & delimMask(src.charCodeAt(i), hasDel)) {
-                        let n = 1;
-                        while (src.charCodeAt(i + n) === src.charCodeAt(i)) n++;
-                        if (mask & urlCloseMask(src.charCodeAt(i), n, classifyDelimRun(fullSrc, pos + i, n, src.charCodeAt(i), hasDel))) {
-                          end = pos + i;
-                          break;
-                        }
-                        i += n - 1;
-                      }
+                  if (canUrl) {
+                    let tEnd = leadChk, j = noEmailBefore = leadChk + 1;
+                    for (const p of /^[\w-]+(?:\.[\w-]+)*/.exec(urlSrc.slice(j - pos))![0].split('.')) {
+                      if (j > noEmailBefore) {
+                        const l = rtrim(p, '_-').length;
+                        if (l) tEnd = j + l;
+                        if (l < p.length) break;
+                      } else noEmailDot = j + p.length + 1;
+                      j += p.length + 1;
                     }
+                    noEmailEnd = tEnd;
                   }
-                }
-                for (let b = 0, m = Infinity; b < 14; b++) {
-                  if (mask & (1 << b)) open![b + 14] = end;
-                  if ((openMask & 4032 & (1 << b)) && open![b + 14] < m) m = open![(minU = b) + 14];
-                }
-              }
-              const canUrl = pos < lastAt && pos >= (minU < 0 ? noEmailBefore : open![minU + 28]);
-              if (!stockUrlGfm || (isPfx && pos >= (minU < 0 ? urlBadEnd : open![minU + 22])) || canUrl) {
-                li.u = !!bw;
-                const urlSrc = end < fullSrc.length ? src.slice(0, end - pos) : src;
-                lt = stockUrlGfm && isPfx && isWww ? /^[\w.-]+/.exec(urlSrc)![0] : '';
-                if (!lt || canUrl || urlSrc[lt.length] !== '+' || ri.url.test(lt + '+')) {
-                  token = t.url(urlSrc) || (bw === 4 ? t.url(urlSrc) : undefined);
-                }
-                li.u = false;
-                if (token) {
-                  li.e = 0;
-                  src = src.slice(token.raw.length);
-                  tokens.push(token);
-                  continue;
-                }
-                if (lt) {
-                  end = pos + rtrim(lt, '._').lastIndexOf('_');
-                  if (minU < 0) urlBadEnd = Math.max(urlBadEnd, end);
-                  else open![minU + 22] = Math.max(open![minU + 22], end);
-                }
-                if (canUrl) {
-                  end = pos + ((/[^\w.+-]/.exec(urlSrc)?.index ?? urlSrc.length - 1) + 1);
-                  if (minU < 0) noEmailBefore = end;
-                  else open![minU + 28] = end;
                 }
               }
             }
@@ -869,13 +891,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         }
 
         if (activeInlineDefer[1]) { activeInlineDefer[1] = null; continue; }
-        if (delims && processDelims(tokens, tokBase, delims, fullSrc, resumed ? undefined : leadMap)) {
+        if (delims && processDelims(tokens, tokBase, delims, fullSrc, resumed ? undefined : pairMap)) {
           tokens.length = tokBase;
           src = fullSrc;
           st.inLink = eInLink;
           st.inRawBlock = eInRaw;
           st.linkEmitted = eEm;
-          noEmailBefore = urlFailEnd = urlBadEnd = 0;
+          noEmailBefore = urlFailEnd = urlBadEnd = leadChk = 0;
           resumed = true;
           continue;
         }
@@ -888,6 +910,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         ] = iFrames.pop()!;
         tokens.push(tok);
         delimCache.set(this, dc);
+        noEmailEnd = leadChk = 0;
         resumed = true;
       }
     } finally {

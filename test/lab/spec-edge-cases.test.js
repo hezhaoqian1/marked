@@ -5606,10 +5606,12 @@ describe('Audit #12 [P1-2]: GFM §6.9 leading-underscore extended email autolink
     assert.strictEqual(gfm.parse('_.___.www.a@b.c/bar_'), '<p><em>.</em>_<em><a href="mailto:.www.a@b.c">.www.a@b.c</a>/bar</em></p>\n');
 
     // Paragraph locality: ordinary email (foo_bar@example.com) must never degrade unrelated emphasis
+    // (and `_www.a.com/_x_` matches upstream 20e15f0 & mExt: inner `_x_` consumes trailing `_`, leaving outer `_` unmatched)
     assert.strictEqual(
       gfm.parse('_www.a.com/_x_ foo_bar@example.com'),
-      '<p><em><a href="http://www.a.com/_x">www.a.com/_x</a></em> <a href="mailto:foo_bar@example.com">foo_bar@example.com</a></p>\n',
+      '<p>_<a href="http://www.a.com/_x">www.a.com/_x</a>_ <a href="mailto:foo_bar@example.com">foo_bar@example.com</a></p>\n',
     );
+    assert.strictEqual(gfm.parse('_www.a.com/_x_ foo_bar@example.com'), mExt.parse('_www.a.com/_x_ foo_bar@example.com'));
     assert.strictEqual(
       gfm.parse('**___</a></a>b~*! foo_bar@example.com'),
       '<p>**___</a></a>b~*! <a href="mailto:foo_bar@example.com">foo_bar@example.com</a></p>\n',
@@ -5642,6 +5644,182 @@ describe('Audit #12 [P1-2]: GFM §6.9 leading-underscore extended email autolink
       gfm.parse(gen(4000));
       const d2 = performance.now() - t2;
       assert.ok(d2 < 300 && (d2 < 35 || d2 / Math.max(d1, 1) < 3.4), `${name} non-linear: N=2k ${d1.toFixed(1)}ms -> N=4k ${d2.toFixed(1)}ms`);
+    }
+  });
+});
+
+describe('Audit #13 [P1-1]: openMask preserves inner left-flanking delimiter openers in GFM email autolinks', () => {
+  it('matches mExt & CommonMark across all 14 email reproducers, controls, and scales O(n)', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const mExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{ name: 'noop', level: 'inline', tokenizer() { return undefined; } }],
+    });
+    const cases = [
+      // 14 email reproducers where mExt === 20e15f0 === commonmark@0.31.2
+      '_x ._a@b.c_',
+      '_x +_a@b.c_',
+      '_x -_a@b.c_',
+      '_x a._b@c.d_',
+      '_`c`+_a@b.c_',
+      '_x a._b@c.d__',
+      '__a ._b@c.d__',
+      '__._a@b.c____',
+      '_x mailto:._a@b.c_',
+      '__x ._a@b.c_',
+      '__x ._a@b.c___',
+      '_x a._b@c.d_ e_',
+      '_x ._a@b.c_ _d_',
+      '*_x ._a@b.c_*',
+      // Outer mixed delimiter + negative cache-boundary & URL-preservation controls
+      '_._a@b.c__',
+      '_a._b@c.d__',
+      '*_x ._a@b.c*',
+      '~_x ._a@b.c~',
+      '*_x http://a.b/_c*',
+      '*_x+http://a.b/_c*d @y.z',
+      '*_x+https://a.b/_c*d @y.z',
+      '**_x+http://a.b/_c**d @y.z',
+      '~~_x+http://a.b/_c~~d @y.z',
+      '*_x+http://a.b/_c@d.e*f',
+      '*_x+http://a.b/_c*d@e.f',
+      '*_x+a._b._c*d @y.z',
+      '___*___b~___xmpp:__@b.c@b_c__',
+      '_+https://x.y//___a@b.c',
+      '_x ._a@b.c',
+      '_x http://a.b/_c',
+      '_x http://a.b/c_d_',
+      '*x http://a.b/a*b*c*',
+      // V6 audit blockers fixed by two-pass pairMap (V7):
+      // (1) Pre-Commit #1: escaped inner `_` + `www.`/`http://` must keep outer `<strong>`
+      '__b*www.a@b.c-\\_x/__\\_!',
+      // (2) Pre-Commit #2 / Retro [P1-1]: inner `_` + excess closer before `@` must not swallow both `<em>`
+      '_x ._a__@b.c',
+      '_x a._b__@c.d',
+      '__x ._a__@b.c',
+      '__x a._b__@c.d',
+      '__x ._a___@b.c',
+      '_mailto:_a__@b.c',
+      '__xmpp:_b___@d.e',
+      '_a-_b___.@b.c',
+      '___@b._b___@b.c+_!!**.',
+      '_@b._www.+___@b.c_xwww.a@b.c',
+      '_x ._a_@b.c',
+      // (3) Retro [P1-2]: `f === 3` punctuation-flanked inner openers blocked by Rule 9/10
+      '__x ._@b.c___',
+      '_x .__@b.c___',
+      '__x -_@b.c___',
+      '_x .__+a@b.c___',
+      '__x ._+a@b.c___',
+      '__x mailto:._+a@b.c___',
+      '__x xmpp:._+a@b.c___',
+      '*_x .__+a@b.c___*',
+      '~~_x .__+a@b.c___~~',
+      '_mailto:__@b.c________',
+      // (4) Retro [P1-3]: `http://`/`ftp://`/`www.` cache poisoning & email fallback
+      '_x http://a_b.c/._d@e.f_',
+      '_x http://a.b._c@d.e_',
+      '_x ftp://a._b@c.d_',
+      '_x www.a._b/._c@d.e_',
+      '_x www.a._b@c.d_',
+      '__x www.a._b@c.d__',
+      '_x http://a.b/_c_(d)',
+      '_x http://a.b/_c_',
+      '*x http://a.b/*c*',
+      '~~x http://a.b/~~c~~',
+      // (5) `end === leadChk + 1` guard, nested `www.` retry (incl. path/query sep), orphaned closer
+      '_x a@_b.c',
+      '_x a@_@b.c',
+      '_x www._www.a.b_._c_',
+      '_x www._www.a.b._.c_d_',
+      'www.a._www.b_c.d.e_/',
+      'www.a._www.b_c.d.e_?x',
+      '_a b._c@d.e f_ g_',
+      '_a b._c@d.e f__@g.h',
+      '_a b._c@d.e _f g__ h_',
+      '_a@b.c._d@e.f_',
+    ];
+    for (const md of cases) {
+      assert.strictEqual(gfm.parse(md), mExt.parse(md), `stock gfm !== mExt on: ${md}`);
+    }
+    // CommonMark 0.31.2 Rule 9/10 improvements over legacy mExt (`__` matches `__` cleanly as <strong>)
+    assert.strictEqual(
+      gfm.parse('__b+http://a.b/_x/__!a @z.w'),
+      '<p><strong>b+<a href="http://a.b/_x/">http://a.b/_x/</a></strong>!a @z.w</p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('__b*www.a@b.c/_x/__!a'),
+      '<p><strong>b*<a href="http://www.a@b.c/_x/">www.a@b.c/_x/</a></strong>!a</p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('***_____@b.c_*xmpp:._@b.c___'),
+      '<p>***___<strong>@b.c_*xmpp:.<em>@b.c</em></strong></p>\n',
+    );
+    assert.strictEqual(gfm.parse('_x .__+a@b.c__'), '<p>_x .<strong><a href="mailto:+a@b.c">+a@b.c</a></strong></p>\n');
+    assert.strictEqual(gfm.parse('_x .__-a@b.c__'), '<p>_x .<strong><a href="mailto:-a@b.c">-a@b.c</a></strong></p>\n');
+    assert.strictEqual(gfm.parse('_x .__.a@b.c__'), '<p>_x .<strong><a href="mailto:.a@b.c">.a@b.c</a></strong></p>\n');
+    assert.strictEqual(gfm.parse('_x .__@b.c__'), '<p>_x .<strong>@b.c</strong></p>\n');
+    // V7l [P0-1] regressions: Pass-2 codespan/tag/autolink jumping over paired closer must pop stale pStack (no TypeError or URL truncation)
+    const gfmSilent = new Marked({ ...DEFAULT_GFM, silent: true });
+    for (const [md, expectSub] of [
+      ['*a https://x.y/` b `c*`          www.a.b', '<a href="http://www.a.b">www.a.b</a>'],
+      ['__a http://x.y/` b `c__`          www.a.b', '<a href="http://www.a.b">www.a.b</a>'],
+      ['~~a http://x.y/` b `c~~`          www.a.b', '<a href="http://www.a.b">www.a.b</a>'],
+      ['*a www.x.y/` b `c*`          www.a.b', '<a href="http://www.a.b">www.a.b</a>'],
+      ['*a ftp://x.y/` b `c*`          www.a.b', '<a href="http://www.a.b">www.a.b</a>'],
+      ['*www.a.b/` `x*`yyyy www.c.d', '<a href="http://www.c.d">www.c.d</a>'],
+      ['_www.a.b/` `x_`yyyy www.c.d', '<a href="http://www.c.d">www.c.d</a>'],
+      ['~~www.a.b/` `x~~`yyyy www.c.d', '<a href="http://www.c.d">www.c.d</a>'],
+      ['*www.a.b/\\<?x*?>yyyyy www.c.d', '<a href="http://www.c.d">www.c.d</a>'],
+      ['*www.a.b/\\<!--x*-->yyyyy www.c.d', '<a href="http://www.c.d">www.c.d</a>'],
+      ['*www.a.b/\\<http://x*>yyyyy www.c.d', '<a href="http://www.c.d">www.c.d</a>'],
+      ['*www.a.b/\\<![CDATA[x*]]>yyyyy www.c.d', '<a href="http://www.c.d">www.c.d</a>'],
+      ['*www.a.b/` `x*`yyyyyy https://example.com', '<a href="https://example.com">https://example.com</a>'],
+      ['*www.a.b/` `x*`y www.google.com', '<a href="http://www.google.com">www.google.com</a>'],
+      ['*www.a.b/\\<!--x*--> www.example.com', '<a href="http://www.example.com">www.example.com</a>'],
+      ['*www.a.b/\\<!--x*--> a@b.c', '<a href="mailto:a@b.c">a@b.c</a>'],
+      ['*a *www.b.c/\\<!--x*--> y*', '<em><a href="http://www.b.c/%5C">www.b.c/\\</a><!--x*--> y</em>'],
+      ['*outer *inner https://x.y/` b `c*` d*', '<em>inner <a href="https://x.y/%60">https://x.y/`</a> b <code>c*</code> d</em>'],
+    ]) {
+      const html = gfm.parse(md);
+      assert.strictEqual(html, gfmSilent.parse(md), `silent mismatch on: ${md}`);
+      assert.ok(html.includes(expectSub), `missing ${expectSub} in ${html} for ${md}`);
+    }
+    assert.ok(gfm.parseInline('*www.a.b/` `x*`yyyy www.c.d').includes('<a href="http://www.c.d">www.c.d</a>'));
+    assert.strictEqual(gfm.parse('_x ._a@b.c_'), '<p>_x .<em><a href="mailto:a@b.c">a@b.c</a></em></p>\n');
+    assert.strictEqual(gfm.parse('_x ._a__@b.c'), '<p><em>x .<em>a</em></em>@b.c</p>\n');
+    assert.strictEqual(gfm.parse('__x ._@b.c___'), '<p><strong>x .<em>@b.c</em></strong></p>\n');
+    assert.strictEqual(gfm.parse('_x a._b@c.d__'), '<p><em>x a.<em><a href="mailto:b@c.d">b@c.d</a></em></em></p>\n');
+    assert.strictEqual(gfm.parse('__a ._b@c.d__'), '<p>_<em>a .<em><a href="mailto:b@c.d">b@c.d</a></em></em></p>\n');
+    assert.strictEqual(gfm.parse('__._a@b.c____'), '<p><strong>.<em><a href="mailto:a@b.c">a@b.c</a></em></strong>_</p>\n');
+
+    for (const [name, gen] of [
+      ['outer-und-dot-und-at-close', n => '_ ' + '._'.repeat(n) + '@b.c' + '_'.repeat(n)],
+      ['outer-und-dot-und-bad-dom-xu', n => '_ ' + '._'.repeat(n) + 'a@b_' + 'x_'.repeat(n)],
+      ['outer-und-repeated-inner-mail', n => '_ ' + 'a._b@c.d_ '.repeat(n)],
+      ['nested-dot-und-a-bad-dom', n => '._a'.repeat(n) + '@b.c_x' + '_'.repeat(n)],
+      ['nested-dot-und-a-dot-end', n => '._a'.repeat(n) + '@b.' + '_'.repeat(n)],
+      ['nested-dot-und-a-valid-email', n => '._a'.repeat(n) + '@b.c' + '_'.repeat(n)],
+      ['nested-dot-und-a-x-close', n => '._a'.repeat(n) + '@b.c_x' + 'x_'.repeat(n)],
+      ['outer-und-dot-und-a-bad-dom', n => '_ ' + '._a'.repeat(n) + '@b.c_x' + '_'.repeat(n)],
+      ['nested-email-dot-close-suffix', n => '_' + '._a'.repeat(n) + '@b' + '.c__'.repeat(n)],
+      ['nested-email-hyphen-close', n => '__' + '.__a'.repeat(n) + '@b.' + 'c___-'.repeat(n)],
+      ['nested-www-dot-und-close', n => '_' + '._www.a.'.repeat(n) + 'b_c' + '.d_e_.'.repeat(n)],
+      ['nested-www-dash-und-close', n => '_' + '._www.a.'.repeat(n) + 'b_c' + '-d_e_-'.repeat(n)],
+      ['nested-www-sibling-bad', n => '_' + '._www.z_._www.a.'.repeat(n) + 'b_' + 'y-_'.repeat(n)],
+      ['nested-www-slash-path-close', n => '_' + '._www.'.repeat(n) + 'a_b/' + 'x.y.z_'.repeat(n)],
+      ['same-end-www-dots-4n', n => '__www.x._' + 'a_www.b_'.repeat(n) + 'c' + '.'.repeat(4 * n) + '_.e_'],
+      ['same-end-www-alpha-4n', n => '__www.x._' + 'a_www.b_'.repeat(n) + 'c' + 'd'.repeat(4 * n) + '_.e_'],
+      ['same-end-www-interleaved-c', n => '__www.x._' + 'a_www.b_._c_'.repeat(n) + 'd'.repeat(4 * n) + '_.e_'],
+    ]) {
+      gfm.parse(gen(50));
+      const t1 = performance.now();
+      gfm.parse(gen(2000));
+      const d1 = performance.now() - t1;
+      const t2 = performance.now();
+      gfm.parse(gen(4000));
+      const d2 = performance.now() - t2;
+      assert.ok(d2 < 350 && (d2 < 35 || d2 / Math.max(d1, 1) < 3.4), `${name} non-linear: N=2k ${d1.toFixed(1)}ms -> N=4k ${d2.toFixed(1)}ms`);
     }
   });
 });
