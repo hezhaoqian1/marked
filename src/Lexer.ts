@@ -338,7 +338,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const st = this.state, li = (this as unknown as Record<typeof LEX_INT, LexInt>)[LEX_INT], q = this.inlineQueue;
     li.s = ((this.options.hooks?.emStrongMask ?? origMask[0]) === origMask[0] && isStockInlineCore(this.tokenizer)) || undefined;
     try {
-      for (const next of q) {
+      for (let i = 0; i < q.length; i++) {
+        const next = q[i];
         // an inline <a>, <pre>, <code>, <kbd> or <script> left open ends with the block
         // holding it; carried over, it would suppress later autolinks or text escaping
         st.inLink = st.inRawBlock = false;
