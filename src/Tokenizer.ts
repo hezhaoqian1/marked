@@ -14,17 +14,13 @@ import {
   PED_LINK_TAIL_RE,
 } from './helpers.ts';
 import {
-  origBackpedal,
   origBlockNormal,
-  origBlockquote,
   origBlockquoteSetextReplace2,
   origBlockquoteStart,
   origGfmParagraph,
   origHr,
   origHrRegex,
   origInlineSets,
-  origList,
-  origPedanticLink,
   origTable,
 } from './rules.ts';
 import type { BacktickState } from './helpers.ts';
@@ -111,8 +107,8 @@ export function execMaskedLink(
   const mRef = isRef ? ri.reflink.exec(mSrc) : null;
   const cap = mRef || (isRef
     ? ri.nolink
-    : pedantic && ri.link === origPedanticLink
-      ? (pedFastLink ??= new RegExp(origPedanticLink.source.slice(0, -7) + PED_LINK_TAIL_RE.source.slice(2)))
+    : pedantic && ri.link === origInlineSets[3].link
+      ? (pedFastLink ??= new RegExp(ri.link.source.slice(0, -7) + PED_LINK_TAIL_RE.source.slice(2)))
       : ri.link).exec(mSrc);
   if (!cap || !(preMasked || (hit ? hm[1] : mSrc !== src))) return cap;
   const len = cap[0].length, ls = cap[0].charCodeAt(0) === 33 ? 2 : 1, le = ls + cap[1].length;
@@ -743,7 +739,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   #canContinue(isList?: boolean): boolean {
     const k = isList ? 'list' : 'blockquote';
-    return this[k] === origTok[k] && this.rules.block[k] === (isList ? origList : origBlockquote);
+    return this[k] === origTok[k] && this.rules.block[k] === origBlockNormal[k];
   }
 
   #continueChild(
@@ -1065,7 +1061,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const bf = activeDefer[0] === this.lexer ? activeDefer[1] : null, r = this.rules;
     if (bf) activeDefer[1] = null;
     let lines: string[] = [], pull: LinePuller | undefined;
-    if (r.block.blockquote === origBlockquote && r.other.blockquoteStart === origBlockquoteStart) {
+    if (r.block.blockquote === origBlockNormal.blockquote && r.other.blockquoteStart === origBlockquoteStart) {
       if (!origBlockquoteStart.test(src)) return;
       let canLazy = false;
       pull = makePuller(src, lines, (ln, hasNl) => {
@@ -1092,7 +1088,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (bf) activeDefer[1] = null;
     const ro = r.other;
     const pedantic = !!this.options.pedantic;
-    let cap = (r.block.list === origList ? listBulletPrefix : r.block.list).exec(src);
+    let cap = (r.block.list === origBlockNormal.list ? listBulletPrefix : r.block.list).exec(src);
     if (cap) {
       if (!pedantic && (isTextToken(this.lexer.state.lastToken) || this.lexer.state.lastToken?.type === 'def') && !ro.listInterruptsParagraph.test(src)) {
         return;
@@ -1685,8 +1681,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       text = src.slice(0, text.length);
       href = 'mailto:' + text;
     } else {
-      const bp = ri._backpedal;
-      if (bp === origBackpedal || '' + bp === '' + origBackpedal) text = backpedalUrl(text);
+      const bp = ri._backpedal, obp = origInlineSets[0]._backpedal;
+      if (bp === obp || '' + bp === '' + obp) text = backpedalUrl(text);
       else for (let prev; prev !== text; text = bp.exec(prev = text)?.[0] ?? '');
       if (!text) return;
       href = cap[1] === 'www.' ? 'http://' + text : text;

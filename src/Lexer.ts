@@ -7,10 +7,8 @@ import {
   other,
   block,
   inline,
-  origAnyPunctOutsideCode,
   origBlockNormal,
   origBlockPed,
-  origBlockSkip,
   origBlockquoteSetextReplace2,
   origGfmParagraph,
   origInlineSets,
@@ -924,7 +922,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   #maskBlocks(src: string, findLink?: boolean): string | boolean {
     const ri = this.tokenizer.rules.inline;
     const { blockSkip } = ri;
-    if (!findLink && blockSkip === origBlockSkip && !/[`<[]/.test(src)) {
+    if (!findLink && blockSkip === origInlineSets[0].blockSkip && !/[`<[]/.test(src)) {
       return src;
     }
     let htmlHints: HtmlCloserHints | undefined, masked = '', last = 0, match: RegExpExecArray | null;
@@ -1007,7 +1005,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
     }
 
-    maskedSrc = ri.anyPunctuationOutsideCode === origAnyPunctOutsideCode
+    maskedSrc = ri.anyPunctuationOutsideCode === origInlineSets[0].anyPunctuationOutsideCode
       ? scanLinkSpans(maskedSrc, ri, 3)
       : maskedSrc.replace(ri.anyPunctuationOutsideCode, (match0, code, punct) =>
         punct ? '+'.repeat(match0.length) : code ? code + match0.slice(code.length, -code.length).replace(/`/g, '+') + code : match0);
