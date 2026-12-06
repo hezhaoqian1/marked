@@ -5148,16 +5148,13 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
       ['clipped-noEmail-em-bang', '_www.a_b_+_www.x_y+z@ok.com_!', '<p><em>www.a_b</em>+<em><a href="mailto:www.x_y+z@ok.com">www.x_y+z@ok.com</a></em>!</p>\n'],
       ['clipped-noEmail-em-dot', '_www.a_b_._www.x_y+z@ok.com_', '<p><em>www.a_b</em>.<em><a href="mailto:www.x_y+z@ok.com">www.x_y+z@ok.com</a></em></p>\n'],
       ['plus-em-email', '+_foo@ok.com_', '<p>+<em><a href="mailto:foo@ok.com">foo@ok.com</a></em></p>\n'],
+      // Fixed by 7d3eb9d (V7m two-pass pairMap): matches commonmark, markdown-it, 20e15f0, and mExt
+      ['em-www-und-email', '_www._a@b.com_', '<p>_www.<em><a href="mailto:a@b.com">a@b.com</a></em></p>\n'],
     ];
     for (const [name, md, want] of p1Cases) {
       assert.strictEqual(gfm.parse(md), want, `${name} (stock gfm)`);
       assert.strictEqual(mExt.parse(md), want, `${name} (inline-ext parity)`);
     }
-    assert.strictEqual(
-      gfm.parse('_www._a@b.com_'),
-      '<p><em><a href="mailto:www._a@b.com">www._a@b.com</a></em></p>\n',
-      'em-www-und-email (stock gfm)',
-    );
     for (const [name, input, expectedSub] of [
       ['www-und-repeat', 'www._'.repeat(8000) + 'a_b', null],
       ['www-dot-und-repeat', 'www.._'.repeat(8000), null],
