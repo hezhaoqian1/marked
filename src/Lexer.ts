@@ -632,7 +632,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const hasDel = ri.delLDelim === origInlineSets[0].delLDelim;
     const eInLink = st.inLink, eInRaw = st.inRawBlock, eEm = st.linkEmitted;
     const prevLP = st.linkParenPossible, prevHM = li.h, prevUW = li.u;
-    const [prevID0, prevID1] = activeInlineDefer, prevDC = !useDelimStack ? delimCache.get(this) : undefined;
+    const prevID0 = activeInlineDefer[0], prevID1 = activeInlineDefer[1], prevDC = !useDelimStack ? delimCache.get(this) : undefined;
     activeInlineDefer[0] = activeInlineDefer[1] = null;
     type InlineFrame = [
       string, Token[], string, string, boolean, [string, string, string] | undefined,
