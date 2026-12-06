@@ -1,4 +1,70 @@
-# Hourly Brief — Marked Perf & Security Lab (严格回溯审计 #10 双审全闭环 `ba8433f..796cfa0`)
+# Hourly Brief — Marked Perf & Security Lab (审计 #12/#13 双审全闭环 `d9f39c3..7d3eb9d`)
+
+## 0B. 审计 #12 (7/7) + Batch 8A/8B/8C + 审计 #13 (`7d3eb9d` Two-Pass `pairMap` · 双审 `VERDICT: APPROVE`)
+
+> **分支与远端同步**：`ai-lab/marked-perf-security`，`HEAD = 7d3eb9d`（已纯快进同步 `0/0` 至 `github` fork `hezhaoqian1/marked.git`；上游 `origin` 未触碰）。
+
+### 核心提交清单（`d9f39c3..7d3eb9d`）
+
+| Commit | 摘要 | `lib/marked.esm.js` (`raw` / `gz6` / `gz9`) | 审计与门禁 |
+|---|---|---|---|
+| **`d9f39c3`** | 关闭 Audit #12 `[P1-2]`（7/7 全清：`LeadMap V9d` + 单调 `leadChk` + `origN` + `i = li.e`）+ `Parser.ts` `TextRenderer` 主渲染防爆栈 + `T1–T5` 瘦身 | `70,942` (`+151`) / `27,471` (`+29`) / `27,457` | `fd934308` + `63e369d8` 双 `APPROVE`；10k split-closer fuzz `0` diff |
+| **`6cb1b86`** | `refactor`: **Batch 8A** (`rules`/`helpers`/`Instance`/`Renderer`)：合并 `buildRDelim`、派生 `lheadingGfm`、Smi-safe `splitCells`（`i < len ? charCodeAt(i) : -1`，修复越界 `NaN` 去优化） | `70,840` (`-102`) / `27,414` (`-57`, `+86` HR) / `27,399` | `292/292` 正则一致；3,308 篇 0 diff；`fd934308` + `63e369d8` `APPROVE` |
+| **`97f5ec0`** | `refactor`: **Batch 8B** (`Tokenizer.ts`)：去 sticky `TBL_L2`、无分支 `lastLineOf`、缓存 `r/ped/bqS/st`、提取 `isEscEnd` | `70,615` (`-225`) / `27,385` (`-29`, `+115` HR) / `27,374` | 3,308 篇 0 diff；`stress-table-1mb +6.5%`；`fd934308` + `63e369d8` `APPROVE` |
+| **`15e2e8a`** | `refactor`: **Batch 8C** (`Lexer.ts`)：清冗余别名（保留提升的 `URL_CUE_RE` 与 `ext?.startInline` 守卫）、删死分支 `nextSetext === Infinity` | `70,547` (`-68`, 累 `-395`) / `27,346` (`-39`, 累 `-125`, `+154` HR) / `27,338` | 3,308 篇 0 diff；`stress-inline-1mb +11.8%`；`fd934308` + `63e369d8` `APPROVE` |
+| **`7d3eb9d`** | `fix(gfm)`: **关闭 Audit #13 `[P1-1]`（`V7m` 精确两趟 `pairMap` 取代启发式 `openMask` 扫描）**：`leadAt()` sticky `EMAIL_LEAD_RE`、Pass 2 LIFO `pStack`（含 `pStack.at(-1) < pos` 过期帧清理防崩溃/截断）、`pm[pos + n] > 0` 拆分开符保护、`end > leadChk + 3` + `noEmailDot`/`noEmailEnd`、`wwwBadAt()` + `pairMap[-end]` 帧级缓存（`urlBadLim`, `split('.', 3)`） | **`70,631`** (`+462` HR) / **`27,496`** (`+4` HR) / **`27,484`** | **`fd934308` + `63e369d8` 双 `APPROVE`**；`test:specs` 2,156/2,156、`test:unit` 277/277、`lint` 0 警、`A13` ReDoS **14/14 `LINEAR`** |
+
+### 为何用 `V7m` 替代 `V6` & 50,000 纯 Email 对抗样本 10 条差异核查结论
+- 此前 `V6` 在双审中被 **BLOCK**（检出 3 类 Email-only `[P1]` 缺陷：`@` 前超量闭合符吞强调 `_x ._a__@b.c`、`f === 3` Rule 9/10 漏检 `__x ._@b.c___`、`http://`/`www.` 正负缓存互染 `_x http://a_b.c/._d@e.f_` / `__b*www.a@b.c-\_x/__\_!`）。`V7m` 用统一精确两趟 `pairMap` 一次性全部根除，顺带解决 `http://`/`www.` 幽灵开符（`_x http://a.b/_c_`、`*x http://a.b/*c*`、`~~x http://a.b/~~c~~`），且 `raw` 体积比 `V6` 反小 **`-152 B`**。
+- Round-2 双审检出的 2 个 `[P0]`（`[P0-1]` 反引号/`\`+`<` 跳过闭合符导致 `pStack` 过期抛 `TypeError` 或 URL 截断、`[P0-2]` 同 `end` 帧重复 `_www.` `42.7×` `O(N²)`）已在 `7d3eb9d` 全数根除（`same-end-dots-4n` @ 16k `3,179.5 ms → 141.3 ms`，`1.49×` 线性；Oracle `doc 328` 自动恢复原 SHA-256）。
+- **50,000 篇纯 Email 对抗差分中 10 条 `old === mExt && V7 !== mExt` 差异逐条核查（对比 `mExt`、`20e15f0`、`commonmark@0.31.2`、`markdown-it`）：`0` 条真退化**：
+  - **8 / 10（#2, #3, #4, #5, #6, #8, #9, #10）**：`V7` 与 **`commonmark@0.31.2` 和 `markdown-it` 逐字节完全一致**（如 `***_____@b.c_*xmpp:._@b.c___` → `***___<strong>@b.c_*xmpp:.<em>@b.c</em></strong>`），属于修复 `mExt`/`20e15f0` 在 `_____`（`n=5`）`f===3` 上的旧 Rule 9/10 缺陷。
+  - **2 / 10（#1 `_____!+@mailto:_@b.c___mailto:@b.c_\_-`、#7 `_\_-__@b.c_axmpp:__***@__@b.c_+@`）**：`V7` 同样与 **`commonmark@0.31.2` 和 `markdown-it` 的外层强调配对一致**（`_____` 不配对、`***@` 不加粗）；`mExt` 是因 `t.url` 吞掉内层 `_` 后误配了外层定界符。
+- **已登记的微小非阻塞边界**：
+  - `test/lab/oracle-hashes.json` 全量 2,028 篇仅变 2 篇（净 `-1 B / 771,317 B`，仓内 14 篇 / CM 500 篇 / Pedantic 500 篇全 0 变化）：`doc 88`（`+6 B`，`V7m === mExt` 正向修复）、`doc 33`（`-7 B`，`P2` 畸形未闭合反引号内嵌于 `https://` URL 导致 Pass-2 反引号奇偶翻转）。
+  - `P3`：`wwwBadAt` 为保持跨嵌套 `_` 闭合符不相交 `O(n)` 仅剥离尾 `.` 不剥 `_`，外层失败 `www.` 域内嵌套以 Rule 9/10 阻塞的 `__..` 结尾的 `www.`（如 `_www.x._www.a.__.._.e_`）保持纯文本。
+
+### 三组强制基准（`HEAD = 7d3eb9d`，共享宿主机负载较高，已配 `gc=0` 精确堆分配佐证）
+
+#### Group 1：10 篇真实大文档（`828 KB`，9 轮交替，Parity `10/10 SAME`）+ 1 MB 合成语料（`6/6 SAME`）
+| 语料 | 体积 | `20e15f0` (ms) | `ceb4c39` (ms) | `7d3eb9d` (ms) | vs `ceb4c39` | vs `20e15f0` | `gc=0` 堆分配 vs `15e2e8a` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Real README (4 docs) | 248 KB | 70.50 | 64.52 | **42.02** | **+34.9%** | **1.68×** | — |
+| Real LongDoc (3 docs) | 245 KB | 132.65 | 104.74 | **86.86** | **+17.1%** | **1.53×** | — |
+| Real CHANGELOG (3 docs) | 335 KB | 195.96 | 163.00 | **145.59** | **+10.7%** | **1.35×** | — |
+| **ALL 10 Real Docs (GFM)** | **828 KB** | **464.46** | **323.57** | **280.68** | **+13.3%** | **1.65×** | `-1.1%` |
+| ALL 10 Real Docs (CM) | 828 KB | 410.32 | 273.50 | 315.43 | -15.3%* | 1.30× | — |
+| `realistic-1mb` | 1,025 KB | 454.64 | 355.63 | **297.78** | **+16.3%** | **1.53×** | **`-6.64%`** (`-1.97 MB`) |
+| `stress-table-1mb` | 1,025 KB | 738.57 | 481.12 | **456.27** | **+5.2%** | **1.62×** | `84.04 MB` (基线 `84.22 MB`) |
+| `stress-list-1mb` | 1,024 KB | 613.00 | 467.57 | **464.40** | **+0.7%** | **1.32×** | — |
+| `stress-prose-1mb` | 1,024 KB | 135.31 | 60.12 | 79.18 | -31.7%* | 1.71× | — |
+| `stress-blockquote-code-1mb` | 1,024 KB | 281.16 | 209.71 | 237.17 | -13.1%* | 1.19× | — |
+| `stress-inline-1mb` | 1,024 KB | 424.30 | 420.73 | 533.65 | -26.8%* | 0.80×* | **`-7.41%`** (`93.38→86.46 MB`, **`-6.92 MB`!**) |
+
+*\*宿主机本轮存在并发抢占（未改动的 `stress-prose-1mb` 与 CM 同步抖动）；`gc=0` 单线程堆分配证实 `7d3eb9d` 因内置 `leadAt` sticky `EMAIL_LEAD_RE` 消除了 6 万+ 次无效 `t.url()`，`stress-inline-1mb` 净降 **-6.92 MB (-7.41%)**、`realistic-1mb` 净降 **-1.97 MB (-6.64%)**。*
+
+#### Group 2：小文档与冷启动（`small-doc-bench.js --rounds 5`，vs `20e15f0`）
+- **冷启动 1 KB（5 独立进程中位数）**：`51.15 →` **`40.75 ms`**（**`0.80×` / `-20.3%`**；快于 `commonmark.js` `62.23 ms` 与 `markdown-it` `113.72 ms`）
+- **`chat-1kb` (1,008 B)**：GFM **`79.1 µs` (`12.15 MB/s`, `1.73×`)** / CM **`57.4 µs` (`16.75 MB/s`, `1.66×`)**（`2.11× / 1.98×` vs `markdown-it`）
+- **`comment-5kb` (5,031 B)**：GFM **`547.7 µs` (`8.76 MB/s`, `3.29×`)** / CM **`567.5 µs` (`8.45 MB/s`, `3.26×`)**（`1.84× / 1.26×` vs `markdown-it`）
+- **`readme-20kb` (20,516 B)**：GFM **`3,110.9 µs` (`6.29 MB/s`, `2.54×`)** / CM **`2,377.0 µs` (`8.23 MB/s`, `1.78×`)**（`1.70× / 1.71×` vs `markdown-it`）
+
+#### Group 3：打包体积与 `.d.ts` 卫生（`lib/marked.esm.js`）
+- `20e15f0`（上游基线）：`71,093 B` raw / `21,451 B` gz6 / `21,399 B` gz9
+- `ceb4c39`（Batch 5–7 前）：`69,158 B` raw / `27,458 B` gz6 / `27,444 B` gz9
+- **`7d3eb9d`（当前 `HEAD`）**：**`70,631 B` raw（`+462 B` 余量）/ `27,496 B` gz6（`+4 B` D20 余量）/ `27,484 B` gz9**；`lib/marked.d.ts` 精确 `3` 处 `#private;`，`0` 内部字段泄漏。
+
+### V8 Perf Profiler（`d4d64d1a`）热点清单 & 下一步优化路线
+- 基线 `15e2e8a` 证实 `stress-table-1mb` 的 GC 大头（23.3%–29.2%）**不在 `Tokenizer.table` `splitCells`（仅 `-0.4%` 堆）**，而在 **`Renderer.table` 每行 `.map().join('')` 闭包+数组**（4.6% CPU，`-2.1 MB`）和 **`inlineTokens` 每次调用的解构/正则数组分配**（53,752 次/篇）。
+- Top 5 候选（`#4b` `EMAIL_LEAD_RE` 已随 `7d3eb9d` 落地）：
+  1. `Lexer.ts` `activeInlineDefer` 解构改下标（`+1 B gz6`）：全语料堆降 **`-1.4% ~ -3.5%`**（`table -1.19 MB`）。
+  2. `Lexer.ts` `FAST_TEXT_RE` 改 `/y` sticky + `.test(fullSrc)`（`+7 B gz6`）：堆降 **`-3.2% ~ -5.9%`**（`inline -5.5 MB`、`table -2.7 MB`）。
+  3. `Renderer.ts` `table` `.map().join('')` 改 `for..of`（`+4 B gz6`）：`table` 堆降 **`-2.6%` (`-2.1 MB`)**、省 4.6% CPU。
+  4. `Lexer.ts` `isPfx` 首字符门控（`+28 B gz6`）：`inline` 堆降 **`-7.4%` (`-6.9 MB`)**。
+  5. `Tokenizer.ts`/`Lexer.ts` 复用 `findClosingBackticks` 直出 `codespan`（`+67 B gz6`）：`real-10docs`（8,774 处）堆降 **`-2.9%` (`-1.06 MB`)**。
+- **下一步**：当前 D20 余量仅 **`+4 B` gz6**，先用小步可读重构腾出 `~30–60 B` gz6，再逐笔落地 `Renderer.table for..of` → `activeInlineDefer` 下标 + `FAST_TEXT_RE /y` → `isPfx` 门控，每笔带齐 3 组基准 + 预提交审计 + 立即推送 `github`。
+
+---
 
 ## 0A. 严格回溯审计 #10 全闭环（`21f02bf` + `796cfa0` + `bundle-budget.test.js` · 双审 `VERDICT: APPROVE`）
 

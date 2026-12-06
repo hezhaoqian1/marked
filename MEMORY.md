@@ -1,8 +1,33 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-06 · 严格回溯审计 #10 `ba8433f..855c7d1` 双审全闭环 `VERDICT: APPROVE`）
+## 当前主线状态（2026-12-07 · 审计 #12 7/7 + Batch 8A/8B/8C + 审计 #13 `7d3eb9d` 双审全闭环 `VERDICT: APPROVE`）
 
-- **HEAD**: `796cfa0`（+ `test/lab/bundle-budget.test.js` 与 Audit #10 闭环文档提交）on `ai-lab/marked-perf-security`（`stash@{0}` 完好；绝不 `git push` / `--no-verify`）。
+- **HEAD**: **`7d3eb9d`** on `ai-lab/marked-perf-security`（已纯快进同步 **`0/0`** 至 `github` fork `https://github.com/hezhaoqian1/marked.git`；**仅推送 `github` fork**，绝不触碰上游 `origin` `markedjs/marked`，绝不 force push，绝不 `--no-verify`，保留 `stash@{0}`；用户已明确要求每笔过审即合即推）。
+- **硬体积上限（D20，`DECISIONS.md` + `test/lab/bundle-budget.test.js`）**: `lib/marked.esm.js` `gz6 <= 27,500 B` 且 `raw <= 71,093 B`（当前 **`7d3eb9d`**：**`70,631 B` raw (`+462 B` HR)** / **`27,496 B` gz6 (`+4 B` D20 HR)** / `27,484 B` gz9；`lib/marked.d.ts` 精确 `3` 处 `#private;`、`0` 内部字段泄漏）。
+- **最新已推提交（`d9f39c3..7d3eb9d`）**:
+  - **`d9f39c3`**: Audit #12 `[P1-2]` 闭环（7/7 全清：`LeadMap V9d` + `TextRenderer` 主渲染防爆栈）；`70,942 / 27,471 B`。
+  - **`6cb1b86` / `97f5ec0` / `15e2e8a`**: **Batch 8A / 8B / 8C** 可读瘦身（`-395 B` raw / `-125 B` gz6 → `70,547 / 27,346 B`；保留 Smi-safe `splitCells` 与 `ext?.startInline` 守卫 + 提升 `URL_CUE_RE`）；Strict Retrospective Auditor `63e369d8` 正式 `APPROVE`。
+  - **`7d3eb9d`**: **`fix(gfm): replace heuristic openMask scan with exact two-pass pairMap`**（`V7m` 关闭 Audit #13 全部 3 个 `[P1]` + Round-2 2 个 `[P0]`，并顺带修复 `http://`/`www.` 幽灵开符；`leadAt()` sticky `EMAIL_LEAD_RE` 同步使 `stress-inline-1mb` `gc=0` 堆降 **`-7.41%` (`-6.92 MB`)**、`realistic-1mb` 降 **`-6.64%`**；50k 纯 email 差分 10 条差异经 4-oracle 核查 **0 真退化**（8 条精确对齐 CM 0.31.2 + markdown-it，2 条外层强调对齐 CM/mdit）；Oracle 仅变 `doc 88 (+6 B, V7m===mExt)` 与 `doc 33 (-7 B, P2 反引号在 URL 内)`；`doc 328` 自动恢复原 SHA-256；`fd934308` + `63e369d8` 双 `VERDICT: APPROVE`）。
+- **V8 Perf Profiler (`d4d64d1a`) 已交付热点清单**:
+  - `stress-table-1mb` GC 大头（23–29%）在 **`Renderer.table` `.map().join('')`**（4.6% CPU，`-2.1 MB`，`+4 B gz6`）与 **`inlineTokens` 分配**（53,752 次/篇），而非 `splitCells`（仅 `-0.4%`）。
+  - 待落地（先可读瘦身腾出 `~30–60 B` gz6 再逐笔上 + 3 组基准 + 预提交审计 + 推送 `github`）：
+    1. `Renderer.ts` `table` `.map().join('')` → `for..of`（`+4 B gz6`，table `-2.1 MB`）
+    2. `Lexer.ts` `activeInlineDefer` 解构 → 下标读取（`+1 B gz6`，全语料 `-1.4% ~ -3.5%` 堆）
+    3. `Lexer.ts` `FAST_TEXT_RE` → `/y` sticky + `.test(fullSrc)`（`+7 B gz6`，全语料 `-3.2% ~ -5.9%` 堆）
+    4. `Lexer.ts` `inLink`/`paren` 预检守卫（`+13 B gz6`）与 `isPfx` 首字符门控（`+28 B gz6`，inline `-6.9 MB`）
+    5. `Tokenizer.ts`/`Lexer.ts` 复用 `findClosingBackticks` 直出 `codespan`（`+67 B gz6`，`real-10docs` `-1.06 MB`）
+- **活跃长会话角色（复用勿重开，见 `D:\oss-labs\SUBAGENT_POLICY.md`）**:
+  - **Pre-Commit Auditor (`research`, IDLE)**: `fd934308-1793-41f8-8b27-66b461c80e37`
+  - **Strict Retrospective Auditor (`research`, IDLE)**: `63e369d8-ed6c-472e-9a67-4c877de74f27`
+  - **V8 Perf Profiler (`research`, IDLE)**: `d4d64d1a-3b96-4761-8949-84ecccc5d28f`
+  - **Spec and Size Researcher (`research`, IDLE/quota reset)**: `b51c8b09-d878-406d-bc15-e54ebb245557`
+  - **15 分钟 Daemon 心跳**: `task-8444`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+
+---
+
+## 历史基线归档（Audit #4–#10 `ba8433f..796cfa0`）
+
+- **旧 HEAD**: `796cfa0`（+ `test/lab/bundle-budget.test.js` 与 Audit #10 闭环文档提交）on `ai-lab/marked-perf-security`。
 - **硬体积上限（D20，`DECISIONS.md:27` + 自动化门禁 `test/lab/bundle-budget.test.js`）**: `lib/marked.esm.js` `gz6` **`<= 27,500 B`** 且 `raw <= 71,093 B`（当前 `796cfa0`：**`69,158 B` raw** / **`27,458 B` gz6** / `27,444 B` gz9，较 `ba8433f` 净减 **`-31 B` gz6**，余量 **`42 B`**，`lib/marked.d.ts` `0` 内部泄漏，仅 3 处上游 `#private;`）。
 - **严格回溯审计 #10 (`ba8433f..855c7d1` + `test/lab/bundle-budget.test.js`) 双审全闭环 (`fd934308` + `4478a01a` 双 `VERDICT: APPROVE`，0 阻塞 / 0 回归)**:
   - `4478a01a` 独立复核：6,000 篇 4 预设 HTML + AST 差分 **`0/6,000` 差异**、`!FAST_TOK_RE.test` 穷举 BMP **`0/131,072` 差异**、`recheck` 全安全、`0/96` 全 24 方法 `return false` 扩展差异、`matchesFreshBuild: true`、`bundle-budget.test.js` 2/2 PASS。
@@ -53,10 +78,29 @@
   3. **`#4050`（CommonMark §2.2 列表内代码块保留 `\t`）**：`Option E2-slim`（43/43 非启发式）需 `+266 B` gz6，待用户决定是否放宽 D20 至 `27,750 B`。
   4. **严格回溯审计 #10（`ba8433f..HEAD`）** + 上游高价值独立 PR 拆分清单与 Demo 链接就绪文档。
 - **活跃长会话角色（复用勿重开）**:
-  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382`..`ba8433f`，全 `APPROVE`）。
-  - **Strict Retrospective Auditor (`research`, 只读)**: `4478a01a-7900-4b9a-8cf2-66253e1436ad`（已完成 Audit #4/#5/#6/#7/#8/#9 最终 `VERDICT: APPROVE`）。
-  - **Spec and Size Researcher (`research`, 只读)**: `b51c8b09-d878-406d-bc15-e54ebb245557`（复用其零语义压缩与规格边界调研能力）。
-  - **15 分钟 Daemon 心跳**: `635d80dd-edd0-4872-a7c2-564e22848955/task-6095`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+  - **Pre-Commit Auditor (`research`, 只读)**: `fd934308-1793-41f8-8b27-66b461c80e37`（已审完 Cut 1–3 + `e510382`..`796cfa0`，全 `APPROVE`）。
+  - **Strict Retrospective Auditor (`research`, 只读)**: 新会话（替换 `4478a01a`，见下方交接）。
+  - **Spec and Size Researcher (`research`, 只读)**: `b51c8b09-d878-406d-bc15-e54ebb245557`（已交付 Batch 5 `-299 B` gz6 方案，待本次严审修复闭环后再推进）。
+  - **15 分钟 Daemon 心跳**: 已重建（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+
+---
+
+## Strict Retrospective Auditor 会话交接（2026-12-06 · 替换 `4478a01a`）
+
+> 替换原因（符合 `D:\oss-labs\SUBAGENT_POLICY.md` 规则 1）：原 `Strict Retrospective Auditor` (`4478a01a`) 上下文已达 `402,372` tokens，且在执行用户抽查严审（Audit #11 Probe #2）时触发 `HTTP 429 RESOURCE_EXHAUSTED` 进入 `errored` 状态。按规则写入本交接后换新。
+
+### 已完成（带 Commit Hash）
+- `4478a01a` 已完成 Audit #4–#10 双审闭环（最新基线 `HEAD = ceb4c39`：`ba8433f` + `21f02bf` + `796cfa0` + `ceb4c39`）。
+- 在用户发起的 Audit #11 抽查严审（目标：至少找出 3 个真问题，重点看规范退步、正则卡死、体积预算/门禁、扩展兼容）中，`4478a01a` 挂起前已跑出 2 轮高价值对抗探针，暴露出至少 4 条强线索（需新会话逐一独立核实、定界到精确 `file:line` 与最小复现，并补齐剩余 ReDoS / 体积门禁 / 规范退步核查）：
+  1. `hooks.emStrongMask` 兼容退步（`"$a$_b_$c$"`, `"XXX*a*"`, `"X*a*"` 均偏离 `20e15f0`）。
+  2. 自定义 `tokenizer.paragraph` 内重入 `marked.parse()` 或 `this.lexer.blockTokens()` 破坏 `activeDefer[2]` / `mergePara`（将非合并段落错误并入后续 Setext `<h2>`）。
+  3. 自定义 `rules.block.blockquote`（未剥离自身前缀如 `/^\| ([^\n]+)/`）在 `20e15f0` 抛出可捕获 `RangeError: Maximum call stack size exceeded`，而在 `ceb4c39` 迭代 `BlockFrame[]` 中陷入无限堆增长导致 **V8 4 GB Fatal OOM 崩溃**（`silent: true` 无法捕获）。
+  4. `expandBlockquoteTabs`（`src/helpers.ts:183-220`）在嵌套列表/围栏块场景（如 `"> -  - a\n>\t\t\t- - -"` 较 `20e15f0` 与 CM 0.31.2 退步为 `<hr>`；`"> - a\n>   ```\n>   \tcode\n>   ```"` 展开了围栏内 tab）。
+
+### 新会话边界与首轮任务
+- **严格只读**（绝不修改工作区文件，可运行 `node --input-type=module` 内存脚本、读取 `src/`、`test/`、`lib/`）。
+- **硬门禁红线**：D20 `lib/marked.esm.js` `gz6 <= 27,500 B` & `raw <= 71,093 B`、`lib/marked.d.ts` 仅 3 处上游 `#private;` 无泄漏、零 ReDoS / 超线性退化、零规范退步、零扩展兼容破坏。
+- **复现基线**：永久基线 ESM 在 `C:\Users\hezha\.gemini\antigravity-cli\brain\bd209d96-b6c4-4587-a6a5-46e0c5c5541a\scratch\baseline-20e15f0\lib\marked.esm.js`；当前 `ceb4c39` 已构建于 `./lib/marked.esm.js`。
 
 ---
 
