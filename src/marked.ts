@@ -71,11 +71,10 @@ export declare namespace marked {
  *
  * @param options Hash of options
  */
-marked.options =
-  marked.setOptions = function(options: MarkedOptions) {
-    changeDefaults(marked.defaults = markedInstance.setOptions(options).defaults);
-    return marked;
-  };
+export const setOptions = marked.options = marked.setOptions = function(options: MarkedOptions) {
+  changeDefaults(marked.defaults = markedInstance.setOptions(options).defaults);
+  return marked;
+};
 
 /**
  * Gets the original marked default options.
@@ -107,9 +106,10 @@ marked.use = useExtension;
  * Run callback for every token
  */
 
-marked.walkTokens = function(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[]) {
-  return markedInstance.walkTokens(tokens, callback);
-};
+export const walkTokens =
+  marked.walkTokens = function(tokens: Token[] | TokensList, callback: (token: Token) => MaybePromise | MaybePromise[]) {
+    return markedInstance.walkTokens(tokens, callback);
+  };
 
 /**
  * Compiles markdown to HTML without enclosing `p` tag.
@@ -121,34 +121,22 @@ marked.walkTokens = function(tokens: Token[] | TokensList, callback: (token: Tok
  * @param options Hash of options
  * @return String of compiled HTML
  */
-marked.parseInline = markedInstance.parseInline;
+export const parseInline = marked.parseInline = markedInstance.parseInline;
 
 /**
  * Expose
  */
 marked.Parser = _Parser;
-marked.parser = _Parser.parse;
+export const parser = marked.parser = _Parser.parse;
 marked.Renderer = _Renderer;
 marked.TextRenderer = _TextRenderer;
 marked.Lexer = _Lexer;
-marked.lexer = _Lexer.lex;
+export const lexer = marked.lexer = _Lexer.lex;
 marked.Tokenizer = _Tokenizer;
 marked.Hooks = _Hooks;
 marked.parse = marked;
 
-export const options = marked.options;
-export const setOptions = marked.setOptions;
-export const walkTokens = marked.walkTokens;
-/**
- * Compiles inline markdown to HTML.
- *
- * To configure hooks, a renderer, or a tokenizer, create a `Marked` instance
- * and use `Marked#use` instead of passing them as options on each call.
- */
-export const parseInline = marked.parseInline;
-export const parse = marked;
-export const parser = _Parser.parse;
-export const lexer = _Lexer.lex;
+export { setOptions as options, marked as parse };
 export { _defaults as defaults, _getDefaults as getDefaults } from './defaults.ts';
 export { _Lexer as Lexer } from './Lexer.ts';
 export { _Parser as Parser } from './Parser.ts';
