@@ -219,8 +219,8 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const parse: overloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
       const opt = { ...this.defaults, ...options };
-      const { silent, async: isAsync, hooks: h } = opt;
-      const err = (e: unknown) => this.#onError(e as Error, !!silent, !!isAsync);
+      const { hooks: h } = opt;
+      const err = (e: unknown) => this.#onError(e as Error, opt);
 
       // throw error if an extension set async to true but parse was called with async: false
       if (this.defaults.async === true && opt.async === false) {
@@ -238,7 +238,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
         h.block = blockType;
       }
 
-      if (isAsync) {
+      if (opt.async) {
         return (async() => {
           if (h) src = await h.preprocess(src);
           let tokens = await (h ? await h.provideLexer(blockType) : defLex)(src, opt);
@@ -264,7 +264,7 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     return parse;
   }
 
-  #onError(e: Error, silent: boolean, async: boolean): string | Promise<string> {
+  #onError(e: Error, { silent, async }: MarkedOptions<ParserOutput, RendererOutput>): string | Promise<string> {
     e.message += '\nPlease report this to https://github.com/markedjs/marked.';
 
     if (silent) {

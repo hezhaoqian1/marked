@@ -56,7 +56,7 @@ const mkMap = (s: string) => {
   for (let i = 0; i < s.length; i++) a[s.charCodeAt(i)] = 1;
   return a;
 };
-const IS_TOK = mkMap('\\<![*_`~');
+const IS_TOK = mkMap('\\<![`*~_');
 const IS_BLK = mkMap(' \t\n`~#>_*-+0123456789<[');
 const normSrc = (s: string) => (s.includes('\r') ? s.replace(other.carriageReturn, '\n') : s).replaceAll('\0', '\uFFFD');
 const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
@@ -100,15 +100,17 @@ function pedHtml(
   if ((lt === 'text' || lt === 'paragraph') && !t.rules.other.htmlBeginRegex(4).test(fSrc)) return;
   if (pedCl[pm[1]] > end) return t.html(fSrc);
   if (pedCl['>' + (end - pm[1].length - 1)]) return;
-  for (let i = end, m: RegExpExecArray | null; (PED_ATTR_RE.lastIndex = i, m = PED_ATTR_RE.exec(fullSrc)); i += m[0].length) {
+  PED_ATTR_RE.lastIndex = end;
+  for (let m: RegExpExecArray | null; (m = PED_ATTR_RE.exec(fullSrc));) {
     if (m[2]) {
-      const raw = trimTrailingBlankLines(fullSrc.slice(pos, i + m[0].length));
+      const raw = trimTrailingBlankLines(fullSrc.slice(pos, PED_ATTR_RE.lastIndex), 1);
       return { type: 'html', block: true, raw, pre: false, text: raw };
     }
     if (m[1]) {
       for (let j = -1; (j = m[1].indexOf('<', j + 1)) !== -1;) {
-        if (pedCl['>' + (i + j)]) return;
-        pedCl['>' + (i + j)] = 1;
+        const k = '>' + (m.index + j);
+        if (pedCl[k]) return;
+        pedCl[k] = 1;
       }
     }
   }
@@ -188,27 +190,29 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     const [ch, , cOrig, cf] = c;
     const slot = delimSlot(ch, cOrig, cf), cm = urlCloseMask(ch, cOrig, cf);
     const stop = bottom[slot];
-    let oi = c[6];
+    let oi = c[6], o: DelimNode | undefined;
     while (oi >= 0 && delims[oi][4] > stop) {
-      const o = delims[oi];
-      if ((o[3] & 1) && (cm & (1 << delimSlot(o[0], o[2], o[3])))) break;
-      oi = o[6];
+      const d = delims[oi];
+      if ((d[3] & 1) && (cm & (1 << delimSlot(d[0], d[2], d[3])))) { o = d; break; }
+      oi = d[6];
     }
 
-    if (oi < 0 || delims[oi][4] <= stop) {
+    if (!o) {
       bottom[slot] = c[6] >= 0 ? delims[c[6]][4] : -1;
       ci = cf & 1 ? c[7] : unlink(ci);
       continue;
     }
 
-    const o = delims[oi], on = o[5], cn = c[5], use = o[1] > 1 && c[1] > 1 ? 2 : 1;
+    const on = o[5], cn = c[5], use = o[1] > 1 && c[1] > 1 ? 2 : 1;
     const inner: Token[] = [];
     for (let cur = next[on]; cur !== cn; cur = next[cur]) pushNode(inner, nodes[cur], true);
     const wi = nodes.length;
     nodes.push(mkDelimTok(ch, use, fullSrc, o[4] + o[1], c[4], inner));
 
-    if (o[1] -= use) { const n = nodes[on] as Tokens.Text; n.raw = n.text = n.raw.slice(0, o[1]); }
-    if (c[1] -= use) { const n = nodes[cn] as Tokens.Text; n.raw = n.text = n.raw.slice(0, c[1]); }
+    o[7] = ci;
+    c[6] = oi;
+    if (o[1] -= use) { const n = nodes[on] as Tokens.Text; n.raw = n.text = n.raw.slice(0, o[1]); } else unlink(oi);
+    if (c[1] -= use) { const n = nodes[cn] as Tokens.Text; n.raw = n.text = n.raw.slice(0, c[1]); } else ci = unlink(ci);
     c[4] += use;
 
     const L = o[1] ? on : prev[on], R = c[1] ? cn : next[cn];
@@ -216,11 +220,6 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     next.push(R);
     if (L >= 0) next[L] = wi; else head = wi;
     if (R >= 0) prev[R] = wi;
-
-    o[7] = ci;
-    c[6] = oi;
-    if (!o[1]) unlink(oi);
-    if (!c[1]) ci = unlink(ci);
   }
 
   tokens.length = tokBase;
@@ -384,8 +383,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const p = origTok;
     const rb = t.rules.block;
     const b0 = origBlockNormal;
-    const stockPara = t.paragraph === p.paragraph;
-    const mergeAdjacentParagraphs = this.options.gfm && !ped && rb.paragraph === origGfmParagraph;
     const stockBlock = !ped && rb.newline === b0.newline
       && sameProps(t as unknown as Record<string, unknown>, p, BLK_KEYS)
       && sameProps(rb as unknown as Record<string, unknown>, b0 as unknown as Record<string, unknown>, BLK_KEYS);
@@ -505,7 +502,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
         }
 
-        const mergePara = lt === 'paragraph' && (clipped > 0 || (lastToken === lastParagraph && mergeAdjacentParagraphs));
+        const mergePara = lt === 'paragraph' && (clipped > 0 || (lastToken === lastParagraph && this.options.gfm && !ped && rb.paragraph === origGfmParagraph));
 
         // table (gfm), lheading
         if (token = t.table(fSrc)
@@ -533,7 +530,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // prevent paragraph consuming extensions by clipping 'src' to extension start
         const cutSrc = this.#clipExt(fSrc, ext?.startBlock);
         if (st.top) {
-          if (ped && stockPara && rb.paragraph === origBlockPed.paragraph && cutSrc === fSrc) {
+          if (ped && t.paragraph === p.paragraph && rb.paragraph === origBlockPed.paragraph && cutSrc === fSrc) {
             if (pos >= pedEnd) {
               pedEnd = pos + ((pedNoLh ??= new RegExp(origBlockPed.paragraph.source.replace('|' + origLheading.source.slice(1), ''))).exec(fSrc)?.[0].length ?? 0);
             }
@@ -630,8 +627,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const stockUrlGfm = stockCore && ri.url === origInGfm.url;
     const useDelimStack = stockInline && !ped && !maskHook && this.inlineTokens === origInlineTokens;
     const hasDel = ri.delLDelim === origInGfm.delLDelim;
-    const canDeferIn = !useDelimStack && this.inlineTokens === origInlineTokens
-      && (stockCore || sameProps(t as unknown as Record<string, unknown>, origTok, INL_DEF_KEYS));
     const outTokens = tokens;
     const prevLP = st.linkParenPossible, prevHM = st._h, prevUW = st._u;
     const [prevID0, prevID1] = activeInlineDefer, prevDC = !useDelimStack ? delimCache.get(this) : undefined;
@@ -662,7 +657,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             st.linkParenPossible = src.includes(')');
             st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
             noEmailBefore = urlFailEnd = urlBadEnd = 0;
-            lastAt = -2;
+            lastAt = hasUrlCue ? src.lastIndexOf('@') : -1;
             trailingWsStart = stockInline && !st._b && src.includes('\n') ? src.trimEnd().length : src.length;
             htmlHints = btState = null;
           }
@@ -674,7 +669,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         let keepPrevChar = false;
         let prevChar = '';
         let srcLength = Infinity;
-        let pushed = false;
         while (src) {
           if (src.length < srcLength) {
             srcLength = src.length;
@@ -747,7 +741,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               }
               st._e = n;
             } else {
-              if (canDeferIn) activeInlineDefer[0] = this;
+              if (!useDelimStack && this.inlineTokens === origInlineTokens
+                && (stockCore || sameProps(t as unknown as Record<string, unknown>, origTok, INL_DEF_KEYS))) activeInlineDefer[0] = this;
               token = (!useDelimStack && t.emStrong(src, maskedSrc, prevChar))
                 || ((!stockInline || (firstCode === 96 && findClosingBackticks(fullSrc, pos, btState ??= [null, 0]) !== -1)) && t.codespan(src))
                 || ((!stockInline || pos < trailingWsStart) && t.br(src))
@@ -755,17 +750,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 || t.autolink(src);
               activeInlineDefer[0] = null;
               if (token) {
-                const sub = activeInlineDefer[1];
-                if (sub) {
-                  activeInlineDefer[1] = null;
+                if (activeInlineDefer[1]) {
                   (iFrames ??= []).push([
                     src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
                     noEmailBefore, lastAt, urlBadEnd, token, delimCache.get(this),
                     fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
                   ]);
-                  [src, tokens] = sub as [string, Token[]];
+                  [src, tokens] = activeInlineDefer[1] as [string, Token[]];
                   resumed = false;
-                  pushed = true;
                   break;
                 }
                 src = src.slice(token.raw.length);
@@ -780,7 +772,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             const isWww = firstCode === 119 && /^www\.[a-zA-Z0-9-]/.test(src);
             let lt: string | undefined = isWww && pos && ri.url === origInGfm.url ? tokens.at(-1)?.type : '';
             const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
-            const hasAt = stockUrlGfm && (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos < lastAt);
+            const hasAt = stockUrlGfm && pos < lastAt;
             const isPfx = !bw && (isWww || URL_PREFIX_RE.test(src) || (hasAt && /^(?:mailto|xmpp):/.test(src)));
             if (!stockUrlGfm || isPfx || hasAt) {
               let end = fullSrc.length, minU = -1;
@@ -857,8 +849,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             break;
           } else if (fastNoBr && (!hasUrlCue || pos >= urlFailEnd)
             && (raw = FAST_TEXT_RE.exec(src)![0], !hasUrlCue
-              || (((src.charCodeAt(raw.length) !== 95
-                || (lastAt === -2 && (lastAt = fullSrc.lastIndexOf('@')), pos >= lastAt))
+              || (((src.charCodeAt(raw.length) !== 95 || pos >= lastAt)
                 && !URL_CUE_RE.test(raw)) || ((urlFailEnd = pos + raw.length), false)))) {
             pushRawText(tokens, raw, st.inRawBlock, hasEntity);
           } else if (token = t.inlineText(clipSrc)) {
@@ -876,7 +867,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
         }
 
-        if (pushed) continue;
+        if (activeInlineDefer[1]) { activeInlineDefer[1] = null; continue; }
         if (delims) processDelims(tokens, tokBase, delims, fullSrc);
         if (!iFrames?.length) return outTokens;
         let tok: Token, dc: ReturnType<typeof delimCache.get>;

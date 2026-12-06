@@ -110,7 +110,7 @@ export const other = {
   listItemRegex: (bull: string) => {
     let r = listItemRegexCache.get(bull);
     if (!r) {
-      r = new RegExp(`^( {0,3}${bull})((?:[\t ][^\\n]*)?(?:\\n|$))`);
+      r = new RegExp(`^( {0,3}${bull})((?:[ \\t][^\\n]*)?(?:\\n|$))`);
       if (listItemRegexCache.size < 16) listItemRegexCache.set(bull, r);
     }
     return r;
@@ -135,7 +135,6 @@ export const other = {
  */
 
 const hr = hrRegex(4);
-const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
 // The underline may end with spaces or tabs (CommonMark §4.3). Internal
 // spaces or tabs still fail to match, and more than three spaces of indent
 // still do not.
@@ -144,7 +143,7 @@ const bullet = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
 const createLheading = (tablePat: string, tableVal: string) => applyBlockInterrupts(
   /^(?!J(?:[ \t\n]|$)|(?: {4}| {0,3}\t)|Q|G|M|U)((?:.|\n(?![ \t]*\n|O|Q|G|M|Y|U|V))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/,
   other.listInterruptsParagraph, // only paragraph-interrupting lists can interrupt a setext heading
-  'J', bullet,
+  'J', / {0,3}(?:[*+-]|\d{1,9}[.)])/,
   'Y', ` {0,3}(?:${_hrBody})(?:\\n+|$)`, // thematic break can interrupt (non-capturing)
   tablePat, tableVal,
 );
@@ -203,18 +202,15 @@ const blockNormal = {
   fences: /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/,
   heading: /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/,
   hr,
-  html: edit(
+  html: new RegExp(
     '^ {0,3}(?:' // optional indentation
     + `<(${_rawTag})(?:[\\s>]|$)[\\s\\S]*?(?:</(?:${_rawTag})>[^\\n]*\\n*|$)` // (1)
-    + '|M[^\\n]*(\\n+|$)' // (2)
+    + `|${_comment.source}[^\\n]*(\\n+|$)` // (2)
     + '|<\\?(?:>|[\\s\\S]*?(?:\\?>|$))[^\\n]*\\n*' // (3)
     + '|<![a-zA-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
     + '|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)' // (5)
-    + `|(?:</?(Q)(?:[ \\t]+|\\n|/?>|$)|(?:<(?!(?:${_rawTag})(?![a-zA-Z0-9-]))([a-zA-Z][a-zA-Z0-9-]*)(?:J)*?[ \\t]*/?|</[a-zA-Z][a-zA-Z0-9-]*[ \\t]*)>(?=[ \\t]*(?:\\n|$)))[\\s\\S]*?(?:(?:\\n[ \t]*)+\\n|$)` // (6)-(7)
+    + `|(?:</?(${_tag})(?:[ \\t]+|\\n|/?>|$)|(?:<(?!(?:${_rawTag})(?![a-zA-Z0-9-]))([a-zA-Z][a-zA-Z0-9-]*)(?:[ \\t]+[a-zA-Z:_][\\w.:-]*(?:[ \\t]*=[ \\t]*(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s"'=<>` + '`]+))?)*?[ \\t]*/?|</[a-zA-Z][a-zA-Z0-9-]*[ \\t]*)>(?=[ \\t]*(?:\\n|$)))[\\s\\S]*?(?:(?:\\n[ \\t]*)+\\n|$)' // (6)-(7)
     + ')',
-    'M', _comment,
-    'Q', _tag,
-    'J', /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'=<>`]+))?/,
   ),
   lheading,
   list,
@@ -250,15 +246,6 @@ const blockGfm: Record<BlockKeys, RegExp> = {
  * Pedantic grammar (original John Gruber's loose markdown specification)
  */
 
-const pedanticParagraph = edit(
-  _paragraph,
-  'Y', hr,
-  'M', ' *#{1,6} *[^\n]',
-  'G', ' {0,3}>',
-  '|Q|O|U|V', '',
-  'W', lheading, // last, so the replacements above do not match inside it
-);
-
 const _pedTag = '(?!(?:'
   + 'a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub'
   + '|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)'
@@ -276,14 +263,17 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
   heading: /^(#{1,6})(.*)(?:\n+|$)/,
   fences: noopTest, // fences not supported
   lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/,
-  paragraph: pedanticParagraph,
+  paragraph: edit(
+    _paragraph,
+    'Y', hr,
+    'M', ' *#{1,6} *[^\n]',
+    'G', ' {0,3}>',
+    '|Q|O|U|V', '',
+    'W', lheading, // last, so the replacements above do not match inside it
+  ),
 };
 
-/**
- * Inline-Level Grammar
- */
-
-const br = /^( {2,}|\\)\n(?!\s*$)[ \t]*/;
+// Inline-Level Grammar
 
 // list of unicode punctuation marks, plus any missing characters from CommonMark spec
 const _punctuation = /[\p{P}\p{S}]/u;
@@ -312,10 +302,10 @@ const buildRDelim = (core: string, gfm?: boolean) => edit(
 const rDelimCore = (ch: string, q: string, run: string, alt = '', pedantic = false, hasRule6 = true) =>
   (alt ? `^[^_*]*?${alt}[^_*]*?${q}[^_*]*?(?=${alt})|` : '')
   + `[^${ch}]+(?=[^${ch}])` // Consume to delim
-  + `|(?!${q})M(${run})(?=[\\s]|$)` // (1) #*** can only be a Right Delimiter
+  + `|(?!${q})M(${run})(?=\\s|$)` // (1) #*** can only be a Right Delimiter
   + `|J(${run})(?!${q})(?=K|$)` // (2) a***#, a*** can only be a Right Delimiter
-  + `|(?!${q})${pedantic ? '[\\s]' : 'K'}(${run})(?=N)` // (3) Left Delimiter
-  + `|[\\s](${run})(?!${q})(?=R)` // (4) Left Delimiter
+  + `|(?!${q})${pedantic ? '\\s' : 'K'}(${run})(?=N)` // (3) Left Delimiter
+  + `|\\s(${run})(?!${q})(?=R)` // (4) Left Delimiter
   + `|(?!${q})M(${run})(?!${q})(?=R)` // (5) Left or Right Delimiter
   + (hasRule6 ? (pedantic ? `|(?:(?!${q})M|J)(${run})(?!${q})(?=J)` : `|J(${run})(?=J)`) : ''); // (6)
 
@@ -325,7 +315,7 @@ const emStrongRDelimAstCore = rDelimCore('*', '\\*', '\\*+', '__');
 // span, so a code span (matched like `inline.code`), or a backtick run that
 // opens none, is matched whole and kept; only the escapes outside code spans
 // are masked.
-const anyPunctuationOutsideCode = edit(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(M)/, 'M', _punctuation, 'gu');
+const anyPunctuationOutsideCode = /(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\([\p{P}\p{S}])/gu;
 
 // One matched pair of brackets, holding no bracket of its own.
 const _inlineLabelBrackets = /\[(?:\\[\s\S]|[^[\]\\])*\]/;
@@ -360,12 +350,6 @@ for (let i = 0; i < 3; i++) {
 // `_boundedBlockLabel` limits the label itself to 999 items, which is every
 // label CommonMark allows: "A link label can have at most 999 characters
 // inside the square brackets."
-const _boundedBlockLabel = /(?!\s*\])(?:\\[\s\S]|[^[\]\\]){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
-const _boundedInlineLabel = edit(
-  /(?:[^[\]\\]*(?:\[(?:J|\\[\s\S]|[^[\]\\])*\]|\\[\s\S])){0,999}?[^[\]\\]*?/,
-  'J', _inlineLabelBrackets,
-);
-
 const _caseInsensitiveProtocol = ci('https?|ftp');
 const _extendedEmail = /[\w.+-]+@[\w-]+(?:\.[\w-]*[a-zA-Z0-9])+(?![\w-])/;
 
@@ -375,15 +359,14 @@ const _extendedEmail = /[\w.+-]+@[\w-]+(?:\.[\w-]*[a-zA-Z0-9])+(?![\w-])/;
 
 const inlineNormal = {
   _backpedal: noopTest, // only used for GFM url
-  anyPunctuation: edit(/\\(M)/, 'M', _punctuation, 'gu'),
+  anyPunctuation: /\\([\p{P}\p{S}])/gu,
   anyPunctuationOutsideCode,
   autolink: edit(
-    /^<(J:[^\x00- \x7f<>]*|K)>/,
-    'J', /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/,
-    'K', /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*/,
+    /^<([a-zA-Z][a-zA-Z0-9.+-]{1,31}:[^\x00- \x7f<>]*|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)L(?:\.L)*)>/,
+    /L/g, /[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?/,
   ),
   blockSkip,
-  br,
+  br: /^( {2,}|\\)\n(?!\s*$)[ \t]*/,
   code: /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/,
   del: noopTest,
   delLDelim: noopTest,
@@ -400,12 +383,12 @@ const inlineNormal = {
     'M', _title,
   ),
   nolink: edit(/^!?\[(K)\](?:\[\])?/, 'K', _blockLabel),
-  punctuation: edit(/^((?![*_])K)/, 'K', _punctuationOrSpace, 'u'),
+  punctuation: /^((?![*_])[\s\p{P}\p{S}])/u,
   reflink: edit(/^!?\[(J)\]\[(K)\]/, 'J', _inlineLabel, 'K', _blockLabel),
   reflinkSearch: edit(
     /!?\[(J)\]\[(K)\]|!?\[(K)\](?:\[\])?(?!\()/,
-    'J', _boundedInlineLabel,
-    /K/g, _boundedBlockLabel,
+    'J', edit(/(?:[^[\]\\]*(?:\[(?:J|\\[\s\S]|[^[\]\\])*\]|\\[\s\S])){0,999}?[^[\]\\]*?/, 'J', _inlineLabelBrackets),
+    /K/g, /(?!\s*\])(?:\\[\s\S]|[^[\]\\]){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/,
     'g',
   ),
   tag: /^(?:<!--(?:-?>|[\s\S]*?-->)|<\/[a-zA-Z][a-zA-Z0-9-]*\s*>|<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*?\s*\/?>|<\?[\s\S]*?\?>|<![a-zA-Z][^>]*>|<!\[CDATA\[[\s\S]*?\]\]>)/,
@@ -449,7 +432,7 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   emStrongRDelimAst: buildRDelim(emStrongRDelimAstCore, true),
   emStrongLDelim: edit(emStrongLDelimCore, /M/g, _punctuationGfmStrongEm, 'u'),
-  delLDelim: edit(/^~~?(?:(M)|[^\s~])/, 'M', _punctuationGfmStrongEm, 'u'),
+  delLDelim: /^~~?(?:((?!~)[\p{P}\p{S}])|[^\s~])/u,
   delRDelim: buildRDelim(rDelimCore('~', '~', '~~?')),
   url: edit(
     /^(?:mailto:J|xmpp:J(?:\/[a-zA-Z0-9@.]+)?|((?:K):\/\/|www\.)[a-zA-Z0-9-][\w.-]*(?![\w.-])(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))[^\s<]*|M)/,
@@ -468,7 +451,7 @@ const inlineGfm: Record<InlineKeys, RegExp> = {
 
 const inlineBreaks: Record<InlineKeys, RegExp> = {
   ...inlineGfm,
-  br: edit(br, '{2,}', '*'),
+  br: /^( *|\\)\n(?!\s*$)[ \t]*/,
   text: edit(inlineTextGfm, /\{2,\}/g, '*'),
 };
 

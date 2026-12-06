@@ -114,7 +114,7 @@ export function rtrim(str: string, c = ' \t\n') {
   return str.slice(0, end);
 }
 
-export function trimTrailingBlankLines(str: string, keep = 1): string {
+export function trimTrailingBlankLines(str: string, keep = 0): string {
   let end = str.length, blanks = 0;
   for (let c; !end || (c = str.charCodeAt(end - 1)) === 10 || c === 32 || c === 9;) {
     const nl = end ? str.lastIndexOf('\n', end - 1) : -1;
@@ -300,7 +300,7 @@ export function scanLinkSpans(
   skipHtml = true,
 ): string {
   if (mode > 1 ? (!src.includes('\\') && (mode < 3 || !src.includes('``'))) : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
-  const stockCode = mode === 3 || ri.code === origInGfm.code, doHtml = mode < 3 && skipHtml && (mode < 2 || src.includes('<'));
+  const stockCode = mode === 3 || ri.code === origInGfm.code, doHtml = mode < 3 && skipHtml;
   const skipLinkTail = mode < 2 && ri.link === (skipHtml ? origInGfm.link : origInPed.link);
   let bt: BacktickState | null = null, hints: HtmlCloserHints | null = null, out = '', last = 0, depth = 0, lastParen = -2;
   for (let i = 0; i < src.length; i++) {
