@@ -1,4 +1,39 @@
-# Hourly Brief — Marked Perf & Security Lab (审计 #12/#13 双审全闭环 `d9f39c3..7d3eb9d`)
+# Hourly Brief — Marked Perf & Security Lab (Batch 9A/9B 余量回收 + `150df48` V8 优化底线)
+
+## 0C. Batch 9A/9B 可读瘦身（`-305 B raw / -144 B gz6`，余量回到 `+148 B`）& V8 Profiler 固定基线 (`150df48`)
+
+> **分支与远端同步**：`ai-lab/marked-perf-security`，`HEAD = 150df48`（已纯快进同步 `0/0` 至 `github` fork `hezhaoqian1/marked.git`；上游 `origin` 未触碰）。
+
+### 核心提交清单（`57ec421..150df48`）
+
+| Commit | 摘要 | `lib/marked.esm.js` (`raw` / `gz6` / `gz9`) | 审计与门禁 |
+|---|---|---|---|
+| **`57ec421`** | `refactor(lexer)`: **Batch 9A**（仅 `src/Lexer.ts`）：删 `V7m` 遗留死函数 `delimMask`、简化 `emStrongMask` 空值合并、复用局部 `t`、去 Pass-2 `pv` 临时变量、合并 `leadAt` 守卫、删 `activeInlineDefer[1]` 恒真分支、收口 `openMask`/`pfxOk`（短路 `wwwBadAt`）、`#maskBlocks` 改 `len` | `70,479` (`-152`, `+614` HR) / **`27,395`** (`-101`, **`+105` HR**) / `27,387` | `fd934308` **`APPROVE`**；5,000 篇差分 0 diff；`test:specs` 2,156/2,156、`test:unit` 277/277、`oracle` 6/6、`extensions` 35/35 |
+| **`306843a`** | `test(gfm)`: 恢复 `em-www-und-email`（`_www._a@b.com_`）双端对齐断言（`7d3eb9d` 已修复匹配 CM/mdit/`20e15f0`/`mExt`） | 同 `57ec421` | `spec-edge-cases` GFM §6.9 PASS、`eslint` 0 警 |
+| **`150df48`** | `refactor`: **Batch 9B**（`Tokenizer.ts` / `helpers.ts` / `Parser.ts` / `rules.ts`）：`execMaskedLink` 提 `.exec(mSrc)`、`isHrLine` 合并首字符判断、`appendBq`/`stripQuoteMarkers` 简化、`#appendDedentedLinesToItem` 必传 `dedentedStr`、`list` `const bull` 与 `deferItems` 去冗余参数、`#delimSpan` 去恒真 `text.length < src.length`、`trimTrailingBlankLines` 合并 `nl < 0`、`Parser` 提 `isFmt`、`rules` `edit()` 非变异循环（主动回退会破坏按索引拷贝单测的 `Instance.pushValues` `for..of` 与慢 `1.32×` 的 `lastCodePoint` slice） | **`70,326`** (`-153`, 累 `-305`, **`+767` HR**) / **`27,352`** (`-43`, 累 **`-144`**, **`+148` HR**) / **`27,345`** | `fd934308` **`APPROVE`**；**292/292** 编译正则逐字节一致；`test:specs` 2,157/2,157、`unit`+`oracle`+`ext`+`fuzz` 317/317、3,000 篇差分 0 diff |
+
+### 冻结 V8 Profiler 前置基准底线（`HEAD = 150df48`，后续每项单独对比此底线）
+- **产物快照**：`scratch/150df48-esm.js` · 基线存档：`scratch/v8-perf-baseline.{txt,json}` & `scratch/v8-perf-baseline-small.txt`
+- **Group 3（体积 & `.d.ts`）**：**`70,326 B` raw（`+767 B` HR `<= 71,093 B`）/ `27,352 B` gz6（`+148 B` HR `<= 27,500 B`）/ `27,345 B` gz9**；`.d.ts` 精确 `3` 处 `#private;`、`0` 内部泄漏。
+- **Group 1A–1D（9 轮交替大文档 + `--max-semi-space-size=512` 5 轮中位数 `gc=0` 确定性堆分配）**：
+
+| 语料 | 体积 | `20e15f0` med (min) | **`150df48` med (min)** | vs `20e15f0` | **`150df48` `gc=0` 堆分配** |
+|---|---:|---:|---:|---:|---:|
+| `real-readme` (4 docs) | 248 KB | 36.9ms (27.2) | **27.5ms (21.6)** | 1.34× | — |
+| `real-longdoc` (3 docs) | 254 KB | 62.5ms (45.6) | **36.4ms (27.7)** | 1.72× | — |
+| `real-changelog` (3 docs) | 335 KB | 143.8ms (61.8) | **81.7ms (42.7)** | 1.76× | — |
+| **`ALL-10-REAL` (GFM)** | **837 KB** | 402.5ms (272.4) | **245.3ms (133.0)** | **1.64×** | **`37.88 MB` (`gc=0`)** |
+| `ALL-10-REAL` (CM) | 837 KB | 229.6ms (153.3) | 256.7ms (**124.4**) | 0.89× (`min 1.23×`) | — |
+| `realistic-1mb` | 1,025 KB | 265.4ms (196.9) | **172.9ms (150.1)** | **1.53×** | **`50.48 MB` (`gc=0`)** |
+| `stress-prose-1mb` | 1,024 KB | 69.6ms (60.5) | **31.6ms (26.3)** | **2.20×** | **`7.06 MB` (`gc=0`)** |
+| `stress-list-1mb` | 1,024 KB | 236.5ms (226.0) | **176.3ms (149.4)** | **1.34×** | **`72.00 MB` (`gc=0`)** |
+| `stress-table-1mb` | 1,025 KB | 278.3ms (240.3) | **155.3ms (137.8)** | **1.79×** | **`90.37 MB` (`gc=0`)** |
+| `stress-blockquote-code-1mb` | 1,024 KB | 115.8ms (112.2) | **92.9ms (70.9)** | **1.25×** | **`41.96 MB` (`gc=0`)** |
+| `stress-inline-1mb` | 1,024 KB | 265.4ms (244.0) | **197.1ms (174.3)** | **1.35×** | **`87.35 MB` (`gc=0`)** |
+
+- **Group 2（小文档 & 冷启动，5r）**：冷启动 1 KB **`41.09 ms`**（`import 22.90 + parse 18.16`，快于 `commonmark.js 65.84 ms`、`markdown-it 95.89 ms`）；`chat-1kb` `139.4 / 109.9 µs`（`6.90 / 8.75 MB/s`）；`comment-5kb` `860.6 / 685.6 µs`（`5.57 / 7.00 MB/s`）；`readme-20kb` `4,276.8 / 3,571.2 µs`（`4.57 / 5.48 MB/s`）。
+
+---
 
 ## 0B. 审计 #12 (7/7) + Batch 8A/8B/8C + 审计 #13 (`7d3eb9d` Two-Pass `pairMap` · 双审 `VERDICT: APPROVE`)
 
