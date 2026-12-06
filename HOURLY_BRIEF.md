@@ -1,4 +1,29 @@
-# Hourly Brief — Marked Perf & Security Lab (Batch 9A/9B 余量回收 + `150df48` V8 优化底线)
+# Hourly Brief — Marked Perf & Security Lab (V8 Cuts 1–3 + 严格回溯审计 #14 `VERDICT: APPROVE`)
+
+## 0D. V8 Profiler 单项优化 Cuts 1–3 (`8154d85..dab42a5`) & 严格回溯质量审计 #14 (`VERDICT: APPROVE`)
+
+> **分支与远端同步**：`ai-lab/marked-perf-security`，`HEAD = dab42a5`（已纯快进同步 `0/0` 至 `github` fork `hezhaoqian1/marked.git`；上游 `origin` 未触碰）。本轮按要求暂缓 Cut 4–6，回头完成全维度质量严审。
+
+### V8 Cuts 1–3 单项落地与相对 `150df48` 固定底线收益（每刀独立交错 bench + `gc=0` 堆对比）
+
+| Cut / Commit | 改动 | 体积（`raw` / `gz6` / `gz9`） | 单项 vs 上一提交（`gc=0` 堆 / 延迟） | 累计 vs `150df48` 底线 | 审计 |
+|---|---|---|---|---|---|
+| **`150df48`**（固定底线） | Batch 9B 回收后基准 | `70,326` (`+767` HR) / **`27,352`** (`+148` HR) / `27,345` | — | 基准 (`gc=0` 7/7) | `fd934308` + `63e369d8` `APPROVE` |
+| **Cut 1** (`8154d85`) | `src/Renderer.ts`: `table()` `.map().join('')` → 内联 `for..of` | `70,395` (`+69`) / **`27,360`** (`+8`, `+140` HR) / `27,354` | `stress-table-1mb` **`+19.3%` med (`+6.6%` min)**、堆 **`-0.98 MB (-1.08%)`**；`realistic-1mb` 堆 **`-1.16 MB (-2.35%)`** | 同左；`ALL-10-REAL` GFM `min +12.2%` / CM `+20.9%`；冷启动 `41.63 ms` | `fd934308` + `63e369d8` `APPROVE` |
+| **Cut 2** (`e8d727e`) | `src/Lexer.ts`: `activeInlineDefer` 解构 → 下标读取（1 行） | `70,402` (`+7`) / **`27,363`** (`+3`, `+137` HR) / `27,357` | **7/7 语料齐降**：`table -6.38 MB (-7.26%)`、`list -3.85 MB (-5.31%)`、`ALL-10 -1.91 MB (-5.04%)`、`real-1mb -1.33 MB (-2.74%)` | `table -8.72 MB (-9.67%)`、`real-1mb -3.00 MB (-5.98%)`、`ALL-10 -1.38 MB (-3.70%)`；冷启动 **`40.19 ms`** | `fd934308` + `63e369d8` `APPROVE` |
+| **Cut 3** (`dab42a5`) | `src/Lexer.ts`: `FAST_TEXT_RE` 改 `/y` sticky + `.test(fullSrc)`（4 行） | `70,443` (`+41`, 累 `+117`, `+650` HR) / **`27,364`** (`+1`, 累 **`+12`**, **`+136` HR**) / **`27,355`** (`-2`) | **7/7 语料再齐降**：`inline -5.63 MB (-6.52%)`、`table -3.32 MB (-4.05%)`、`ALL-10 -1.53 MB (-4.21%)`、`real-1mb -1.66 MB (-3.47%)`、`prose -6.08%` | **`table -11.41 MB (-12.68%)`**、**`prose -9.08%`**、**`ALL-10 -3.29 MB (-8.66%)` (`+23.3%` med)**、**`real-1mb -4.33 MB (-8.56%)` (`min +14.2%`)**、**`inline -6.49 MB (-7.44%)` (`min +16.3%`)**；小文档 `chat-1kb 81.7/56.9 µs` (`2.03×/2.51×` vs `markdown-it`)、`comment-5kb 529.1/509.1 µs`、`readme-20kb 3,336.3/2,990.7 µs` | `63e369d8` (Audit #14) **`APPROVE`** |
+
+### 严格回溯质量审计 #14（只读子代理 `63e369d8` · 覆盖 `7d3eb9d..dab42a5` 全部 7 笔核心改动）
+- **最终结论**：**`VERDICT: APPROVE`** — **`0` `[P0]`、`0` `[P1]`、`0` `[P2]`**，全部 4 大审查维度 PASS：
+  1. **规范测试退步**：**PASS** — `0 / 5,000` 篇差分 vs `150df48`（5 预设含 `\r\n`/`\0`/代理对/孤立反引号/波浪号/`urlFailEnd`/`iFrames`/`pairMap`/表格）；`0 / 192` `isHrLine`+`trimTrailingBlankLines` 差分 vs `20e15f0` & CM 0.31.2；`0 / 114` `Lexer.rules` 正则差分；`differential-oracle` **6/6 PASS**（2,028 篇 SHA-256 逐字节一致）；`test:specs` + `test:unit` + `oracle` + `ext` + `fuzz` **2,474/2,474 PASS**。
+  2. **正则卡死 / ReDoS / `O(n²)`**：**PASS** — `recheck` 编程扫描 **10/10 SAFE/LINEAR**（`FAST_TEXT_RE /y`、`EMAIL_LEAD_RE`、`URL_CUE_RE` 等全安全）；`redos-inline-check.js` **64/64 PASS（0 SUPERLINEAR，12/12 语义/安全 PASS）**；新增 **13/13** Cut 3 & Batch 9B 扩展向量全部线性（`0.07×–2.16×`）。
+  3. **打包体积预算 & `.d.ts` 卫生**：**PASS** — 磁盘 `lib/marked.esm.js` = **`70,443 B` raw (`+650 B` HR) / `27,364 B` gz6 (`+136 B` HR) / `27,355 B` gz9**，`matchesFreshBuild: true`（`70,443 === 70,443`）；`lib/marked.d.ts` 精确 `3` 处 `#private;`、`0` 内部字段泄漏；`test:budget` 2/2、`test:lint` 0 警、`test:types` PASS。
+  4. **扩展兼容**：**PASS** — `extensions-compat` **35/35 PASS**；`hooks: { emStrongMask: undefined/null/false/0/'' }` 10/10 对齐 `20e15f0`；事后 monkey-patch `Hooks.prototype.emStrongMask` 生效；8 条畸形自定义 inline 正则（含负 `lLength` 前瞻 `/^\*(?=(.+))/`）安全收敛；`Renderer.table` 子类 `null`/`undefined`/`''`/number/`return false`/稀疏数组 7/7 对齐 `20e15f0`。
+- **非阻塞 `[P3]` 记录**：
+  - `[P3-1]`：`test/lab/spec-edge-cases.test.js` 中 5 处单次 `performance.now()` 计时断言在 Windows GC 尖峰下偶发抖动（`redos-inline-check.js` 中位数计时 64/64 稳定通过），后续可改为 3 次中位数消抖。
+  - `[P3-2]`：`Renderer.table` `for..of` 恢复上游 `20e15f0` 的 `+=` 语义并额外支持 `Set` 等可迭代对象（信息提示）。
+
+---
 
 ## 0C. Batch 9A/9B 可读瘦身（`-305 B raw / -144 B gz6`，余量回到 `+148 B`）& V8 Profiler 固定基线 (`150df48`)
 

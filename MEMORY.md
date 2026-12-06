@@ -1,24 +1,22 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-07 · Batch 9A/9B 回收 `+148 B gz6` 余量 + `150df48` V8 基准存底完成）
+## 当前主线状态（2026-12-07 · V8 Cuts 1–3 完成 + 严格回溯质量审计 #14 `VERDICT: APPROVE`）
 
-- **HEAD**: **`150df48`** on `ai-lab/marked-perf-security`（已纯快进同步 **`0/0`** 至 `github` fork `https://github.com/hezhaoqian1/marked.git`；**仅推送 `github` fork**，绝不触碰上游 `origin` `markedjs/marked`，绝不 force push，绝不 `--no-verify`，保留 `stash@{0}`；用户已明确要求每笔过审即合即推）。
-- **硬体积上限（D20，`DECISIONS.md` + `test/lab/bundle-budget.test.js`）**: `lib/marked.esm.js` `gz6 <= 27,500 B` 且 `raw <= 71,093 B`（当前 **`150df48`**：**`70,326 B` raw (`+767 B` HR)** / **`27,352 B` gz6 (`+148 B` D20 HR)** / `27,345 B` gz9；较 `7d3eb9d` 累计净减 `-305 B raw / -144 B gz6`；`lib/marked.d.ts` 精确 `3` 处 `#private;`、`0` 内部字段泄漏）。
-- **最新已推提交（`d9f39c3..150df48`）**:
-  - **`d9f39c3`..`7d3eb9d`**: Audit #12 (7/7) + Batch 8A/8B/8C (`-395 B raw / -125 B gz6`) + Audit #13 (`V7m` exact two-pass `pairMap`, dual `APPROVE`, `70,631 / 27,496 B`).
-  - **`57ec421`**: **Batch 9A**（仅 `src/Lexer.ts`，`-152 B raw / -101 B gz6` → `70,479 / 27,395 B`，`+105 B` HR；`fd934308` `APPROVE`，5,000 篇差分 0 diff）。
-  - **`306843a`**: `test(gfm)` 恢复 `em-www-und-email` 双端对齐断言（`7d3eb9d` 已修复匹配 CM/mdit/`20e15f0`/`mExt`）。
-  - **`150df48`**: **Batch 9B**（`Tokenizer.ts`/`helpers.ts`/`Parser.ts`/`rules.ts`，`-153 B raw / -43 B gz6` → **`70,326 / 27,352 B`**，**`+148 B` HR**；`fd934308` `APPROVE`，292/292 正则一致，2,157/2,157 specs，3,000 篇差分 0 diff）。
-- **冻结的 V8 Profiler 固定基准底线（`150df48`，`scratch/150df48-esm.js` & `scratch/v8-perf-baseline.{txt,json}`）**:
-  - `gc=0` 单线程堆分配（`--max-semi-space-size=512`，5r 中位数，7/7 `gc=0`）：`ALL-10-REAL 37.88 MB`、`realistic-1mb 50.48 MB`、`stress-prose-1mb 7.06 MB`、`stress-list-1mb 72.00 MB`、`stress-table-1mb 90.37 MB`、`stress-blockquote-code-1mb 41.96 MB`、`stress-inline-1mb 87.35 MB`。
-  - 9r 交替大文档：`ALL-10-REAL (GFM) 245.3ms (min 133.0, 1.64×)`、`realistic-1mb 172.9ms (150.1, 1.53×)`、`stress-table-1mb 155.3ms (137.8, 1.79×)`、`stress-inline-1mb 197.1ms (174.3, 1.35×)`；冷启动 1 KB `41.09 ms`。
-- **V8 Profiler 逐项优化规则（用户明确要求：一项一提交、每项单独跑 `v8-bench.mjs` + `small-doc-bench.js` 对比 `150df48` 底线与上一提交，绝不混包）**:
-  1. `Renderer.ts` `table()` `.map().join('')` → `for..of`（`+4 B gz6`，table `-2.1 MB`）
-  2. `Lexer.ts` `activeInlineDefer` 解构 → 下标读取（`+1 B gz6`，全语料 `-1.4% ~ -3.5%` 堆）
-  3. `Lexer.ts` `FAST_TEXT_RE` → `/y` sticky + `.test(fullSrc)`（`+7 B gz6`，全语料 `-3.2% ~ -5.9%` 堆）
-  4. `Lexer.ts` `inLink`/`paren` 预检守卫（`+13 B gz6`）
-  5. `Lexer.ts` `isPfx` 首字符门控（`+28 B gz6`，inline `-6.9 MB`）
-  6. `Tokenizer.ts`/`Lexer.ts` 复用 `findClosingBackticks` 直出 `codespan`（`+67 B gz6`，`real-10docs` `-1.06 MB`）
+- **HEAD**: **`dab42a5`** on `ai-lab/marked-perf-security`（已纯快进同步 **`0/0`** 至 `github` fork `https://github.com/hezhaoqian1/marked.git`；**仅推送 `github` fork**，绝不触碰上游 `origin` `markedjs/marked`，绝不 force push，绝不 `--no-verify`，保留 `stash@{0}`）。
+- **硬体积上限（D20，`DECISIONS.md` + `test/lab/bundle-budget.test.js`）**: `lib/marked.esm.js` `gz6 <= 27,500 B` 且 `raw <= 71,093 B`（当前 **`dab42a5`**：**`70,443 B` raw (`+650 B` HR)** / **`27,364 B` gz6 (`+136 B` D20 HR)** / `27,355 B` gz9；较 `150df48` 固定底线仅增 `+117 B raw / +12 B gz6`；`lib/marked.d.ts` 精确 `3` 处 `#private;`、`0` 内部字段泄漏）。
+- **最新已推提交（`57ec421..dab42a5`）**:
+  - **`57ec421` / `306843a` / `150df48`**: Batch 9A/9B 可读瘦身（`-305 B raw / -144 B gz6` → `70,326 / 27,352 B`，`+148 B` HR）+ `em-www-und-email` 对齐断言恢复；`150df48` 冻结为 V8 固定基准底线（`scratch/150df48-esm.js` & `scratch/v8-perf-baseline.{txt,json}`）。
+  - **`8154d85`**（**V8 Cut 1**）：`Renderer.ts` `table()` `.map().join('')` → 内联 `for..of`（`+69 B raw / +8 B gz6`；`stress-table-1mb` `+19.3%` med / `+6.6%` min、堆 `-0.98 MB`，`realistic-1mb` 堆 `-1.16 MB`）。
+  - **`e8d727e`**（**V8 Cut 2**）：`Lexer.ts` `activeInlineDefer` 解构 → 下标读取（`+7 B raw / +3 B gz6`；7/7 语料 `gc=0` 堆齐降：`table -6.38 MB` 单项 / `-8.72 MB` 累计、`list -3.85 MB`、`ALL-10 -1.91 MB`、`real-1mb -1.33 MB`）。
+  - **`dab42a5`**（**V8 Cut 3**）：`Lexer.ts` `FAST_TEXT_RE` → `/y` sticky + `.test(fullSrc)`（`+41 B raw / +1 B gz6 / -2 B gz9`；7/7 语料 `gc=0` 堆再齐降：`inline -5.63 MB` 单项 / `-6.49 MB (-7.44%)` 累计、`table -3.32 MB` 单项 / **`-11.41 MB (-12.68%)` 累计**、`ALL-10 -3.29 MB (-8.66%)` 累计、`real-1mb -4.33 MB (-8.56%)` 累计、`prose -9.08%` 累计）。
+- **严格回溯质量审计 #14（`63e369d8`，覆盖 `7d3eb9d..dab42a5` 全部 7 笔改动）— `VERDICT: APPROVE`**:
+  - **0 `[P0]` / 0 `[P1]` / 0 `[P2]`**；规范差分 `0/5,000`、`0/192`、`0/114` 正则、`oracle` 6/6；`recheck` 10/10 SAFE/LINEAR、`redos-inline-check` 64/64 PASS（0 SUPERLINEAR）+ 13/13 新向量线性；`matchesFreshBuild: true`、`test:budget` 2/2、`test:lint` 0 警、`test:types` PASS；`extensions-compat` 35/35、畸形自定义规则 8/8、子渲染器 7/7 全部 PASS。
+  - 非阻塞 `[P3-1]`：`spec-edge-cases.test.js` 5 处单次计时断言在 Windows GC 尖峰下偶发抖动，后续可改 3 次中位数。
+- **待用户指令再继续的 V8 Profiler 候选（每项独立 bench 对比 `150df48` 底线，收益在噪声里直接舍弃）**:
+  - Cut 4: `Lexer.ts` `inLink`/`paren` 预检守卫（预计 `+13 B gz6`）
+  - Cut 5: `Lexer.ts` `isPfx` 首字符门控（预计 `+28 B gz6`，目标 `stress-inline-1mb`）
+  - Cut 6: `Tokenizer.ts`/`Lexer.ts` 复用 `findClosingBackticks` 直出 `codespan`（预计 `+67 B gz6`，目标 `real-10docs` 8,774 codespans）
+  - Bonus: `Lexer.ts:360` `activeDefer` / `helpers.ts:191` `findClosingBackticks` / `Tokenizer.ts:445` `endsListItem` 解构改下标（需单测是否超噪声）
 - **活跃长会话角色（复用勿重开，见 `D:\oss-labs\SUBAGENT_POLICY.md`）**:
   - **Pre-Commit Auditor (`research`, IDLE)**: `fd934308-1793-41f8-8b27-66b461c80e37`
   - **Strict Retrospective Auditor (`research`, IDLE)**: `63e369d8-ed6c-472e-9a67-4c877de74f27`
