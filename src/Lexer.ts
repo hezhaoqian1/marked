@@ -43,12 +43,17 @@ const isStockInlineCore = (t: { rules: _Tokenizer['rules'] }) =>
   && origInlineSets.some(s => sameProps(t.rules.inline as unknown as Record<string, unknown>, s as unknown as Record<string, unknown>));
 
 const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
-const EMAIL_LEAD_RE = /[\w.+-]*(@[\w-]+\.)?/y;
+const EMAIL_LOCAL_RE = /[\w.+-]*/y, EMAIL_DOM_RE = /@[\w-]+\./y;
 const leadAt = (s: string, pos: number, chk: number): number => {
   if (pos < Math.abs(chk)) return chk;
-  EMAIL_LEAD_RE.lastIndex = pos;
-  const m = EMAIL_LEAD_RE.exec(s)!;
-  return m[1] ? EMAIL_LEAD_RE.lastIndex - m[1].length : -(EMAIL_LEAD_RE.lastIndex + 1);
+  EMAIL_LOCAL_RE.lastIndex = pos;
+  EMAIL_LOCAL_RE.test(s);
+  const j = EMAIL_LOCAL_RE.lastIndex;
+  if (s.charCodeAt(j) === 64) {
+    EMAIL_DOM_RE.lastIndex = j;
+    if (EMAIL_DOM_RE.test(s)) return j;
+  }
+  return -(j + 1);
 };
 const wwwBadAt = (s: string, e: number): number => {
   while (s[e - 1] === '.') e--;
