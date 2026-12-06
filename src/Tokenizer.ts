@@ -1266,15 +1266,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   html(src: string): Tokens.HTML | undefined {
-    const r = this.rules, cap = r.block.html.exec(src);
+    const r = this.rules, lt = this.lexer?.state.lastToken;
+    // an html block of type 7 cannot interrupt a paragraph, so a lazy
+    // continuation line that starts one continues the paragraph instead
+    if ((isTextToken(lt) || (!this.options.pedantic && lt?.type === 'def')) && !r.other.htmlBeginRegex(4).test(src)) {
+      return;
+    }
+    const cap = r.block.html.exec(src);
     if (cap) {
-      // an html block of type 7 cannot interrupt a paragraph, so a lazy
-      // continuation line that starts one continues the paragraph instead
-      const lt = this.lexer.state.lastToken;
-      if ((isTextToken(lt) || (!this.options.pedantic && lt?.type === 'def')) && !r.other.htmlBeginRegex(4).test(src)) {
-        return;
-      }
-
       const raw = trimTrailingBlankLines(cap[0]);
       return {
         type: 'html',

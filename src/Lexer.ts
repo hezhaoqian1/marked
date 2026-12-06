@@ -9,10 +9,12 @@ import {
   origBlockNormal,
   origBlockPed,
   origBlockSkip,
+  origBlockquoteSetextReplace2,
   origGfmParagraph,
   origInlineSets,
   origLheading,
   origLheadingGfm,
+  origListItemRegex,
   origPedTag,
   origPunct,
 } from './rules.ts';
@@ -33,7 +35,7 @@ import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
 const TOK_KEYS = Object.keys(origTok);
-const BLK_KEYS = TOK_KEYS.slice(2, 10);
+const BLK_KEYS = TOK_KEYS.slice(1, 10);
 const INL_KEYS = TOK_KEYS.slice(14);
 const INL_DEF_KEYS = INL_KEYS.slice(4, 9);
 const [origInGfm] = origInlineSets, INL_R_KEYS = Object.keys(origInGfm);
@@ -41,7 +43,7 @@ const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys 
 function isStockInlineCore(t: { rules: _Tokenizer['rules'] }): boolean {
   const ri = t.rules.inline as unknown as Record<string, unknown>;
   return sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS)
-    && origInlineSets.some(s => ri.url === s.url && ri.br === s.br && sameProps(ri, s as unknown as Record<string, unknown>));
+    && origInlineSets.some(s => sameProps(ri, s as unknown as Record<string, unknown>));
 }
 
 const URL_PREFIX_RE = /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i;
@@ -95,8 +97,9 @@ function pedHtml(
   }
   if (pos >= pedCl['']) return;
   const end = pos + pm[0].length;
+  if ((lt === 'text' || lt === 'paragraph') && !t.rules.other.htmlBeginRegex(4).test(fSrc)) return;
   if (pedCl[pm[1]] > end) return t.html(fSrc);
-  if (pedCl['>' + (end - pm[1].length - 1)] || ((lt === 'text' || lt === 'paragraph') && !t.rules.other.htmlBeginRegex(4).test(fSrc))) return;
+  if (pedCl['>' + (end - pm[1].length - 1)]) return;
   for (let i = end, m: RegExpExecArray | null; (PED_ATTR_RE.lastIndex = i, m = PED_ATTR_RE.exec(fullSrc)); i += m[0].length) {
     if (m[2]) {
       const raw = trimTrailingBlankLines(fullSrc.slice(pos, i + m[0].length));
@@ -383,15 +386,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const b0 = origBlockNormal;
     const stockPara = t.paragraph === p.paragraph;
     const mergeAdjacentParagraphs = this.options.gfm && !ped && rb.paragraph === origGfmParagraph;
-    const stockBlock = !ped && t.space === p.space && rb.newline === b0.newline
+    const stockBlock = !ped && rb.newline === b0.newline
       && sameProps(t as unknown as Record<string, unknown>, p, BLK_KEYS)
       && sameProps(rb as unknown as Record<string, unknown>, b0 as unknown as Record<string, unknown>, BLK_KEYS);
     const stockLhRule = rb.lheading === origLheading || rb.lheading === origLheadingGfm;
     const stockLheading = t.lheading === p.lheading && stockLhRule;
     let frames: BlockFrame[] | undefined;
     let pending: BlockFrame[] | undefined;
-    const canDefer = this.blockTokens === origBlockTokens;
-    const canDeferList = canDefer && t.list === p.list, canDeferBq = canDefer && t.blockquote === p.blockquote;
+    const canDefer = this.blockTokens === origBlockTokens, ro = t.rules.other;
     let fSrc = src, fToks = tokens, clipped = +lastParagraphClipped;
     let fullSrc = fSrc, nextSetext = -1, nextBlank = -1, pedEnd = -1, pedDef = 0, lastEndsNl: boolean;
     let pedCl: Record<string, number> | null = null;
@@ -464,11 +466,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
           // fences, heading, hr, blockquote, list, html
           if (token = t.fences(fSrc) || t.heading(fSrc) || t.hr(fSrc)
-              || (canDeferBq && (activeDefer[1] = pending ??= []), token = t.blockquote(fSrc), activeDefer[1] = null, token)
-              || (canDeferList && (activeDefer[1] = pending ??= []), token = t.list(fSrc), activeDefer[1] = null, token)
+              || (canDefer && t.blockquote === p.blockquote && rb.blockquote === b0.blockquote && ro.blockquoteSetextReplace2 === origBlockquoteSetextReplace2 && (activeDefer[1] = pending ??= []), t.blockquote(fSrc))
+              || (canDefer && t.list === p.list && rb.list === b0.list && ro.listItemRegex === origListItemRegex && (activeDefer[1] = pending ??= []), t.list(fSrc))
               || (ped && t.html === p.html && rb.html === origBlockPed.html ? pedHtml(t, fSrc, fullSrc, pos, pedCl ??= Object.create(null), lt) : t.html(fSrc))) {
             if (pending?.length) {
               const fs = frames ??= [];
+              if (fs.length > src.length * 4 + 64) {
+                this.#infiniteLoopError(fSrc.charCodeAt(0));
+                return tokens;
+              }
               fs.push([fSrc, fToks, token, st.top, st.inBlockquote, fullSrc, nextSetext, nextBlank, pedEnd, pedDef, pedCl]);
               for (const f of pending) fs.push(f);
               pending.length = 0;

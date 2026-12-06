@@ -1412,5 +1412,76 @@ describe('ReDoS time-complexity regression suite', () => {
         { sizes: [1600, 3200], options: PEDANTIC, maxMs: 80, maxRatio: 4.8 },
       );
     });
+
+    it('Audit #11 [P0-2]: keeps tight-list HTML type-7 lines strictly linear across GFM, CommonMark, and Pedantic', () => {
+      assertLinearScaling(
+        'audit11-list-html7-gfm',
+        (n) => '- a\n' + '  <x>\n'.repeat(n),
+        { sizes: [4000, 8000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit11-list-html7-cm',
+        (n) => '- a\n' + '  <x>\n'.repeat(n),
+        { sizes: [4000, 8000], options: COMMONMARK, maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit11-list-html7-gfm-wide',
+        (n) => '- a\n' + '  <x class="foo">\n'.repeat(n),
+        { sizes: [2000, 4000], maxMs: 80, maxRatio: 2.9 },
+      );
+      assertLinearScaling(
+        'audit11-list-ped-html',
+        (n) => '- a\n' + '  <x>\n'.repeat(n) + '  </x>',
+        { sizes: [6000, 12000], options: PEDANTIC, maxMs: 90, maxRatio: 2.9 },
+      );
+      // Verify semantics: type-7 continues tight list item, while type-6 interrupts, and standalone Tokenizer.html works without .lexer
+      const gfm = new Marked(DEFAULT_GFM);
+      assert.strictEqual(gfm.parse('- a\n  <x>\n  y'), '<ul>\n<li>a\n<x>\ny</li>\n</ul>\n');
+      assert.strictEqual(gfm.parse('- a\n  <div>\n  y'), '<ul>\n<li>a<div>\ny</li>\n</ul>\n');
+      const standaloneTok = new Tokenizer();
+      standaloneTok.rules = new Lexer(DEFAULT_GFM).tokenizer.rules;
+      assert.strictEqual(standaloneTok.html('plain'), undefined);
+    });
+
+    it('Audit #11 [P0-1]: non-shrinking custom container/inline rules throw catchable RangeError (and respect silent: true) instead of heap OOM', () => {
+      const cases = [
+        ['custom rules.block.blockquote', '| hello', (m) => {
+          const orig = m.Lexer.rules.block.gfm.blockquote;
+          m.Lexer.rules.block.gfm.blockquote = /^\| ([^\n]+)/;
+          return () => { m.Lexer.rules.block.gfm.blockquote = orig; };
+        }],
+        ['custom rules.other.blockquoteSetextReplace2', '> hello', (m) => {
+          const ro = new m.Lexer(DEFAULT_GFM).tokenizer.rules.other;
+          const orig = ro.blockquoteSetextReplace2;
+          ro.blockquoteSetextReplace2 = /^$/;
+          return () => { ro.blockquoteSetextReplace2 = orig; };
+        }],
+        ['custom rules.block.list + listItemRegex', ':: hello', (m) => {
+          const ro = new m.Lexer(DEFAULT_GFM).tokenizer.rules.other;
+          const origL = m.Lexer.rules.block.gfm.list;
+          const origR = ro.listItemRegex;
+          m.Lexer.rules.block.gfm.list = /^(::)/;
+          ro.listItemRegex = () => /^()(::[^\n]*)/;
+          return () => { m.Lexer.rules.block.gfm.list = origL; ro.listItemRegex = origR; };
+        }],
+      ];
+      for (const [name, md, setup] of cases) {
+        const mThrow = new Marked(DEFAULT_GFM);
+        const restore1 = setup(mThrow);
+        try {
+          assert.throws(() => mThrow.parse(md), RangeError, `${name} (silent: false) must throw catchable RangeError`);
+        } finally {
+          restore1();
+        }
+        const mSilent = new Marked({ ...DEFAULT_GFM, silent: true });
+        const restore2 = setup(mSilent);
+        try {
+          const out = mSilent.parse(md);
+          assert.ok(out.includes('An error occurred:'), `${name} (silent: true) must return error HTML, got: ${out}`);
+        } finally {
+          restore2();
+        }
+      }
+    });
   });
 });

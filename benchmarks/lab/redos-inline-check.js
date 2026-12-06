@@ -9,6 +9,7 @@ const REPO_ROOT = resolve(__dirname, '../..');
 const DEFAULT_TARGET = resolve(REPO_ROOT, 'lib/marked.esm.js');
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
+const COMMONMARK = { gfm: false, breaks: false, pedantic: false };
 const GFM_INLINE_EXT = {
   ...DEFAULT_GFM,
   extensions: [{ name: 'noop', level: 'inline', tokenizer() { return undefined; } }],
@@ -300,6 +301,28 @@ export const CHECK_VECTORS = [
     options: DEFAULT_GFM,
     sizes: [1000, 2000],
     build: (n) => '- a\n' + '  b\n'.repeat(n),
+  },
+  // P0-7 (Audit #11): tight-list HTML type-7 O(n^2) stall across GFM, CommonMark, Pedantic
+  {
+    id: 'p0-7-list-html7-gfm',
+    group: 'P0-7',
+    options: DEFAULT_GFM,
+    sizes: [4000, 8000],
+    build: (n) => '- a\n' + '  <x>\n'.repeat(n),
+  },
+  {
+    id: 'p0-7-list-html7-cm',
+    group: 'P0-7',
+    options: COMMONMARK,
+    sizes: [4000, 8000],
+    build: (n) => '- a\n' + '  <x>\n'.repeat(n),
+  },
+  {
+    id: 'p0-7-list-ped-html',
+    group: 'P0-7',
+    options: PEDANTIC,
+    sizes: [6000, 12000],
+    build: (n) => '- a\n' + '  <x>\n'.repeat(n) + '  </x>',
   },
 ];
 

@@ -476,6 +476,7 @@ const inlineBreaks: Record<InlineKeys, RegExp> = {
  * Immutable module-load snapshots of built-in RegExps/helpers so fast-path
  * guards cannot be bypassed by in-place mutations on `rules.*`.
  */
+export const origListItemRegex = other.listItemRegex;
 export const origBlockNormal = { ...blockNormal };
 export const origBlockPed = { ...blockPedantic };
 export const origInlineSets = [
