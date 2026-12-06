@@ -802,8 +802,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             const isWww = firstCode === 119 && /^www\.[a-zA-Z0-9-]/.test(src);
             let lt: string | undefined = isWww && pos && ri.url === origInlineSets[0].url ? tokens.at(-1)?.type : '';
             const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
-            const isWeb = (isWww && !bw) || /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i.test(src);
-            const isPfx = isWeb || (pos < lastAt && /^(?:mailto|xmpp):/.test(src));
+            const isWeb = (isWww && !bw) || (((firstCode | 32) === 104 || (firstCode | 32) === 102) && /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i.test(src));
+            const isPfx = isWeb || (pos < lastAt && (firstCode === 109 || firstCode === 120) && /^(?:mailto|xmpp):/.test(src));
             const isEm = pos < lastAt && pos < (leadChk = leadAt(fullSrc, pos, leadChk));
             if (!stockUrlGfm || isPfx || isEm) {
               // Defer GFM autolinks inside matching open delimiters to Pass 2 (`pairMap`), where exact CommonMark
