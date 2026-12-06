@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import { describe, it } from 'node:test';
 import hljs from 'highlight.js';
 import { markedHighlight } from 'marked-highlight';
-import { Lexer, Marked, Parser, TextRenderer, Tokenizer } from '../../lib/marked.esm.js';
+import { Hooks, Lexer, Marked, Parser, TextRenderer, Tokenizer } from '../../lib/marked.esm.js';
 
 const DEFAULT_GFM = { gfm: true, breaks: false, pedantic: false };
 
@@ -1487,6 +1487,72 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
       calls = 0;
       new SubLexer(DEFAULT_GFM).lex('~~del~~');
       assert.strictEqual(calls, 2);
+    });
+
+    it('Audit #12 [P1-3]: unrelated hooks (e.g. preprocess/postprocess) do not trigger maskHook or disable useDelimStack', () => {
+      // Unrelated preprocess hook must keep useDelimStack active (O(n) on #4286, not O(n^2) #delimSpan fallback)
+      const mPre = new Marked(DEFAULT_GFM);
+      mPre.use({ hooks: { preprocess: s => s } });
+      assert.strictEqual(mPre.defaults.hooks.emStrongMask, Hooks.prototype.emStrongMask);
+      const payload = '***'.repeat(4000) + 'a' + '**'.repeat(4000);
+      mPre.parse('***a**');
+      const t0 = performance.now();
+      mPre.parse(payload);
+      const dt = performance.now() - t0;
+      assert.ok(dt < 80, `unrelated hooks.preprocess disabled useDelimStack (#4286 took ${dt.toFixed(1)}ms, expected < 80ms)`);
+
+      // Mutating Hooks.prototype.emStrongMask globally MUST still be detected and honored
+      const origMask = Hooks.prototype.emStrongMask;
+      Hooks.prototype.emStrongMask = s => s.replace(/\$[^$]+\$/g, m => 'a'.repeat(m.length));
+      try {
+        assert.strictEqual(mPre.parse('$a$_b_$c$'), '<p>$a$_b_$c$</p>\n');
+      } finally {
+        Hooks.prototype.emStrongMask = origMask;
+      }
+    });
+
+    it('Audit #12 [P2-2]: custom tokenizer.paragraph mutating origParagraph token in-place does not merge subsequent paragraphs', () => {
+      const m = new Marked(DEFAULT_GFM);
+      const origP = Tokenizer.prototype.paragraph;
+      m.use({
+        tokenizer: {
+          paragraph(src) {
+            const tok = origP.call(this, src);
+            if (tok && src.includes('\n') && src.startsWith('first')) {
+              const first = src.split('\n')[0];
+              tok.raw = first;
+              tok.text = first;
+              tok.tokens = this.lexer.inline(first);
+            }
+            return tok;
+          },
+        },
+      });
+      assert.strictEqual(m.parse('first\nsecond'), '<p>first</p>\n<p>second</p>\n');
+    });
+
+    it('Audit #12 [P2-3]: Instance.#onError uses snapshotted async/silent options even if a hook mutates this.options before throwing', () => {
+      const mAsync = new Marked({ ...DEFAULT_GFM, async: false, silent: false });
+      mAsync.use({
+        hooks: {
+          preprocess() {
+            this.options.async = true;
+            throw new Error('boom-async');
+          },
+        },
+      });
+      assert.throws(() => mAsync.parse('hi'), /boom-async/);
+
+      const mSilent = new Marked({ ...DEFAULT_GFM, async: false, silent: false });
+      mSilent.use({
+        hooks: {
+          preprocess() {
+            this.options.silent = true;
+            throw new Error('boom-silent');
+          },
+        },
+      });
+      assert.throws(() => mSilent.parse('hi'), /boom-silent/);
     });
   });
 });

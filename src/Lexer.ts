@@ -1,5 +1,7 @@
 import { _Tokenizer, activeDefer, activeInlineDefer, defLinks, delimCache, execMaskedLink, origTok, trimInline } from './Tokenizer.ts';
 import type { BlockFrame } from './Tokenizer.ts';
+
+export const origMask: [unknown] = [0];
 import { _defaults } from './defaults.ts';
 import {
   other,
@@ -331,8 +333,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   lex(src: string) {
     this.blockTokens(normSrc(src), this.tokens);
 
-    const st = this.state, q = this.inlineQueue;
-    st._s = (!this.options.hooks?.emStrongMask && isStockInlineCore(this.tokenizer)) || undefined;
+    const st = this.state, q = this.inlineQueue, mh = this.options.hooks?.emStrongMask;
+    st._s = (!(mh && mh !== origMask[0]) && isStockInlineCore(this.tokenizer)) || undefined;
     try {
       for (const next of q) {
         // an inline <a>, <pre>, <code>, <kbd> or <script> left open ends with the block
@@ -355,7 +357,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   blockTokens(src: string, tokens?: TokensList, lastParagraphClipped?: boolean): TokensList;
   blockTokens(src: string, tokens: Token[] = [], lastParagraphClipped = false) {
     const st = this.state, outerLastToken = st.lastToken, outerInBq = st.inBlockquote;
-    const [prevDl, prevDf, prevTok] = activeDefer;
+    const [prevDl, prevDf, prevTok, prevRaw] = activeDefer;
     try {
       activeDefer[0] = this;
       activeDefer[1] = null;
@@ -364,6 +366,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       activeDefer[0] = prevDl;
       activeDefer[1] = prevDf;
       activeDefer[2] = prevTok;
+      activeDefer[3] = prevRaw;
       st.top = true;
       st.inBlockquote = outerInBq;
       st.lastToken = outerLastToken;
@@ -511,11 +514,12 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 || (stockLheading && (afterDef || (!ped && clipped > 0 && lt === 'paragraph')) && (activeDefer[2] = '\0' + fSrc, t.lheading(activeDefer[2] as string)))))) {
           if (c0 && token.raw[0] === '\0') {
             token.raw = token.raw.slice(1);
+            activeDefer[3] = activeDefer[3]?.slice(1);
             token.text = iq.at(-1)!.src = token.text.slice(1).trim();
           }
           fSrc = fSrc.slice(token.raw.length);
           if (!ped && mergePara && token.type === 'heading'
-              && token === activeDefer[2] && stockLhRule && iq.at(-2)?.tokens === lastToken!.tokens) {
+              && token === activeDefer[2] && token.raw === activeDefer[3] && stockLhRule && iq.at(-2)?.tokens === lastToken!.tokens) {
             lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
             (lastToken as Tokens.Heading).type = 'heading';
             (lastToken as Tokens.Heading).depth = token.depth;
@@ -558,13 +562,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // A table-shaped header rejected by the table tokenizer is still
           // paragraph continuation, not a new block. Keep custom paragraph
           // tokenizers' choice to emit separate paragraphs unchanged.
-          if (mergePara && (clipped > 0 || token === activeDefer[2]) && iq.at(-2)?.tokens === lastToken!.tokens) {
+          const isStockPara = token === activeDefer[2] && token.raw === activeDefer[3];
+          if (mergePara && (clipped > 0 || isStockPara) && iq.at(-2)?.tokens === lastToken!.tokens) {
             lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
             lastParagraph = lastToken;
           } else {
             fToks.push(token);
             lastEndsNl = token.raw.endsWith('\n');
-            lastParagraph = token === activeDefer[2] ? token : undefined;
+            lastParagraph = isStockPara ? token : undefined;
           }
           clipped = cutSrc.length < fSrc.length
             ? (/^\n[ \t]+$/.test(cutSrc.slice(token.raw.length)) ? 2 : 1)
@@ -623,7 +628,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const o = this.options, ext = o.extensions, ped = !!o.pedantic;
     const stockCore = st._s ?? isStockInlineCore(t);
     const stockInline = stockCore && !ext?.inline && !ext?.startInline;
-    const maskHook = o.hooks?.emStrongMask;
+    const mh = o.hooks?.emStrongMask, maskHook = mh && mh !== origMask[0];
     const stockUrlGfm = stockCore && ri.url === origInGfm.url;
     const useDelimStack = stockInline && !ped && !maskHook && this.inlineTokens === origInlineTokens;
     const hasDel = ri.delLDelim === origInGfm.delLDelim;
@@ -750,15 +755,19 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 || t.autolink(src);
               activeInlineDefer[0] = null;
               if (token) {
-                if (activeInlineDefer[1]) {
-                  (iFrames ??= []).push([
-                    src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
-                    noEmailBefore, lastAt, urlBadEnd, token, delimCache.get(this),
-                    fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
-                  ]);
-                  [src, tokens] = activeInlineDefer[1] as [string, Token[]];
-                  resumed = false;
-                  break;
+                const def = activeInlineDefer[1] as [string, Token[]] | null;
+                if (def) {
+                  if (token.raw && def[0].length < src.length) {
+                    (iFrames ??= []).push([
+                      src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
+                      noEmailBefore, lastAt, urlBadEnd, token, delimCache.get(this),
+                      fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
+                    ]);
+                    [src, tokens] = def;
+                    resumed = false;
+                    break;
+                  }
+                  activeInlineDefer[1] = null;
                 }
                 src = src.slice(token.raw.length);
                 tokens.push(token);

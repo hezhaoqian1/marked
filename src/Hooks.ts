@@ -1,5 +1,5 @@
 import { _defaults } from './defaults.ts';
-import { _Lexer } from './Lexer.ts';
+import { _Lexer, origMask } from './Lexer.ts';
 import { _Parser } from './Parser.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 import type { Token, TokensList } from './Tokens.ts';
@@ -67,3 +67,5 @@ export class _Hooks<ParserOutput = string, RendererOutput = string> {
     return block ? _Parser.parse<ParserOutput, RendererOutput> : _Parser.parseInline<ParserOutput, RendererOutput>;
   }
 }
+
+origMask[0] = _Hooks.prototype.emStrongMask;

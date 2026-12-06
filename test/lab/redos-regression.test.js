@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
 import { Lexer, Marked, Tokenizer } from '../../lib/marked.esm.js';
@@ -1481,6 +1482,37 @@ describe('ReDoS time-complexity regression suite', () => {
         } finally {
           restore2();
         }
+      }
+    });
+
+    it('Audit #12 [P0-1]: non-shrinking custom inline delimiter rules never trigger iFrames heap OOM under silent: false or silent: true', () => {
+      for (const [name, script] of [
+        ['zero-length lLength emStrongLDelim + emStrongRDelimAst', `
+          import { Marked } from './lib/marked.esm.js';
+          for (const silent of [false, true]) {
+            const m = new Marked({ silent });
+            m.Lexer.rules.inline.gfm.emStrongLDelim = /^(\\*)/;
+            m.Lexer.rules.inline.gfm.emStrongRDelimAst = /(\\*)()/g;
+            try { m.parse('*a*'); } catch (e) { if (silent) throw e; }
+          }
+          console.log('OK');
+        `],
+        ['zero-length match in custom emStrongRDelimAst', `
+          import { Marked } from './lib/marked.esm.js';
+          for (const silent of [false, true]) {
+            const m = new Marked({ silent });
+            m.Lexer.rules.inline.gfm.emStrongRDelimAst = /()()/g;
+            try { m.parse('*a*'); } catch (e) { if (silent) throw e; }
+          }
+          console.log('OK');
+        `],
+      ]) {
+        const res = spawnSync(process.execPath, ['--max-old-space-size=64', '--input-type=module', '-e', script], {
+          encoding: 'utf8',
+          timeout: 5000,
+        });
+        assert.strictEqual(res.status, 0, `${name} crashed/timed out (status=${res.status}, signal=${res.signal}, stderr=${res.stderr})`);
+        assert.strictEqual(res.stdout.trim(), 'OK', `${name} unexpected stdout: ${res.stdout}`);
       }
     });
   });

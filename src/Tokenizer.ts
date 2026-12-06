@@ -38,6 +38,7 @@ function buildDelimEv(re: RegExp, target: string, lim: number): number[] {
   for (let m: RegExpExecArray | null; (m = re.exec(target)) && m.index <= lim;) {
     const r = m[1] || m[2] || m[3] || m[4] || m[5] || m[6];
     if (r) out.push(m.index, m.index + m[0].length - r.length, r.length, m[3] || m[4] ? 0 : m[5] || m[6] ? 2 : 1);
+    if (!m[0].length) re.lastIndex++;
   }
   return out;
 }
@@ -46,7 +47,7 @@ const TBL_L2 = / {0,3}[|:-][ \t|:-]*(?:\n|$)/y;
 export const defLinks = new WeakSet<object>();
 export const trimInline = new WeakSet<Token[]>();
 export type BlockFrame = [string, Token[], boolean | Token, boolean, boolean, string?, number?, number?, number?, number?, (Record<string, number> | null)?] | ((fs: BlockFrame[]) => void);
-export const activeDefer: [object | null, BlockFrame[] | null, Token | string | undefined] = [null, null, undefined];
+export const activeDefer: [object | null, BlockFrame[] | null, Token | string | undefined, string | undefined] = [null, null, undefined, undefined];
 export const activeInlineDefer: [object | null, [string, Token[]] | null] = [null, null];
 type DelimCacheEntry = [string, Map<RegExp, [number[], Int32Array[], RegExp | null]>];
 export const delimCache = new WeakMap<object, DelimCacheEntry | undefined>();
@@ -1368,7 +1369,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         text,
         tokens: this.lexer.inline(text),
       };
-      if (activeDefer[2] === src) activeDefer[2] = tok;
+      if (activeDefer[2] === src) { activeDefer[2] = tok; activeDefer[3] = tok.raw; }
       return tok;
     }
   }
@@ -1383,7 +1384,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         text,
         tokens: this.lexer.inline(text),
       };
-      if (activeDefer[2] === src) activeDefer[2] = tok;
+      if (activeDefer[2] === src) { activeDefer[2] = tok; activeDefer[3] = tok.raw; }
       return tok;
     }
   }
@@ -1595,9 +1596,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         if ((delimTotal -= rLength) <= 0) {
           const used = Math.min(rLength, rLength + delimTotal + midDelimTotal);
           const raw = src.slice(0, rStart + used);
+          if (!raw) return;
           const d = isDel ? lLength : (Math.min(lLength, used) & 1 ? 1 : 2);
           const text = raw.slice(d, -d);
-          const tokens: Token[] = activeInlineDefer[0] === lx ? (activeInlineDefer[1] = [text, []])[1] : lx.inlineTokens(text);
+          const tokens: Token[] = activeInlineDefer[0] === lx && text.length < src.length ? (activeInlineDefer[1] = [text, []])[1] : lx.inlineTokens(text);
           return { type: isDel ? 'del' : d === 1 ? 'em' : 'strong', raw, text, tokens } as Tokens.Em | Tokens.Strong | Tokens.Del;
         }
       }
