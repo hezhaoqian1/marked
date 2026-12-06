@@ -1554,5 +1554,19 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
       });
       assert.throws(() => mSilent.parse('hi'), /boom-silent/);
     });
+
+    it('Batch 7 guard: custom tokenizer.text omitting .tokens does not crash on lazy/indented list continuations', () => {
+      const m = new Marked(DEFAULT_GFM);
+      m.use({
+        tokenizer: {
+          text(src) {
+            const cap = this.rules.block.text.exec(src);
+            if (cap) return { type: 'text', raw: cap[0], text: cap[0] };
+          },
+        },
+      });
+      assert.strictEqual(m.parse('- first\nlazy'), '<ul>\n<li>first\nlazy</li>\n</ul>\n');
+      assert.strictEqual(m.parse('- first\nlazy\n  indented'), '<ul>\n<li>first\nlazy\nindented</li>\n</ul>\n');
+    });
   });
 });

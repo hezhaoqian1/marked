@@ -42,11 +42,9 @@ const INL_KEYS = TOK_KEYS.slice(14);
 const INL_DEF_KEYS = INL_KEYS.slice(4, 9);
 const [origInGfm] = origInlineSets, INL_R_KEYS = Object.keys(origInGfm);
 const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys = INL_R_KEYS) => keys.every(k => a[k] === b[k]);
-function isStockInlineCore(t: { rules: _Tokenizer['rules'] }): boolean {
-  const ri = t.rules.inline as unknown as Record<string, unknown>;
-  return sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS)
-    && origInlineSets.some(s => sameProps(ri, s as unknown as Record<string, unknown>));
-}
+const isStockInlineCore = (t: { rules: _Tokenizer['rules'] }) =>
+  sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS)
+  && origInlineSets.some(s => sameProps(t.rules.inline as unknown as Record<string, unknown>, s as unknown as Record<string, unknown>));
 
 const URL_PREFIX_RE = /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i;
 const NOT_EMAIL_LOCAL_RE = /[^\w.+-]/;
@@ -74,11 +72,12 @@ function appendTok(
   text: string,
   iq: { src: string, tokens: Token[] }[],
   lastEndsNl: boolean,
-  pop?: boolean,
+  pop?: Token[],
 ): boolean {
   tok.raw += (lastEndsNl ? '' : '\n') + raw;
-  if (pop) iq.pop();
-  iq.at(-1)!.src = tok.text += '\n' + text;
+  tok.text += '\n' + text;
+  if (pop && iq.at(-1)?.tokens === pop) iq.pop();
+  if (tok.tokens && iq.at(-1)?.tokens === tok.tokens) iq.at(-1)!.src = tok.text;
   return raw.endsWith('\n');
 }
 
@@ -504,8 +503,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           fSrc = fSrc.slice(token.raw.length);
           if (!ped && lt === 'paragraph' && (clipped > 0 || (lastToken === lastParagraph && this.options.gfm && rb.paragraph === origGfmParagraph))
               && token.type === 'heading' && token === activeDefer[2] && token.raw === activeDefer[3]
-              && (rb.lheading === origLheading || rb.lheading === origLheadingGfm) && iq.at(-2)?.tokens === lastToken!.tokens) {
-            lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
+              && (rb.lheading === origLheading || rb.lheading === origLheadingGfm) && lastToken!.tokens && iq.at(-2)?.tokens === lastToken!.tokens) {
+            lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, token.tokens);
             (lastToken as Tokens.Heading).type = 'heading';
             (lastToken as Tokens.Heading).depth = token.depth;
             lastToken!.text = iq.at(-1)!.src = lastToken!.text.trim();
@@ -554,8 +553,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // tokenizers' choice to emit separate paragraphs unchanged.
           const isStockPara = token === activeDefer[2] && token.raw === activeDefer[3];
           if (lt === 'paragraph' && (clipped > 0 || (lastToken === lastParagraph && this.options.gfm && !ped && rb.paragraph === origGfmParagraph && isStockPara))
-              && iq.at(-2)?.tokens === lastToken!.tokens) {
-            lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
+              && lastToken!.tokens && iq.at(-2)?.tokens === lastToken!.tokens) {
+            lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, token.tokens);
             lastParagraph = lastToken;
           } else {
             fToks.push(token);
@@ -573,7 +572,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (token = t.text(fSrc)) {
           fSrc = fSrc.slice(token.raw.length);
           if (lt === 'text') {
-            lastEndsNl = appendTok(lastToken as Tokens.Text, token.raw, token.text, iq, lastEndsNl, true);
+            lastEndsNl = appendTok(lastToken as Tokens.Text, token.raw, token.text, iq, lastEndsNl, token.tokens);
           } else {
             fToks.push(token);
             lastEndsNl = token.raw.endsWith('\n');
@@ -826,8 +825,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                   else open![minU + 22] = Math.max(open![minU + 22], pos + rtrim(lt, '._').lastIndexOf('_'));
                 }
                 if (canUrl) {
-                  const nx = pos + ((NOT_EMAIL_LOCAL_RE.exec(urlSrc)?.index ?? urlSrc.length - 1) + 1);
-                  if (minU < 0) noEmailBefore = nx; else open![minU + 28] = nx;
+                  if (minU < 0) noEmailBefore = pos + ((NOT_EMAIL_LOCAL_RE.exec(urlSrc)?.index ?? urlSrc.length - 1) + 1);
+                  else open![minU + 28] = pos + ((NOT_EMAIL_LOCAL_RE.exec(urlSrc)?.index ?? urlSrc.length - 1) + 1);
                 }
               }
             }

@@ -23,16 +23,14 @@ function parseTokens<P, R>(
   if (!rendererExt && tokens.length === 1 && tokens[0].type === 'text') {
     return ('' + renderer.text(tokens[0] as Tokens.Text)) as P;
   }
-  const stockP = isIn ? parser.parseInline === origParseInline : parser.parse === origParse;
-  const stockR = stockP && renderer === pr;
-  const stockT = stockP && isIn && (renderer as _TextRenderer<R>).parser === parser;
-  let out = '';
-  let cur = tokens, idx = 0, frameStart = -1;
+  const stockR = (isIn ? parser.parseInline === origParseInline : parser.parse === origParse) && renderer === pr;
+  const stockT = isIn && parser.parseInline === origParseInline && renderer !== pr && (renderer as _TextRenderer<R>).parser === parser;
+  let out = '', idx = 0, frameStart = -1;
   let stack: ([Token[], number, number] | string)[] | undefined;
 
   for (;;) {
-    while (idx < cur.length) {
-      const token = cur[idx++] as MarkedToken, { type } = token;
+    while (idx < tokens.length) {
+      const token = tokens[idx++] as MarkedToken, { type } = token;
 
       // Run any renderer extensions
       if (rendererExt && Object.hasOwn(rendererExt, type) && rendererExt[type]) {
@@ -46,46 +44,35 @@ function parseTokens<P, R>(
       if (type === 'text' || (isIn && type === 'escape')) {
         out += renderer.text(token as Tokens.Text);
       } else if (isBuiltin(type, isIn)) {
-        const isWrap = type === 'em' || type === 'strong' || type === 'del';
-        if (stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type]) {
-          if (type === 'list' && pr.listitem === ORIG_R.listitem) {
-            const list = token as Tokens.List, tag = list.ordered ? 'ol' : 'ul';
-            out += `<${tag}${list.ordered && list.start !== 1 ? ` start="${list.start}"` : ''}>\n`;
-            const st = stack ??= [];
-            if (idx < cur.length) st.push([cur, idx, frameStart]);
-            st.push(`</${tag}>\n`);
-            for (let j = list.items.length; j--;) st.push('</li>\n', [list.items[j].tokens, 0, -2], '<li>');
-            idx = cur.length;
-            continue;
+        if (stockR && type === 'list' && pr.list === ORIG_R.list && pr.listitem === ORIG_R.listitem) {
+          const tag = (token as Tokens.List).ordered ? 'ol' : 'ul';
+          out += `<${tag}${(token as Tokens.List).ordered && (token as Tokens.List).start !== 1 ? ` start="${(token as Tokens.List).start}"` : ''}>\n`;
+          stack ??= [];
+          if (idx < tokens.length) stack.push([tokens, idx, frameStart]);
+          stack.push(`</${tag}>\n`);
+          for (let j = (token as Tokens.List).items.length; j--;) stack.push('</li>\n', [(token as Tokens.List).items[j].tokens, 0, -2], '<li>');
+          idx = tokens.length;
+          continue;
+        }
+        if ((stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type] && (type === 'blockquote' || type === 'em' || type === 'strong' || type === 'del'))
+          || (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type] && (type === 'em' || type === 'strong' || type === 'del' || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens)) {
+          if (idx < tokens.length) (stack ??= []).push([tokens, idx, frameStart]);
+          if (stockR) {
+            out += `<${type}>${type === 'blockquote' ? '\n' : ''}`;
+            (stack ??= []).push(`</${type}>${type === 'blockquote' ? '\n' : ''}`);
           }
-          if (type === 'blockquote' || isWrap) {
-            const nl = type === 'blockquote' ? '\n' : '';
-            out += `<${type}>${nl}`;
-            const st = stack ??= [];
-            if (idx < cur.length) st.push([cur, idx, frameStart]);
-            st.push(`</${type}>${nl}`);
-            cur = (token as Tokens.Blockquote).tokens;
-            idx = 0;
-            frameStart = out.length;
-            continue;
-          }
-        } else if (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type]
-          && (isWrap || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens) {
-          const st = stack ??= [];
-          if (idx < cur.length) st.push([cur, idx, frameStart]);
-          cur = (token as Tokens.Generic).tokens!;
+          tokens = (token as Tokens.Generic).tokens!;
           idx = 0;
           frameStart = out.length;
           continue;
         }
         out += (renderer[type as keyof _TextRenderer] as (t: MarkedToken) => R)(token);
       } else {
-        const errMsg = `Token with "${type}" type was not found.`;
-        if (!parser.options.silent) throw new Error(errMsg);
-        console.error(errMsg);
+        if (!parser.options.silent) throw new Error(`Token with "${type}" type was not found.`);
+        console.error(`Token with "${type}" type was not found.`);
         if (frameStart < 0) return '' as P;
         out = out.slice(0, frameStart);
-        idx = cur.length;
+        idx = tokens.length;
       }
     }
 
@@ -94,7 +81,7 @@ function parseTokens<P, R>(
     if (typeof next === 'string') {
       out += next;
     } else {
-      [cur, idx, frameStart] = next;
+      [tokens, idx, frameStart] = next;
       if (frameStart < -1) frameStart = out.length;
     }
   }

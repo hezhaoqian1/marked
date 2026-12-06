@@ -164,6 +164,7 @@ const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string
 const lheading = createLheading('|V', '');
 const lheadingGfm = createLheading('V', ' {0,3}(?=[ \\t:-]*[:|])' + _tableAlign + '\\n');
 
+const _para = /^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/;
 // a line with only whitespace after the marker is blank, so it must not start a
 // paragraph that lazily continues onto the next line
 // Only a paragraph can lazily continue the first quoted line. Indented code
@@ -172,7 +173,7 @@ const lheadingGfm = createLheading('V', ' {0,3}(?=[ \\t:-]*[:|])' + _tableAlign 
 const blockquote = edit(
   /^( {0,3}> ?(?:(?![ \t]*(?:\n|$)| {4})(K)|[^\n]*)(?:\n|$))(?: {0,3}> ?(?:(?![ \t]*(?:\n|$))(K)|[^\n]*)(?:\n|$))*/,
   // inside a blockquote a bare list marker (any number) starts a sibling list
-  /K/g, applyBlockInterrupts(/^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/, / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/, '|W', '', '|V', ''),
+  /K/g, applyBlockInterrupts(_para, / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/, '|W', '', '|V', ''),
 );
 
 /**
@@ -206,7 +207,7 @@ const blockNormal = {
   list,
   newline: /^(?:[ \t]*(?:\n|$))+/,
   // only non-empty lists starting from 1 can interrupt paragraphs
-  paragraph: applyBlockInterrupts(/^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/, other.listInterruptsParagraph, '|W', '', '|V', ''),
+  paragraph: applyBlockInterrupts(_para, other.listInterruptsParagraph, '|W', '', '|V', ''),
   table: noopTest,
   text: /^[^\n]+/,
 };
@@ -223,7 +224,7 @@ const gfmTable = applyBlockInterrupts(
   'K', '(?: {4}| {0,3}\t)[^\\n]',
 );
 
-const gfmParagraph = applyBlockInterrupts(/^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/, other.listInterruptsParagraph, '|W', '', 'V', other.tableHeader);
+const gfmParagraph = applyBlockInterrupts(_para, other.listInterruptsParagraph, '|W', '', 'V', other.tableHeader);
 
 const blockGfm: Record<BlockKeys, RegExp> = {
   ...blockNormal,
@@ -254,7 +255,7 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
   fences: noopTest, // fences not supported
   lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/,
   paragraph: edit(
-    /^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/,
+    _para,
     'Y', hr,
     'M', ' *#{1,6} *[^\n]',
     'G', ' {0,3}>',
