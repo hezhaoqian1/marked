@@ -7,6 +7,34 @@ const COMMONMARK = { gfm: false, breaks: false, pedantic: false };
 const GFM_BREAKS = { gfm: true, breaks: true, pedantic: false };
 const PEDANTIC = { gfm: false, breaks: false, pedantic: true };
 
+function median3(fn) {
+  const ts = [];
+  let res;
+  for (let i = 0; i < 3; i++) {
+    const t0 = performance.now();
+    res = fn();
+    ts.push(performance.now() - t0);
+  }
+  ts.sort((a, b) => a - b);
+  return [ts[1], res];
+}
+
+function median3Pair(fn1, fn2) {
+  const t1 = [];
+  const t2 = [];
+  for (let i = 0; i < 3; i++) {
+    let t0 = performance.now();
+    fn1();
+    t1.push(performance.now() - t0);
+    t0 = performance.now();
+    fn2();
+    t2.push(performance.now() - t0);
+  }
+  t1.sort((a, b) => a - b);
+  t2.sort((a, b) => a - b);
+  return [t1[1], t2[1]];
+}
+
 describe('spec & parser edge-case regression guards (Explorer B/C audit)', () => {
   it('1. preserves GFM §6.9 email autolinks with leading underscores (matches mExt & cmark-gfm)', () => {
     const gfm = new Marked(DEFAULT_GFM);
@@ -4605,9 +4633,7 @@ describe('Large-doc Cut 3: exact O(n) blockPedantic.html/def, O(1) stripTaskPref
       ['ped-def-bq', s => ped.parse(s), '[a\n\n> b\n\n'.repeat(2000), 120],
     ]) {
       fn(md.slice(0, 200));
-      const t0 = performance.now();
-      fn(md);
-      const dt = performance.now() - t0;
+      const [dt] = median3(() => fn(md));
       assert.ok(dt < maxMs, `${label} took ${dt.toFixed(1)}ms (expected linear < ${maxMs}ms)`);
     }
     const customTask = new Marked(DEFAULT_GFM);
@@ -4703,9 +4729,7 @@ describe('Retrospective Audit #4 remediation: pedHtml Branch 3 O(n) & no-mutatio
       ['ped-html-b3-mixed-q', '<div "\n\n<div \'\n\n'.repeat(2500) + '"\'\n>', 100],
     ]) {
       ped.parse(md.slice(0, 200));
-      const t0 = performance.now();
-      ped.parse(md);
-      const dt = performance.now() - t0;
+      const [dt] = median3(() => ped.parse(md));
       assert.ok(dt < maxMs, `${label} took ${dt.toFixed(1)}ms (expected linear < ${maxMs}ms)`);
     }
 
@@ -4900,9 +4924,7 @@ describe('CommonMark §4.7: 999-character link label limit', () => {
       ['unclosed-bracket-escRB', '[\\]'.repeat(15000) + '\n\n[a]: /u', 80, mExt],
     ]) {
       inst.parse(md.slice(0, 200));
-      const t0 = performance.now();
-      inst.parse(md);
-      const dt = performance.now() - t0;
+      const [dt] = median3(() => inst.parse(md));
       assert.ok(dt < maxMs, `${label} took ${dt.toFixed(1)}ms (expected linear < ${maxMs}ms)`);
     }
   });
@@ -5076,9 +5098,7 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
     ];
     for (const [name, input, expectedSub] of advs) {
       gfm.parse(input.slice(0, 120));
-      const t0 = performance.now();
-      const html = gfm.parse(input);
-      const dt = performance.now() - t0;
+      const [dt, html] = median3(() => gfm.parse(input));
       if (expectedSub) assert.ok(html.includes(expectedSub), `${name} preserves expected output`);
       else assert.ok(!html.includes('<a '), `${name} emits no links`);
       assert.ok(dt < 120, `${name} took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
@@ -5094,9 +5114,7 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
     assert.strictEqual(mExt.parse(htmlInLink), gfm.parse(htmlInLink), 'stateless HTML_LABEL_SPECIAL_RE (call 2)');
     const extAdv = 'www.a_b._a_._'.repeat(1500);
     mExt.parse(extAdv.slice(0, 120));
-    const tExt0 = performance.now();
-    const extHtml = mExt.parse(extAdv);
-    const dtExt = performance.now() - tExt0;
+    const [dtExt, extHtml] = median3(() => mExt.parse(extAdv));
     assert.ok(!extHtml.includes('<a '), 'inline-ext www-underscore adversarial emits no links');
     assert.ok(dtExt < 120, `inline-ext urlBadEnd adversarial took ${dtExt.toFixed(1)}ms (expected linear < 120ms)`);
 
@@ -5174,9 +5192,7 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
       ['www-a-em-long-bc', 'www.a._' + 'www.b_c_'.repeat(3000) + '_.', null],
     ]) {
       gfm.parse(input.slice(0, 120));
-      const t0 = performance.now();
-      const html = gfm.parse(input);
-      const dt = performance.now() - t0;
+      const [dt, html] = median3(() => gfm.parse(input));
       if (expectedSub) assert.ok(html.includes(expectedSub), `${name} preserves trailing valid autolink`);
       else assert.ok(!html.includes('<a '), `${name} emits no links`);
       assert.ok(dt < 120, `${name} took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
@@ -5190,9 +5206,7 @@ describe('GFM §6.9 extended autolink domain-underscore rule', () => {
       ['mExt-www-ab-plus-und-at-bang', 'www.a_b+_'.repeat(8000) + 'a@!', null],
     ]) {
       mExt.parse(input.slice(0, 120));
-      const t0 = performance.now();
-      const html = mExt.parse(input);
-      const dt = performance.now() - t0;
+      const [dt, html] = median3(() => mExt.parse(input));
       if (expectedSub) assert.ok(html.includes(expectedSub), `${name} preserves trailing valid autolink`);
       else assert.ok(!html.includes('<a '), `${name} emits no links`);
       assert.ok(dt < 120, `${name} took ${dt.toFixed(1)}ms (expected linear < 120ms)`);
@@ -5439,12 +5453,7 @@ describe('Strict Audit remediation: noUrlEnd O(n), Rule 9/10 opStack, blockquote
       ['mod3-fnemail', n => '._.' + '.__a.__._a'.repeat(n) + '@!'],
     ]) {
       gfm.parse(gen(50));
-      const t10 = performance.now();
-      gfm.parse(gen(1000));
-      const dt1 = performance.now() - t10;
-      const t20 = performance.now();
-      gfm.parse(gen(2000));
-      const dt2 = performance.now() - t20;
+      const [dt1, dt2] = median3Pair(() => gfm.parse(gen(1000)), () => gfm.parse(gen(2000)));
       assert.ok(dt2 < 250 && (dt2 < 30 || dt2 / Math.max(dt1, 1) < 3.2), `${name} non-linear: N=1k ${dt1.toFixed(1)}ms -> N=2k ${dt2.toFixed(1)}ms`);
     }
   });
@@ -5634,12 +5643,7 @@ describe('Audit #12 [P1-2]: GFM §6.9 leading-underscore extended email autolink
       ['lead-at-dash-und-tail-at', n => '_@' + '-_'.repeat(n) + ' @x.y'],
     ]) {
       gfm.parse(gen(50));
-      const t1 = performance.now();
-      gfm.parse(gen(2000));
-      const d1 = performance.now() - t1;
-      const t2 = performance.now();
-      gfm.parse(gen(4000));
-      const d2 = performance.now() - t2;
+      const [d1, d2] = median3Pair(() => gfm.parse(gen(2000)), () => gfm.parse(gen(4000)));
       assert.ok(d2 < 300 && (d2 < 35 || d2 / Math.max(d1, 1) < 3.4), `${name} non-linear: N=2k ${d1.toFixed(1)}ms -> N=4k ${d2.toFixed(1)}ms`);
     }
   });
@@ -5810,12 +5814,7 @@ describe('Audit #13 [P1-1]: openMask preserves inner left-flanking delimiter ope
       ['same-end-www-interleaved-c', n => '__www.x._' + 'a_www.b_._c_'.repeat(n) + 'd'.repeat(4 * n) + '_.e_'],
     ]) {
       gfm.parse(gen(50));
-      const t1 = performance.now();
-      gfm.parse(gen(2000));
-      const d1 = performance.now() - t1;
-      const t2 = performance.now();
-      gfm.parse(gen(4000));
-      const d2 = performance.now() - t2;
+      const [d1, d2] = median3Pair(() => gfm.parse(gen(2000)), () => gfm.parse(gen(4000)));
       assert.ok(d2 < 350 && (d2 < 35 || d2 / Math.max(d1, 1) < 3.4), `${name} non-linear: N=2k ${d1.toFixed(1)}ms -> N=4k ${d2.toFixed(1)}ms`);
     }
   });
