@@ -1,0 +1,48 @@
+import assert from 'node:assert';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const LIB_DIR = resolve(__dirname, '../../lib');
+const ESM_PATH = resolve(LIB_DIR, 'marked.esm.js');
+const DTS_PATH = resolve(LIB_DIR, 'marked.d.ts');
+
+// D20 hard ceiling (DECISIONS.md:27) and permanent upstream 20e15f0 raw baseline
+const D20_HARD_GZ6_LIMIT = 27500;
+const BASELINE_20E15F0_RAW = 71093;
+const UPSTREAM_DTS_PRIVATE_COUNT = 3; // _Tokenizer, _Lexer, Marked
+
+describe('D20 bundle size budget & .d.ts hygiene gate', () => {
+  it('keeps lib/marked.esm.js strictly within D20 gz6 ceiling (<= 27,500 B) and below 20e15f0 raw baseline', () => {
+    assert.ok(existsSync(ESM_PATH), 'lib/marked.esm.js missing (run npm run build:esbuild first)');
+    const buf = readFileSync(ESM_PATH);
+    const raw = buf.length;
+    const gz6 = gzipSync(buf, { level: 6 }).length;
+    const gz9 = gzipSync(buf, { level: 9 }).length;
+    const headroom = D20_HARD_GZ6_LIMIT - gz6;
+
+    assert.ok(
+      gz6 <= D20_HARD_GZ6_LIMIT,
+      `D20 gz6 budget exceeded: ${gz6} B > ${D20_HARD_GZ6_LIMIT} B (over by ${-headroom} B; raw=${raw} B, gz9=${gz9} B)`,
+    );
+    assert.ok(
+      raw <= BASELINE_20E15F0_RAW,
+      `Raw ESM size exceeded 20e15f0 baseline: ${raw} B > ${BASELINE_20E15F0_RAW} B`,
+    );
+  });
+
+  it('prevents internal field leaks in lib/marked.d.ts when built', () => {
+    if (!existsSync(DTS_PATH)) return;
+    const dts = readFileSync(DTS_PATH, 'utf8');
+    const privateMatches = dts.match(/#private;/g) || [];
+    assert.strictEqual(
+      privateMatches.length,
+      UPSTREAM_DTS_PRIVATE_COUNT,
+      `Expected exactly ${UPSTREAM_DTS_PRIVATE_COUNT} upstream #private; markers in lib/marked.d.ts, got ${privateMatches.length}`,
+    );
+    assert.ok(!/\b_bf\b/.test(dts), 'Internal Lexer frame field _bf leaked into lib/marked.d.ts');
+  });
+});

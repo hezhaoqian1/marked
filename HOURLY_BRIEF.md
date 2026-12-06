@@ -1,21 +1,21 @@
-# Hourly Brief — Marked Perf & Security Lab (Batch 4 压缩 `21f02bf` + V8 热点 Tokenize 提速 `796cfa0`)
+# Hourly Brief — Marked Perf & Security Lab (严格回溯审计 #10 双审全闭环 `ba8433f..796cfa0`)
 
-## 0A. V8 CPU 热点定位 → Batch 4 零闭包压缩（`21f02bf`）+ Tokenize 提速（`796cfa0`）
+## 0A. 严格回溯审计 #10 全闭环（`21f02bf` + `796cfa0` + `bundle-budget.test.js` · 双审 `VERDICT: APPROVE`）
 
+- **双审全闭环**：`Pre-Commit Auditor`（`fd934308`）逐笔 `VERDICT: APPROVE`；`Strict Retrospective Auditor`（`4478a01a`）对 `ba8433f..855c7d1` 与新增自动化体积门禁 `test/lab/bundle-budget.test.js` 一次给出 **`VERDICT: APPROVE`（0 阻塞 / 0 回归）**：6,000 篇 4 预设 HTML + AST 差分 `0/6,000` 差异、BMP 穷举 `0/131,072` 差异、全 24 方法 `return false` 扩展 `0/96` 差异、`recheck` 全部 safe、`matchesFreshBuild: true`、`.d.ts` 0 泄漏。
 - **动手前实测基线剖面（`5e79a50`，V8 `inspector` CPU Profiler + 真实 `for-of` 队列分阶段计时）**：
   - `realistic-1mb`：`block 29%` · **`inlineTokens 60%`**（`iq=14,635`）· `render 11%`；V8 自耗时 `inlineTokens 22.1%` + `GC 10.5%` + `lex 5.0%`
   - `stress-table-1mb`：`block 16%` · **`inlineTokens 62%`**（`iq=45,684`）· `render 22%`；V8 自耗时 `inlineTokens 25.3%` + **`GC 20.0%`** + `lex 7.7%`
   - `stress-inline-1mb`：`block 4%` · **`inlineTokens 86%`**（`iq=2,440`）· `render 10%`；V8 自耗时 **`GC 25.2%`** + `inlineTokens 24.9%` + `lex 6.1%`
   - `stress-list-1mb`：**`block 58%`** · `inlineTokens 33%`（`iq=12,792`）· `render 9%`（根因：`TBL_L2` 在 0 表文档误触 `4,264` 次 `tableHeader.exec`，`SETEXT_RE` 单行项空跑 `7,337` 次）
   - `readme-20kb`：`block 38%` · **`inlineTokens 54%`**（`iq=318`）· `render 9%`；包体前三模块：`Tokenizer.ts 39.9% (27,362 B)`、`Lexer.ts 22.0% (15,078 B)`、`rules.ts 15.3% (10,517 B)`。
-- **两笔本地提交（`Pre-Commit Auditor` `fd934308` 逐笔 `VERDICT: APPROVE`，Oracle `0/2,028` 差异，38 向量 ReDoS `0 SUPERLINEAR`）**：
-  1. **`21f02bf`** — `refactor: compact countdown loops, optional chains, and helper bindings (-60 B gz6)`：
-     - **体积**：`69,251 → 69,098 B` raw（`-153 B`） / **`27,489 → 27,429 B` gz6（`-60 B`，余量 `71 B`）** / `27,414 B` gz9，`0` `.d.ts` 泄漏，`0` 正则改动。
-     - **小文档 & 1 MB（vs `20e15f0`）**：冷启动 1 KB `51.66 → 38.29 ms (0.74×)`、`chat-1kb 1.74×/1.79×`、`comment-5kb 3.67×/1.57×`、`readme-20kb 1.91×/2.71×`、`realistic-1mb 1.29×/1.25×`。
-  2. **`796cfa0`** — `perf: tighten table align lookahead, skip single-line setext scans, and remove inline fast-path allocations`（2 文件 `+13/-10` 行，`recheck`: `TBL_L2` / `FAST_TEXT_RE` / `FAST_TOK_RE` 全 safe，`0/65,536` BMP 差异）：
-     - **打包体积（Before `21f02bf` / `ba8433f` → After `796cfa0`）**：`69,098 → 69,158 B` raw（较 `ba8433f` **`-93 B`**） / **`27,429 → 27,458 B` gz6（`+29 B`；较 `ba8433f` 净减 `-31 B`，距 `27,500 B` 硬上限余量 `42 B`）** / `27,444 B` gz9；`lib/marked.d.ts` 0 泄漏。
-     - **大文档 1 MB（Before `21f02bf` → After `796cfa0`，7 轮交替，6/6 Hash PASS）**：`stress-list-1mb` **`185.4 → 143.8 ms (1.29×)`**、`stress-inline-1mb` **`217.9 → 194.4 ms (1.12×)`**、`stress-table-1mb` **`182.4 → 173.6 ms (1.05×)`**；分阶段 `realistic-1mb` **`block 38.38 → 34.34 ms (1.12×)` / `inline 75.64 → 71.02 ms (1.06×)` / `total 134.74 → 123.58 ms (1.09×)`**；vs `20e15f0`：`list-1mb 1.53×/1.45×`、`table-1mb GFM 1.19×`、`inline-1mb 1.38×/1.20×`、`prose-1mb 2.94×/1.92×`、`realistic-1mb CM 1.15×`；vs `38db235`：`realistic-1mb 1.23× (11.44 MB/s)`、`stress-blockquote-code-1mb 1.33×`。
-     - **小文档 & 冷启动（vs `20e15f0`）**：冷启动 1 KB **`57.96 → 42.26 ms (0.73×)`**（快于 `commonmark.js 69.95 ms` 与 `markdown-it 88.04 ms`）· `chat-1kb` **`1.52× / 1.48×`** · `comment-5kb` **`1.29× / 1.11×`** · 25 轮交替 `readme-20kb` **`1.01× GFM / 1.07× CM`**（CM 较 `21f02bf` `3038 → 2938 µs, 1.03×`）。
+- **两笔本地提交 + 自动化体积预算门禁**：
+  1. **`21f02bf`** — `refactor: compact countdown loops, optional chains, and helper bindings (-60 B gz6)`：`69,251 → 69,098 B` raw（`-153 B`） / **`27,489 → 27,429 B` gz6（`-60 B`，余量 `71 B`）** / `27,414 B` gz9。
+  2. **`796cfa0`** — `perf: tighten table align lookahead, skip single-line setext scans, and remove inline fast-path allocations`（2 文件 `+13/-10` 行）：`69,098 → 69,158 B` raw（较 `ba8433f` **`-93 B`**） / **`27,429 → 27,458 B` gz6（`+29 B`；较 `ba8433f` 净减 `-31 B`，距 `27,500 B` 硬上限余量 `42 B`）** / `27,444 B` gz9。
+  3. **`test/lab/bundle-budget.test.js`**：自动化断言 `lib/marked.esm.js` `gz6 <= 27,500 B`、`raw <= 71,093 B`、`lib/marked.d.ts` 零内部泄漏（2/2 PASS）。
+- **本轮完整同进程 3 路轮换 Before（`ba8433f`）→ Mid（`21f02bf`）→ After（`796cfa0`）实测（全部 12 项语料 Parity 100% PASS）**：
+  - **1 MB（7 轮交替）**：`stress-prose-1mb` `186.1 → 112.0 → 126.4 ms`（`1.47×` vs `ba8433f`） · `stress-table-1mb` `344.7 → 354.9 → 275.5 ms`（**`1.25×` / `1.29×` vs `21f02bf`**） · `stress-list-1mb` `341.9 → 322.0 → 291.7 ms`（**`1.17×` / `1.10×`**；静载 2 路 `185.4→143.8 ms 1.29×`） · `stress-inline-1mb` `358.2 → 282.1 → 328.5 ms`（`1.09×`；静载 2 路 `217.9→194.4 ms 1.12×`） · `stress-blockquote-code-1mb` `200.7 → 152.1 → 197.1 ms`（`1.02×`） · `realistic-1mb` `158.3 → 207.2 → 195.9 ms`（`1.06×` vs `21f02bf`；静载分阶段 `block 38.38→34.34 ms 1.12×` / `inline 75.64→71.02 ms 1.06×` / `total 134.74→123.58 ms 1.09×`）；vs `20e15f0`：`list-1mb 1.53×/1.45×`、`table-1mb GFM 1.19×`、`inline-1mb 1.38×/1.20×`、`prose-1mb 2.94×/1.92×`、`realistic-1mb CM 1.15×`。
+  - **小文档（25 轮交替）+ 冷启动**：`readme-20kb` GFM `15,224 → 19,591 → 9,448 µs`（**`1.61× / 2.07×`**）· CM `2,162 → 2,175 → 1,922 µs`（**`1.12× / 1.13×`**）· `chat-1kb` CM `260 → 316 → 252 µs`（`1.03× / 1.25×`）· `comment-5kb` GFM/CM `1.01× / 1.03×` vs `21f02bf`；vs `20e15f0`：冷启动 1 KB **`57.96 → 42.26 ms (0.73×)`** · `chat-1kb 1.52×/1.48×` · `comment-5kb 1.29×/1.11×` · `readme-20kb` 交替 `1.01×/1.07×`。
 
 ---
 
