@@ -51,8 +51,17 @@ export const activeDefer: [object | null, BlockFrame[] | null, Token | string | 
 export const activeInlineDefer: [object | null, [string, Token[]] | null] = [null, null];
 type DelimCacheEntry = [string, Map<RegExp, [number[], Int32Array[], RegExp | null]>];
 export const delimCache = new WeakMap<object, DelimCacheEntry | undefined>();
-const setDelimSkip = (st: { _e?: number } | undefined, maskedSrc: string, srcStart: number, src: string, n: number): void => {
-  if (st && n > 1 && maskedSrc.slice(srcStart, srcStart + n) === src.slice(0, n)) st._e = n;
+export const LEX_INT = Symbol('i');
+export interface LexInt {
+  h?: [string, string, string];
+  e: number;
+  u: boolean;
+  s?: boolean;
+  b: boolean;
+}
+type LexWithInt = { [LEX_INT]?: LexInt } | undefined;
+const setDelimSkip = (li: LexInt | undefined, maskedSrc: string, srcStart: number, src: string, n: number): void => {
+  if (li && n > 1 && maskedSrc.slice(srcStart, srcStart + n) === src.slice(0, n)) li.e = n;
 };
 const takeDefer = (lx: object): BlockFrame[] | null => {
   const bf = activeDefer[0] === lx ? activeDefer[1] : null;
@@ -100,13 +109,13 @@ function makePuller(src: string, lines: string[], stop?: (ln: string, hasNl: boo
 
 export function execMaskedLink(
   src: string,
-  st: { _h?: [string, string, string] },
+  hm: [string, string, string] | undefined,
   rules: Rules,
   pedantic: boolean,
   isRef?: boolean,
   preMasked?: string,
 ): string[] | null {
-  const ri = rules.inline, hm = st._h, hit = !preMasked && hm?.[2] === src;
+  const ri = rules.inline, hit = !preMasked && hm?.[2] === src;
   const mSrc = preMasked ?? (hit ? (hm[1] ? hm[1].slice(hm[0].length - src.length) : src) : scanLinkSpans(src, ri, 0, !pedantic));
   const mRef = isRef ? ri.reflink.exec(mSrc) : null;
   const cap = mRef || (isRef
@@ -1446,7 +1455,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     if (st.linkParenPossible === false || (first !== 91 && first !== 33)) return; // [ or !
     const r = this.rules;
     const pedantic = !!this.options.pedantic;
-    const cap = execMaskedLink(src, st, r, pedantic);
+    const cap = execMaskedLink(src, (this.lexer as unknown as LexWithInt)?.[LEX_INT]?.h, r, pedantic);
     if (cap) {
       const ro = r.other, rawUrl = cap[2];
       let href = rawUrl, title = !pedantic && cap[3] ? cap[3].slice(1, -1) : '';
@@ -1480,7 +1489,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   reflink(src: string, links: Links): Tokens.Link | Tokens.Image | Tokens.Text | undefined {
     const first = src.charCodeAt(0);
     if (first !== 91 && first !== 33) return; // [ or !
-    const r = this.rules, cap = execMaskedLink(src, this.lexer.state, r, !!this.options.pedantic, true);
+    const r = this.rules, cap = execMaskedLink(src, (this.lexer as unknown as LexWithInt)?.[LEX_INT]?.h, r, !!this.options.pedantic, true);
     if (!cap) return;
     const label = normalizeLabel(cap[2] || cap[1]);
     return Object.hasOwn(links, label)
@@ -1490,11 +1499,11 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
   #outputLink(cap: string[], link: Pick<Tokens.Link, 'href' | 'title'>): Tokens.Link | Tokens.Image | undefined {
     const text = scanLinkSpans(cap[1], this.rules.inline, 2, !this.options.pedantic);
-    const isImage = cap[0].charCodeAt(0) === 33, st = this.lexer.state;
-    const oIn = st.inLink, oEm = st.linkEmitted, oRaw = st.inRawBlock, oB = st._b;
+    const isImage = cap[0].charCodeAt(0) === 33, st = this.lexer.state, li = (this.lexer as unknown as LexWithInt)?.[LEX_INT];
+    const oIn = st.inLink, oEm = st.linkEmitted, oRaw = st.inRawBlock, oB = li?.b;
     st.inLink = true;
     st.linkEmitted = false;
-    st._b = !this.options.pedantic;
+    if (li) li.b = !this.options.pedantic;
     let tokens: Token[], hasLink: boolean;
     try {
       tokens = this.lexer.inlineTokens(text);
@@ -1502,7 +1511,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     } finally {
       st.linkEmitted = oEm;
       st.inLink = oIn;
-      st._b = oB;
+      if (li) li.b = !!oB;
     }
     if (!isImage) {
       // CommonMark: "Links may not contain other links, at any level of nesting."
@@ -1525,9 +1534,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     midRun = false,
   ): Tokens.Em | Tokens.Strong | Tokens.Del | undefined {
     const ch = src[0], srcStart = maskedSrc.length - src.length, windowStart = srcStart + lLength;
-    const isDel = ch === '~', rem = runLength % 3, lx = this.lexer, st = lx?.state;
+    const isDel = ch === '~', rem = runLength % 3, lx = this.lexer;
     let ev: number[], k = 0, baseOff = lLength;
-    if (st && srcStart >= 0 && (!isDel || lLength <= 2)
+    if (lx?.state && srcStart >= 0 && (!isDel || lLength <= 2)
       && origInlineSets.some(s => endReg === s[isDel ? 'delRDelim' : ch === '*' ? 'emStrongRDelimAst' : 'emStrongRDelimUnd'])) {
       let cached = delimCache.get(lx);
       if (cached?.[0] !== maskedSrc) delimCache.set(lx, cached = [maskedSrc, new Map()]);
@@ -1571,7 +1580,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       };
       const maxClose = getMc(isDel ? lLength - 1 : (rem ? (rem << 1) | +openerCanClose : 0));
       if (lLength > maxClose) {
-        if (!isDel) setDelimSkip(st, maskedSrc, srcStart, src, lLength - (this.options.pedantic ? getMc(0) : maxClose));
+        if (!isDel) setDelimSkip((lx as unknown as LexWithInt)?.[LEX_INT], maskedSrc, srcStart, src, lLength - (this.options.pedantic ? getMc(0) : maxClose));
         return;
       }
     } else {
@@ -1615,8 +1624,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const nextChar = match[1] || match[3] || '', after = nextChar || match[2] || match[4] || '';
     const srcStart = maskedSrc.length - src.length;
     const lLength = match[0].length - after.length;
-    const st = this.lexer?.state, pedantic = !!this.options.pedantic;
-    if (!after) { setDelimSkip(st, maskedSrc, srcStart, src, lLength); return; }
+    const li = (this.lexer as unknown as LexWithInt)?.[LEX_INT], pedantic = !!this.options.pedantic;
+    if (!after) { setDelimSkip(li, maskedSrc, srcStart, src, lLength); return; }
 
     const midRun = prevChar.charCodeAt(0) === first;
     let runStart = srcStart;
@@ -1625,7 +1634,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const runPrevPunct = isPunct(runPrevChar, ri);
     const prevPunct = runStart < srcStart ? (prevChar = runPrevChar, runPrevPunct) : isPunct(prevChar, ri);
     if ((match[4] && this.rules.other.unicodeAlphaNumeric.test(prevChar)) || (nextChar && prevChar && !prevPunct)) {
-      if (pedantic ? first === 95 : runPrevChar === prevChar) setDelimSkip(st, maskedSrc, srcStart, src, lLength);
+      if (pedantic ? first === 95 : runPrevChar === prevChar) setDelimSkip(li, maskedSrc, srcStart, src, lLength);
       return;
     }
 
@@ -1656,7 +1665,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const first = src.charCodeAt(0);
     if (first !== 32 && first !== 92 && first !== 10) return; // space, \\ or newline (breaks)
     const { br } = this.rules.inline;
-    const cap = (this.lexer?.state._b
+    const cap = ((this.lexer as unknown as LexWithInt)?.[LEX_INT]?.b
       ? (br === origInlineSets[0].br ? /^(?: {2,}|\\)\n[ \t]*/ : br === origInlineSets[2].br ? /^(?: *|\\)\n[ \t]*/ : br)
       : br).exec(src);
     if (cap) return { type: 'br', raw: cap[0] };
@@ -1680,8 +1689,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
   }
 
   url(src: string): Tokens.Link | undefined {
-    const ri = this.rules.inline, st = this.lexer?.state, bw = st?._u;
-    if (st) st._u = false;
+    const ri = this.rules.inline, li = (this.lexer as unknown as LexWithInt)?.[LEX_INT], bw = li?.u;
+    if (li) li.u = false;
     // When `www.` is blocked by GFM §6.9's preceding-character rule, match at
     // most a single `@` email candidate prefix and flip `w` to `W` so the
     // case-sensitive `www.` branch is skipped in O(1) while email autolinks

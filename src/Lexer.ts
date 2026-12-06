@@ -1,5 +1,5 @@
-import { _Tokenizer, activeDefer, activeInlineDefer, defLinks, delimCache, execMaskedLink, origTok, trimInline } from './Tokenizer.ts';
-import type { BlockFrame } from './Tokenizer.ts';
+import { _Tokenizer, LEX_INT, activeDefer, activeInlineDefer, defLinks, delimCache, execMaskedLink, origTok, trimInline } from './Tokenizer.ts';
+import type { BlockFrame, LexInt } from './Tokenizer.ts';
 
 export const origMask: [unknown] = [0];
 import { _defaults } from './defaults.ts';
@@ -257,16 +257,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
      * Anchored once per run by inlineTokens.
      */
     linkParenPossible: boolean;
-    /** Pre-masked `[fullSrc, maskedSrc, activeSrc]` neutralizing link brackets inside HTML/autolinks/code spans. */
-    _h?: [string, string, string];
-    /** Unmatched `*`/`_` prefix length safe to emit as literal text on the stock inline path (P0-5). */
-    _e?: number;
-    /** Per-lexer flag set by `inlineTokens` when `www.` cannot start after the preceding text/escape token. */
-    _u?: boolean;
-    /** Cached `true` across `lex()` inline queue drain when all inline tokenizers/rules are stock. */
-    _s?: boolean;
-    /** True while lexing a non-pedantic link/image label where trailing hard line breaks are valid. */
-    _b?: boolean;
     top: boolean;
     /** lexing the content of a block quote, whose nested markers the outermost one has expanded */
     inBlockquote: boolean;
@@ -295,6 +285,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       top: true,
       inBlockquote: false,
     };
+    (this as unknown as Record<typeof LEX_INT, LexInt>)[LEX_INT] = { e: 0, u: false, b: false };
 
     t.rules = {
       other,
@@ -333,8 +324,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   lex(src: string) {
     this.blockTokens(normSrc(src), this.tokens);
 
-    const st = this.state, q = this.inlineQueue, mh = this.options.hooks?.emStrongMask;
-    st._s = (!(mh && mh !== origMask[0]) && isStockInlineCore(this.tokenizer)) || undefined;
+    const st = this.state, li = (this as unknown as Record<typeof LEX_INT, LexInt>)[LEX_INT], q = this.inlineQueue, mh = this.options.hooks?.emStrongMask;
+    li.s = (!(mh && mh !== origMask[0]) && isStockInlineCore(this.tokenizer)) || undefined;
     try {
       for (const next of q) {
         // an inline <a>, <pre>, <code>, <kbd> or <script> left open ends with the block
@@ -343,7 +334,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         this.inlineTokens(trimInline.has(next.tokens) ? rtrim(next.src) : next.src, next.tokens);
       }
     } finally {
-      st._s = undefined;
+      li.s = undefined;
     }
     this.inlineQueue = [];
 
@@ -623,17 +614,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   inlineTokens(src: string, tokens: Token[] = []): Token[] {
     this.tokenizer.lexer = this;
     const t = this.tokenizer;
-    const st = this.state;
+    const st = this.state, li = (this as unknown as Record<typeof LEX_INT, LexInt>)[LEX_INT];
     const ri = t.rules.inline;
     const o = this.options, ext = o.extensions, ped = !!o.pedantic;
-    const stockCore = st._s ?? isStockInlineCore(t);
+    const stockCore = li.s ?? isStockInlineCore(t);
     const stockInline = stockCore && !ext?.inline && !ext?.startInline;
     const mh = o.hooks?.emStrongMask, maskHook = mh && mh !== origMask[0];
     const stockUrlGfm = stockCore && ri.url === origInGfm.url;
     const useDelimStack = stockInline && !ped && !maskHook && this.inlineTokens === origInlineTokens;
     const hasDel = ri.delLDelim === origInGfm.delLDelim;
     const outTokens = tokens;
-    const prevLP = st.linkParenPossible, prevHM = st._h, prevUW = st._u;
+    const prevLP = st.linkParenPossible, prevHM = li.h, prevUW = li.u;
     const [prevID0, prevID1] = activeInlineDefer, prevDC = !useDelimStack ? delimCache.get(this) : undefined;
     activeInlineDefer[0] = activeInlineDefer[1] = null;
     type InlineFrame = [
@@ -660,10 +651,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             fullSrc = src;
             maskedSrc = maskHook || (!useDelimStack && (!stockInline || /[*_~]/.test(src))) ? this.#maskSrc(src, hm !== src) : src;
             st.linkParenPossible = src.includes(')');
-            st._h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
+            li.h = hasBrk ? [src, hm === src ? '' : hm, src] : undefined;
             noEmailBefore = urlFailEnd = urlBadEnd = 0;
             lastAt = hasUrlCue ? src.lastIndexOf('@') : -1;
-            trailingWsStart = stockInline && !st._b && src.includes('\n') ? src.trimEnd().length : src.length;
+            trailingWsStart = stockInline && !li.b && src.includes('\n') ? src.trimEnd().length : src.length;
             htmlHints = btState = null;
           }
         }
@@ -700,7 +691,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
 
           const firstCode = src.charCodeAt(0);
           if (!stockInline || IS_TOK[firstCode] || (!fastNoBr && pos < trailingWsStart && (firstCode === 32 || firstCode === 10))) {
-            if (st._h) st._h[2] = src;
+            if (li.h) li.h[2] = src;
             // escape, tag, link
             if (token = t.escape(src)
               || ((!stockInline || (firstCode === 60 && canMatchTagAt(fullSrc, pos, htmlHints ??= [-2, -2, -2, -2]))) && t.tag(src))
@@ -717,7 +708,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               continue;
             }
 
-            st._e = 0;
+            li.e = 0;
             if (useDelimStack && delimMask(firstCode, hasDel)) {
               let n = 1;
               while (src.charCodeAt(n) === firstCode) n++;
@@ -744,7 +735,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 src = src.slice(n);
                 continue;
               }
-              st._e = n;
+              li.e = n;
             } else {
               if (!useDelimStack && this.inlineTokens === origInlineTokens
                 && (stockCore || sameProps(t as unknown as Record<string, unknown>, origTok, INL_DEF_KEYS))) activeInlineDefer[0] = this;
@@ -759,7 +750,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 if (def) {
                   if (token.raw && def[0].length < src.length) {
                     (iFrames ??= []).push([
-                      src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
+                      src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, li.h,
                       noEmailBefore, lastAt, urlBadEnd, token, delimCache.get(this),
                       fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
                     ]);
@@ -777,7 +768,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
 
           // url (gfm)
-          if (!st.inLink && (!st._e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
+          if (!st.inLink && (!li.e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
             const isWww = firstCode === 119 && /^www\.[a-zA-Z0-9-]/.test(src);
             let lt: string | undefined = isWww && pos && ri.url === origInGfm.url ? tokens.at(-1)?.type : '';
             const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]);
@@ -819,15 +810,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               }
               const canUrl = hasAt && pos >= (minU < 0 ? noEmailBefore : open![minU + 28]);
               if (!stockUrlGfm || (isPfx && pos >= (minU < 0 ? urlBadEnd : open![minU + 22])) || canUrl) {
-                st._u = bw;
+                li.u = bw;
                 const urlSrc = openMask ? src.slice(0, end - pos) : src;
                 lt = stockUrlGfm && isPfx && isWww ? /^[\w.-]+/.exec(urlSrc)![0] : '';
                 if (!lt || canUrl || urlSrc[lt.length] !== '+' || ri.url.test(lt + '+')) {
                   token = t.url(urlSrc);
                 }
-                st._u = false;
+                li.u = false;
                 if (token) {
-                  st._e = 0;
+                  li.e = 0;
                   src = src.slice(token.raw.length);
                   tokens.push(token);
                   continue;
@@ -849,9 +840,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // text
           let raw: string;
           const clipSrc = ext?.startInline ? this.#clipExt(src, ext.startInline) : src;
-          if (st._e && clipSrc.length >= st._e) {
-            raw = src.slice(0, st._e);
-            st._e = 0;
+          if (li.e && clipSrc.length >= li.e) {
+            raw = src.slice(0, li.e);
+            li.e = 0;
             pushRawText(tokens, raw, st.inRawBlock);
           } else if (stockInline && pos >= trailingWsStart) {
             pushRawText(tokens, src, st.inRawBlock);
@@ -881,7 +872,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         if (!iFrames?.length) return outTokens;
         let tok: Token, dc: ReturnType<typeof delimCache.get>;
         [
-          src, tokens, fullSrc, maskedSrc, st.linkParenPossible, st._h,
+          src, tokens, fullSrc, maskedSrc, st.linkParenPossible, li.h,
           noEmailBefore, lastAt, urlBadEnd, tok, dc,
           fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
         ] = iFrames.pop()!;
@@ -893,9 +884,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       activeInlineDefer[0] = prevID0;
       activeInlineDefer[1] = prevID1;
       if (!useDelimStack) delimCache.set(this, prevDC);
-      st._u = prevUW;
+      li.u = prevUW;
       st.linkParenPossible = prevLP;
-      st._h = prevHM;
+      li.h = prevHM;
     }
   }
 
@@ -963,7 +954,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             let refStart = isCol ? +isImg : match0.lastIndexOf('[');
             let label = src.slice(off + refStart + 1, off + end - (isCol ? 3 : 1));
             if (hasMask && (match0 !== src.slice(off, off + end) || (refStart <= 1 && src.charCodeAt(off + end) === 91))) {
-              const cap = execMaskedLink(src.slice(off), {}, this.tokenizer.rules, !!this.options.pedantic, true, maskedSrc.slice(off));
+              const cap = execMaskedLink(src.slice(off), undefined, this.tokenizer.rules, !!this.options.pedantic, true, maskedSrc.slice(off));
               if (!cap || cap[0].length > s.length - idx) continue;
               end = cap[0].length;
               refStart = cap[2] ? end - cap[2].length - 2 : 0;

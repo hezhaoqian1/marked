@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { Lexer } from '../../lib/marked.esm.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const LIB_DIR = resolve(__dirname, '../../lib');
@@ -34,8 +35,8 @@ describe('D20 bundle size budget & .d.ts hygiene gate', () => {
     );
   });
 
-  it('prevents internal field leaks in lib/marked.d.ts when built', () => {
-    if (!existsSync(DTS_PATH)) return;
+  it('prevents internal field leaks in lib/marked.d.ts and runtime Lexer.state', () => {
+    assert.ok(existsSync(DTS_PATH), 'lib/marked.d.ts missing (run npm run build:types first)');
     const dts = readFileSync(DTS_PATH, 'utf8');
     const privateMatches = dts.match(/#private;/g) || [];
     assert.strictEqual(
@@ -43,6 +44,15 @@ describe('D20 bundle size budget & .d.ts hygiene gate', () => {
       UPSTREAM_DTS_PRIVATE_COUNT,
       `Expected exactly ${UPSTREAM_DTS_PRIVATE_COUNT} upstream #private; markers in lib/marked.d.ts, got ${privateMatches.length}`,
     );
-    assert.ok(!/\b_bf\b/.test(dts), 'Internal Lexer frame field _bf leaked into lib/marked.d.ts');
+    assert.ok(!/\b_(?:bf|h|e|u|s|b)\b\??:/.test(dts), 'Internal Lexer state field leaked into lib/marked.d.ts');
+    const stateMatch = /class _Lexer[\s\S]*?state:\s*\{([\s\S]*?)\};/.exec(dts);
+    assert.ok(stateMatch, 'Could not locate _Lexer.state declaration in lib/marked.d.ts');
+    assert.ok(!/\b_[a-zA-Z]\w*\??:/.test(stateMatch[1]), `Unexpected _-prefixed internal field in _Lexer.state:\n${stateMatch[1]}`);
+
+    const lx = new Lexer();
+    lx.lex('*a* [b](c) _d@e.f www.g.h');
+    const internalKeys = Object.keys(lx.state).filter(k => k.startsWith('_'));
+    assert.deepStrictEqual(internalKeys, [], `Internal keys leaked on runtime Lexer.state: ${internalKeys.join(', ')}`);
+    assert.strictEqual(Object.getOwnPropertySymbols(lx.state).length, 0, 'Symbol keys leaked on runtime Lexer.state');
   });
 });
