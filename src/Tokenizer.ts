@@ -46,7 +46,7 @@ const TBL_L2 = / {0,3}[|:-][ \t|:-]*(?:\n|$)/y;
 export const defLinks = new WeakSet<object>();
 export const trimInline = new WeakSet<Token[]>();
 export type BlockFrame = [string, Token[], boolean | Token, boolean, boolean, string?, number?, number?, number?, number?, (Record<string, number> | null)?] | ((fs: BlockFrame[]) => void);
-export const activeDefer: [object | null, BlockFrame[] | null, Token | undefined] = [null, null, undefined];
+export const activeDefer: [object | null, BlockFrame[] | null, Token | string | undefined] = [null, null, undefined];
 export const activeInlineDefer: [object | null, [string, Token[]] | null] = [null, null];
 type DelimCacheEntry = [string, Map<RegExp, [number[], Int32Array[], RegExp | null]>];
 export const delimCache = new WeakMap<object, DelimCacheEntry | undefined>();
@@ -1363,13 +1363,15 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.block.lheading.exec(src);
     if (cap) {
       const text = cap[1].trim();
-      return (activeDefer[2] = {
+      const tok: Tokens.Heading = {
         type: 'heading',
         raw: rtrim(cap[0], '\n'),
         depth: cap[2][0] === '=' ? 1 : 2,
         text,
         tokens: this.lexer.inline(text),
-      });
+      };
+      if (activeDefer[2] === src) activeDefer[2] = tok;
+      return tok;
     }
   }
 
@@ -1377,12 +1379,14 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const cap = this.rules.block.paragraph.exec(src);
     if (cap) {
       const text = cap[1].endsWith('\n') ? cap[1].slice(0, -1) : cap[1];
-      return (activeDefer[2] = {
+      const tok: Tokens.Paragraph = {
         type: 'paragraph',
         raw: cap[0],
         text,
         tokens: this.lexer.inline(text),
-      });
+      };
+      if (activeDefer[2] === src) activeDefer[2] = tok;
+      return tok;
     }
   }
 

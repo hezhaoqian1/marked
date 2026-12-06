@@ -1397,5 +1397,96 @@ describe('ecosystem extension compatibility gate (marked.use)', () => {
         assert.ok(otherRules[key] instanceof RegExp, `expected tokenizer.rules.other.${key} to be a RegExp`);
       }
     });
+
+    it('Audit #11 [P1-1]: hooks.emStrongMask preserves masked context and length-changing masks', () => {
+      const mCtx = new Marked({
+        ...DEFAULT_GFM,
+        hooks: { emStrongMask: s => s.replace(/\$[^$]+\$/g, m => 'a'.repeat(m.length)) },
+      });
+      assert.strictEqual(mCtx.parse('$a$_b_$c$'), '<p>$a$_b_$c$</p>\n');
+      assert.strictEqual(mCtx.parseInline('$a$_b_$c$'), '$a$_b_$c$');
+
+      const mShort = new Marked({
+        ...DEFAULT_GFM,
+        hooks: { emStrongMask: s => s.replace(/XXX/g, 'X') },
+      });
+      assert.strictEqual(mShort.parse('XXX*a*'), '<p>XXX<em>a</em></p>\n');
+
+      const mLong = new Marked({
+        ...DEFAULT_GFM,
+        hooks: { emStrongMask: s => s.replace(/X/g, 'XXX') },
+      });
+      assert.strictEqual(mLong.parse('X*a*'), '<p>X<em>a</em></p>\n');
+
+      const mShrink = new Marked({
+        ...DEFAULT_GFM,
+        hooks: { emStrongMask: s => s.replace(/\*a\*/g, 'x') },
+      });
+      assert.strictEqual(mShrink.parse('*a* and *b*'), '<p>*a* and <em>b</em></p>\n');
+    });
+
+    it('Audit #11 [P1-2]: activeDefer[2] & mergePara stay sound across re-entrant parse/blockTokens and sliced origParagraph', () => {
+      // 1. Re-entrant this.lexer.blockTokens() inside custom paragraph must not drop P2
+      const m1 = new Marked(DEFAULT_GFM);
+      let did = false;
+      m1.use({
+        tokenizer: {
+          paragraph(src) {
+            if (!did && src.startsWith('a | b')) {
+              did = true;
+              this.lexer.blockTokens('extra');
+            }
+            return false;
+          },
+        },
+      });
+      const out1 = m1.parse('foo\na | b\n--- | --- | ---\n');
+      assert.ok(out1.includes('a | b'), `re-entrant blockTokens must not silently drop second paragraph: ${out1}`);
+
+      // 2. Re-entrant helper.parse() inside wrapper lheading preserves rejected-table setext merge
+      const m2 = new Marked(DEFAULT_GFM);
+      const helper = new Marked(DEFAULT_GFM);
+      const origL = Tokenizer.prototype.lheading;
+      m2.use({
+        tokenizer: {
+          lheading(src) {
+            const tok = origL.call(this, src);
+            if (tok) helper.parse('x');
+            return tok;
+          },
+        },
+      });
+      assert.strictEqual(
+        m2.parse('a | b\n--- | --- | ---\nc\n---'),
+        '<h2>a | b\n--- | --- | ---\nc</h2>\n',
+      );
+
+      // 3. Custom paragraph delegating a sliced prefix to origParagraph must not merge subsequent paragraph
+      const m3 = new Marked(DEFAULT_GFM);
+      const origP = Tokenizer.prototype.paragraph;
+      m3.use({
+        tokenizer: {
+          paragraph(src) {
+            return src.startsWith('first') ? origP.call(this, 'first') : false;
+          },
+        },
+      });
+      assert.strictEqual(m3.parse('first\nsecond'), '<p>first</p>\n<p>second</p>\n');
+    });
+
+    it('Audit #11 [P2-1]: Lexer subclass overriding inlineTokens is invoked for *em*, **strong**, and ~~del~~', () => {
+      let calls = 0;
+      class SubLexer extends Lexer {
+        inlineTokens(src, tokens) {
+          calls++;
+          return super.inlineTokens(src, tokens);
+        }
+      }
+      new SubLexer(DEFAULT_GFM).lex('*a* **b**');
+      assert.strictEqual(calls, 3);
+      calls = 0;
+      new SubLexer(DEFAULT_GFM).lex('~~del~~');
+      assert.strictEqual(calls, 2);
+    });
   });
 });

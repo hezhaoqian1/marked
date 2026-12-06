@@ -356,7 +356,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   blockTokens(src: string, tokens?: TokensList, lastParagraphClipped?: boolean): TokensList;
   blockTokens(src: string, tokens: Token[] = [], lastParagraphClipped = false) {
     const st = this.state, outerLastToken = st.lastToken, outerInBq = st.inBlockquote;
-    const [prevDl, prevDf] = activeDefer;
+    const [prevDl, prevDf, prevTok] = activeDefer;
     try {
       activeDefer[0] = this;
       activeDefer[1] = null;
@@ -364,7 +364,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     } finally {
       activeDefer[0] = prevDl;
       activeDefer[1] = prevDf;
-      activeDefer[2] = undefined;
+      activeDefer[2] = prevTok;
       st.top = true;
       st.inBlockquote = outerInBq;
       st.lastToken = outerLastToken;
@@ -510,7 +510,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
         // table (gfm), lheading
         if (token = t.table(fSrc)
             || ((!stockLheading || hasLh(pos, rb.lheading))
-              && (t.lheading(fSrc) || (stockLheading && (afterDef || (!ped && clipped > 0 && lt === 'paragraph')) && t.lheading('\0' + fSrc))))) {
+              && ((activeDefer[2] = fSrc, t.lheading(fSrc))
+                || (stockLheading && (afterDef || (!ped && clipped > 0 && lt === 'paragraph')) && (activeDefer[2] = '\0' + fSrc, t.lheading(activeDefer[2] as string)))))) {
           if (c0 && token.raw[0] === '\0') {
             token.raw = token.raw.slice(1);
             token.text = iq.at(-1)!.src = token.text.slice(1).trim();
@@ -552,6 +553,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               token = { type: 'paragraph', raw, text: raw, tokens: this.inline(raw) };
             }
           } else {
+            activeDefer[2] = cutSrc;
             token = t.paragraph(cutSrc);
           }
         }
@@ -559,7 +561,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // A table-shaped header rejected by the table tokenizer is still
           // paragraph continuation, not a new block. Keep custom paragraph
           // tokenizers' choice to emit separate paragraphs unchanged.
-          if (mergePara && (clipped > 0 || token === activeDefer[2])) {
+          if (mergePara && (clipped > 0 || token === activeDefer[2]) && iq.at(-2)?.tokens === lastToken!.tokens) {
             lastEndsNl = appendTok(lastToken as Tokens.Paragraph, token.raw, token.text, iq, lastEndsNl, true);
             lastParagraph = lastToken;
           } else {
@@ -626,7 +628,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const stockInline = stockCore && !ext?.inline && !ext?.startInline;
     const maskHook = o.hooks?.emStrongMask;
     const stockUrlGfm = stockCore && ri.url === origInGfm.url;
-    const useDelimStack = stockInline && !ped;
+    const useDelimStack = stockInline && !ped && !maskHook && this.inlineTokens === origInlineTokens;
     const hasDel = ri.delLDelim === origInGfm.delLDelim;
     const canDeferIn = !useDelimStack && this.inlineTokens === origInlineTokens
       && (stockCore || sameProps(t as unknown as Record<string, unknown>, origTok, INL_DEF_KEYS));
@@ -665,7 +667,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             htmlHints = btState = null;
           }
         }
-        const dSrc = maskHook ? maskedSrc : fullSrc;
         const tokBase = tokens.length;
         let delims: DelimNode[] | undefined;
         let open: Int32Array | undefined, opStack: number[] | undefined;
@@ -718,9 +719,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             }
 
             st._e = 0;
-            if (useDelimStack && delimMask(firstCode, hasDel) && dSrc.charCodeAt(pos) === firstCode) {
+            if (useDelimStack && delimMask(firstCode, hasDel)) {
               let n = 1;
-              while (src.charCodeAt(n) === firstCode && dSrc.charCodeAt(pos + n) === firstCode) n++;
+              while (src.charCodeAt(n) === firstCode) n++;
               const flags = classifyDelimRun(fullSrc, pos, n, firstCode, hasDel);
               if (flags) {
                 const run = src.slice(0, n), list = delims ??= [], idx = list.length;
@@ -799,9 +800,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                       end = pos + i;
                       break;
                     }
-                    if ((mask & delimMask(c, hasDel)) && dSrc.charCodeAt(pos + i) === c) {
+                    if (mask & delimMask(c, hasDel)) {
                       let n = 1;
-                      while (src.charCodeAt(i + n) === c && dSrc.charCodeAt(pos + i + n) === c) n++;
+                      while (src.charCodeAt(i + n) === c) n++;
                       if (mask & urlCloseMask(c, n, classifyDelimRun(fullSrc, pos + i, n, c, hasDel))) {
                         end = pos + i;
                         break;
