@@ -5446,3 +5446,61 @@ describe('Strict Audit remediation: noUrlEnd O(n), Rule 9/10 opStack, blockquote
     }
   });
 });
+
+describe('Audit #12 [P1-1]: CommonMark §2.2 expandBlockquoteTabs nested lists, multi-space markers, and fenced code', () => {
+  it('preserves nested-list code blocks, multi-space marker columns, literal tabs in list fences, and O(n) scaling', () => {
+    const cm = new Marked(COMMONMARK);
+    const gfm = new Marked(DEFAULT_GFM);
+    for (const m of [cm, gfm]) {
+      // Nested list in blockquote: indented code block must not collapse to <hr>
+      assert.strictEqual(
+        m.parse('> -  - a\n>\n>\t\t\t- - -'),
+        '<blockquote>\n<ul>\n<li><ul>\n<li><p>a</p>\n<pre><code> - - -\n</code></pre>\n</li>\n</ul>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      // Multi-space bullet marker must not leave 2 spurious leading spaces on tabbed continuation
+      assert.strictEqual(
+        m.parse('>-   a\n> \tcode'),
+        '<blockquote>\n<ul>\n<li>a\ncode</li>\n</ul>\n</blockquote>\n',
+      );
+      // Ordered list + fence inside blockquote preserves code-line column alignment
+      assert.strictEqual(
+        m.parse('>  1. a\n>\t\t---\n>\t ```\n>\t\t---\n>\t> ```'),
+        '<blockquote>\n<ol>\n<li><h2>a</h2>\n</li>\n</ol>\n<pre><code>   ---\n&gt; ```\n</code></pre>\n</blockquote>\n',
+      );
+      // Fenced code inside blockquote list matches 20e15f0 indent (does not double-expand tab to 4 spaces)
+      assert.strictEqual(
+        m.parse('> - a\n>   ```\n>   \tcode\n>   ```'),
+        '<blockquote>\n<ul>\n<li>a<pre><code>  code\n</code></pre>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      // Nested blockquote fence inside tabbed blockquote list
+      assert.strictEqual(
+        m.parse('>\t-  - a\n>\t\t> ```'),
+        '<blockquote>\n<ul>\n<li><ul>\n<li>a</li>\n</ul>\n<blockquote>\n<pre><code></code></pre>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n',
+      );
+      // Tabbed lazy Setext underlines inside blockquote lists must not promote to headings
+      assert.strictEqual(
+        m.parse('>1. a\n> \t==='),
+        '<blockquote>\n<ol>\n<li>a\n===</li>\n</ol>\n</blockquote>\n',
+      );
+      assert.strictEqual(
+        m.parse('>-   a\n> \t--'),
+        '<blockquote>\n<ul>\n<li>a\n--</li>\n</ul>\n</blockquote>\n',
+      );
+    }
+
+    // Strict O(n) scaling on deep/long tabbed blockquote-list-fence inputs
+    for (const [name, gen] of [
+      ['bq-tab-list-lines', n => '>\t- a\n' + '>\t\tb\n'.repeat(n)],
+      ['bq-tab-fence-lines', n => '> - a\n>   ```\n' + '>   \tx\n'.repeat(n) + '>   ```'],
+    ]) {
+      cm.parse(gen(50));
+      const t1 = performance.now();
+      cm.parse(gen(1500));
+      const d1 = performance.now() - t1;
+      const t2 = performance.now();
+      cm.parse(gen(3000));
+      const d2 = performance.now() - t2;
+      assert.ok(d2 < 200 && (d2 < 25 || d2 / Math.max(d1, 1) < 3.2), `${name} non-linear: N=1.5k ${d1.toFixed(1)}ms -> N=3k ${d2.toFixed(1)}ms`);
+    }
+  });
+});

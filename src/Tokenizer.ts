@@ -4,7 +4,6 @@ import {
   splitCells,
   findClosingBracket,
   expandTabs,
-  expandBlockquoteTabs,
   normalizeLabel,
   decodeNumericCharacterReferences,
   trimTrailingBlankLines,
@@ -353,6 +352,56 @@ function isBlankLine(line: string, rules: Rules): boolean {
  * Single-line equivalent of the `blockquoteParagraph` interruption lookahead in `rules.ts`.
  * 4+ leading spaces remain allowed as lazy paragraph continuation (CommonMark Ex. 238).
  */
+function expandBlockquoteTabs(lines: string[], r: Rules) {
+  const listCols: number[] = [];
+  let fence = '', fDepth = 0, fLim = 0, blank = true;
+  return lines.map((line) => {
+    let i = 0, col = 0, depth = 0, cCol = 0, prefix = '', kInd = '', lim = listCols.at(-1) ?? 0, m: RegExpExecArray | null;
+    for (;;) {
+      if (fence && depth >= fDepth) break;
+      let j = i, mc = col;
+      while (line[j] === ' ' || line[j] === '\t') mc += line[j++] === '\t' ? 4 - (mc & 3) : 1;
+      if (line[j] !== '>' || mc - cCol > 3 || (lim && depth === fDepth && mc - cCol >= lim)) break;
+      prefix += ' '.repeat(mc - col) + '>';
+      depth++;
+      cCol = (col = mc + 1) + +(line[i = j + 1] === ' ' || line[i] === '\t');
+    }
+    if (depth !== fDepth) { listCols.length = lim = 0; blank = true; fence = ''; }
+    fDepth = depth;
+    const col0 = col;
+    if (depth) {
+      while ((line[i] === ' ' || line[i] === '\t') && col < cCol + lim + 4) {
+        const n = line[i] === '\t' ? 4 - (col & 3) : 1;
+        kInd += col < cCol + (fence ? fLim : 0) ? ' '.repeat(n) : line[i];
+        col += n;
+        i++;
+      }
+    }
+    const rest = line.slice(i), ind = col - cCol;
+    if (fence && (!rest || ind >= lim)) {
+      if (rest && (m = r.other.blockquoteFenceClose.exec(' '.repeat(ind - lim) + rest)) && m[1][0] === fence[0] && m[1].length >= fence.length) fence = '';
+      return prefix + (fence ? kInd : ' '.repeat(col - col0)) + rest;
+    }
+    fence = '';
+    if (!rest) { blank = true; return prefix + ' '.repeat(col - col0); }
+    let k = listCols.length;
+    while (k && ind < listCols[k - 1]) k--;
+    let sub = ' '.repeat(ind - (lim = listCols[k - 1] ?? 0)) + rest;
+    if (!blank && !r.other.blockquoteStart.test(sub) && !interruptsBlockquoteParagraph(sub, r)) return prefix + (k < listCols.length && !setextUnderlineWithTabs.test(rest) ? kInd : ' '.repeat(col - col0)) + rest;
+    listCols.length = k;
+    prefix += ' '.repeat(cCol - col0 + lim);
+    while (!isHrLine(sub, 3) && (m = listBulletPrefix.exec(sub))) {
+      const tail = expandLeadingTabs(sub.slice(m[0].length), r, cCol + lim + m[0].length), w = tail.search(r.other.nonSpaceChar), pad = w > 0 && w < 5 ? w : 1;
+      prefix += m[0] + ' '.repeat(w > 0 ? pad : +!!tail);
+      listCols.push(lim += m[0].length + pad);
+      sub = w < 0 ? '' : tail.slice(pad);
+    }
+    if ((m = r.other.blockquoteFenceOpen.exec(sub))) { fence = m[1]; fLim = lim + m[0].length - m[1].length; }
+    blank = !sub || !!fence || isHrLine(sub, 3) || sub.startsWith('    ');
+    return prefix + sub;
+  }).join('\n');
+}
+
 function interruptsBlockquoteParagraph(line: string, rules: Rules, hasNewline = true, minIndent = Infinity): boolean {
   if (isBlankLine(line, rules)) return hasNewline || !line;
   let pos = 0;
@@ -859,7 +908,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       } else {
         // expandBlockquoteTabs needs the marker's column, which is unknown inside a list item
         // or a block quote, where the outermost block quote has already expanded the markers
-        chunkText = hasTab && outer && st.top && !st.inBlockquote ? expandBlockquoteTabs(chunkLines) : chunkRaw;
+        chunkText = hasTab && outer && st.top && !st.inBlockquote ? expandBlockquoteTabs(chunkLines, r) : chunkRaw;
         if (hasTab) {
           chunkText = chunkText.replace(
             ro.blockquoteMarkerWhitespace,

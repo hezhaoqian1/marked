@@ -174,52 +174,6 @@ export function expandTabs(line: string, indent = 0) {
   return out;
 }
 
-/**
- * Expands the tabs in block quote markers and the indentation after them to spaces, with tab
- * stops measured from the start of the line. Inside fenced code the indentation is code content,
- * so a tab there stays literal. Lines after the first list item line are returned as is, because
- * the item's columns and the fences inside it are not tracked here.
- */
-export function expandBlockquoteTabs(lines: string[]) {
-  let fence: string | undefined, fDepth = 0, listLim = 0;
-  return lines.map((line) => {
-    let i = 0, col = 0, depth = 0, contentCol = 0, prefix = '', indent = '', kIndent = '';
-    while (depth < (fence ? fDepth : Infinity)) {
-      let j = i, mc = col;
-      while (line[j] === ' ' || line[j] === '\t') mc += line[j++] === '\t' ? 4 - (mc % 4) : 1;
-      if (line[j] !== '>' || mc - contentCol > 3 || (listLim && depth === fDepth && mc - contentCol >= listLim)) break;
-      prefix += ' '.repeat(mc - col) + '>';
-      depth++;
-      col = mc + 1;
-      contentCol = line[i = j + 1] === ' ' || line[i] === '\t' ? col + 1 : col;
-    }
-    if (depth !== fDepth) listLim = 0;
-    if (depth) {
-      while ((line[i] === ' ' || line[i] === '\t') && col < contentCol + listLim + 4) {
-        const ch = line[i++], n = ch === '\t' ? 4 - (col % 4) : 1, sp = ' '.repeat(n);
-        indent += sp;
-        kIndent += col < contentCol && n > 1 ? sp : ch;
-        col += n;
-      }
-    }
-    const rest = line.slice(i), content = ' '.repeat(col - contentCol) + rest;
-    if (fence && fDepth === depth) {
-      const cl = other.blockquoteFenceClose.exec(content)?.[1];
-      if (cl && cl[0] === fence[0] && cl.length >= fence.length) fence = undefined;
-      return prefix + (fence ? kIndent : indent) + rest;
-    }
-    fence = undefined;
-    if (listLim && rest && col - contentCol < listLim) listLim = 0;
-    if (!listLim) {
-      const lm = !other.hrRegex(4).test(content) && other.blockquoteListItemStart.exec(content);
-      if (lm) listLim = lm[0].length;
-      else fence = other.blockquoteFenceOpen.exec(content)?.[1];
-      fDepth = depth;
-    }
-    return prefix + indent + rest;
-  }).join('\n');
-}
-
 const TAG_CLOSERS = ['-->', '?>', ']]>', '>'];
 
 /** Tuple `[lastComment, lastPi, lastCdata, lastGt]`; `-2` = lazy uncomputed. */
