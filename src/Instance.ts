@@ -214,8 +214,6 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): ParserOutput | Promise<ParserOutput>;
     };
 
-    const defLex = blockType ? _Lexer.lex : _Lexer.lexInline;
-    const defParse = blockType ? _Parser.parse : _Parser.parseInline;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const parse: overloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
       const opt = { ...this.defaults, ...options };
@@ -241,20 +239,20 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
       if (isAsync) {
         return (async() => {
           if (h) src = await h.preprocess(src);
-          let tokens = await (h ? await h.provideLexer(blockType) : defLex)(src, opt);
+          let tokens = await (h ? await h.provideLexer(blockType) : blockType ? _Lexer.lex : _Lexer.lexInline)(src, opt);
           if (h) tokens = await h.processAllTokens(tokens);
           if (opt.walkTokens) await Promise.all(this.walkTokens(tokens, opt.walkTokens));
-          const html = await (h ? await h.provideParser(blockType) : defParse)(tokens, opt);
+          const html = await (h ? await h.provideParser(blockType) : blockType ? _Parser.parse : _Parser.parseInline)(tokens, opt);
           return h ? h.postprocess(html) : html;
         })().catch(err);
       }
 
       try {
         if (h) src = h.preprocess(src) as string;
-        let tokens = (h ? h.provideLexer(blockType) : defLex)(src, opt);
+        let tokens = (h ? h.provideLexer(blockType) : blockType ? _Lexer.lex : _Lexer.lexInline)(src, opt);
         if (h) tokens = h.processAllTokens(tokens);
         if (opt.walkTokens) this.walkTokens(tokens, opt.walkTokens);
-        const html = (h ? h.provideParser(blockType) : defParse)(tokens, opt);
+        const html = (h ? h.provideParser(blockType) : blockType ? _Parser.parse : _Parser.parseInline)(tokens, opt);
         return h ? h.postprocess(html) : html;
       } catch(e) {
         return err(e);

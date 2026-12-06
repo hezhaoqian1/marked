@@ -37,12 +37,12 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
   if (!text.includes('&') || !text.includes(';') || (!dp && !other.numericCharacterReference.test(text))) {
     return dp ? text.replace(anyPunct, '$1') : text;
   }
-  const ncr = other.numericCharacterReferenceOrAmpersand, pat = anyPunct && anyPunct.source + '|' + ncr.source;
-  const re = !pat
+  const ncr = other.numericCharacterReferenceOrAmpersand;
+  const re = !anyPunct
     ? ncr
     : isStock
-      ? (unescRe ??= new RegExp(pat, 'gu'))
-      : new RegExp(pat, anyPunct.flags.replace(/[yg]/g, '') + 'g');
+      ? (unescRe ??= new RegExp(anyPunct.source + '|' + ncr.source, 'gu'))
+      : new RegExp(anyPunct.source + '|' + ncr.source, anyPunct.flags.replace(/[yg]/g, '') + 'g');
   // A decoded character or escaped `&` must not join its neighbours into a new reference,
   // so every `&` that is not already one is escaped here.
   return text.replace(re, (m: string, ...args: unknown[]) => {

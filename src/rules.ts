@@ -20,7 +20,6 @@ function edit(regex: string | RegExp, ...reps: (string | RegExp)[]) {
 }
 
 const _tableAlign = '(?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?';
-const gfmTableHeader = '^ *([^\\n ].*)\\n {0,3}(' + _tableAlign + ')';
 
 const blockquoteStart = /^ {0,3}>/;
 const blockquoteSetextReplace2 = /^ {0,3}>[ \t]?/gm;
@@ -37,7 +36,6 @@ const _tag = ci('address|article|aside|base|basefont|blockquote|body|caption'
 // HTML blocks of types (1) to (6) can interrupt a paragraph, type (7) cannot.
 // Type 5 (`<![CDATA[`) is strictly uppercase per CommonMark 0.31.2 §4.6.
 const _htmlInterruptCore = `(?:</?(?:${_tag})(?:[ \\t]+|\\n|/?>|$)|<(?:(?:${_rawTag})(?:[\\s>]|$)|!--)|<\\?|<![a-zA-Z]|<!\\[CDATA\\[)`;
-const _heading = '#{1,6}(?:[ \\t\\n]|$)';
 // CommonMark §4.5: a backtick fence's info string cannot contain backticks, so
 // inline code spans like ```` ```foo``` ```` do not open a fenced code block.
 const _fenceOpen = '(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)';
@@ -77,7 +75,7 @@ export const other = {
   listTaskCheckbox: /\[[ xX]\]/,
   anyLine: /\n.*\n/,
   hrefBrackets: /^<(.*)>$/,
-  tableHeader: new RegExp(gfmTableHeader + '(?:\\n|$)'),
+  tableHeader: new RegExp('^ *([^\\n ].*)\\n {0,3}(' + _tableAlign + ')(?:\\n|$)'),
   tableDelimiter: /[:|]/,
   tableAlignChars: /^\||\|[ \t]*$/g,
   tableRowBlankLine: /\n[ \t]*$/,
@@ -120,7 +118,7 @@ export const other = {
   fencesBeginRegex: cachedIndentRegex(_fenceOpen),
   // an ATX heading needs a space, tab, or end of line after the hashes, so lines
   // like `#tag` or `#\u00a0foo` do not end a list item; pedantic mode accepts them
-  headingBeginRegex: cachedIndentRegex(_heading),
+  headingBeginRegex: cachedIndentRegex('#{1,6}(?:[ \\t\\n]|$)'),
   pedanticHeadingBeginRegex: cachedIndentRegex('#'),
   // a list item ends where a paragraph would be interrupted, so this mirrors the
   // html start conditions in the paragraph rule below; type 7 is excluded there
@@ -147,7 +145,6 @@ const createLheading = (tablePat: string, tableVal: string) => applyBlockInterru
   'Y', ` {0,3}(?:${_hrBody})(?:\\n+|$)`, // thematic break can interrupt (non-capturing)
   tablePat, tableVal,
 );
-const _paragraph = /^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/;
 // CommonMark §4.7: a link label can have at most 999 characters inside the brackets.
 const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^[\]\\\n]|\n(?![ \t]*\n)){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
 const _title = /"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\)/;
@@ -157,7 +154,7 @@ const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
 const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string, ...extra: (string | RegExp)[]) => edit(
   s, ...extra,
   'Y', hr,
-  /M/g, ' {0,3}' + _heading,
+  /M/g, ' {0,3}#{1,6}(?:[ \\t\\n]|$)',
   /G/g, blockquoteStart,
   /Q/g, ' {0,3}' + _fenceOpen,
   'O', listInterrupt,
@@ -167,13 +164,6 @@ const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string
 const lheading = createLheading('|V', '');
 const lheadingGfm = createLheading('V', ' {0,3}(?=[ \\t:-]*[:|])' + _tableAlign + '\\n');
 
-const createParagraph = (listInterrupt: RegExp, tableInterrupt?: RegExp) => applyBlockInterrupts(
-  _paragraph,
-  listInterrupt,
-  '|W', '', // setext headings don't interrupt commonmark paragraphs
-  tableInterrupt ? 'V' : '|V', tableInterrupt ?? '',
-);
-
 // a line with only whitespace after the marker is blank, so it must not start a
 // paragraph that lazily continues onto the next line
 // Only a paragraph can lazily continue the first quoted line. Indented code
@@ -182,7 +172,7 @@ const createParagraph = (listInterrupt: RegExp, tableInterrupt?: RegExp) => appl
 const blockquote = edit(
   /^( {0,3}> ?(?:(?![ \t]*(?:\n|$)| {4})(K)|[^\n]*)(?:\n|$))(?: {0,3}> ?(?:(?![ \t]*(?:\n|$))(K)|[^\n]*)(?:\n|$))*/,
   // inside a blockquote a bare list marker (any number) starts a sibling list
-  /K/g, createParagraph(/ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/),
+  /K/g, applyBlockInterrupts(/^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/, / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/, '|W', '', '|V', ''),
 );
 
 /**
@@ -216,7 +206,7 @@ const blockNormal = {
   list,
   newline: /^(?:[ \t]*(?:\n|$))+/,
   // only non-empty lists starting from 1 can interrupt paragraphs
-  paragraph: createParagraph(other.listInterruptsParagraph),
+  paragraph: applyBlockInterrupts(/^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/, other.listInterruptsParagraph, '|W', '', '|V', ''),
   table: noopTest,
   text: /^[^\n]+/,
 };
@@ -228,12 +218,12 @@ type BlockKeys = keyof typeof blockNormal;
  */
 
 const gfmTable = applyBlockInterrupts(
-  gfmTableHeader + '(?:\\n((?:(?![ \\t]*\\n|Y|M|G|K|Q|O|U).*(?:\\n|$))*)\\n*|$)', // Cells
+  '^ *([^\\n ].*)\\n {0,3}(' + _tableAlign + ')(?:\\n((?:(?![ \\t]*\\n|Y|M|G|K|Q|O|U).*(?:\\n|$))*)\\n*|$)', // Cells
   ' {0,3}(?:[*+-]|0{0,8}1[.)])[ \\t]', // any bullet ends the table rows
   'K', '(?: {4}| {0,3}\t)[^\\n]',
 );
 
-const gfmParagraph = createParagraph(other.listInterruptsParagraph, other.tableHeader);
+const gfmParagraph = applyBlockInterrupts(/^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/, other.listInterruptsParagraph, '|W', '', 'V', other.tableHeader);
 
 const blockGfm: Record<BlockKeys, RegExp> = {
   ...blockNormal,
@@ -264,7 +254,7 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
   fences: noopTest, // fences not supported
   lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/,
   paragraph: edit(
-    _paragraph,
+    /^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/,
     'Y', hr,
     'M', ' *#{1,6} *[^\n]',
     'G', ' {0,3}>',
@@ -277,24 +267,17 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
 
 // list of unicode punctuation marks, plus any missing characters from CommonMark spec
 const _punctuation = /[\p{P}\p{S}]/u;
-const _punctuationOrSpace = /[\s\p{P}\p{S}]/u;
-const _notPunctuationOrSpace = /[^\s\p{P}\p{S}]/u;
-
-// GFM allows ~ inside strong and em for strikethrough
-const _punctuationGfmStrongEm = /(?!~)[\p{P}\p{S}]/u;
 
 // sequences em should skip over [title](link), `code`, <html>
 const blockSkip = /\[[^[\]]*?\]\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)|(?<!`)(`+)[^`]+\1(?!`)|<(?! )/g;
 
 // edit() delimiter keys: J=notPunctSpace, K=punctSpace, M=punct.
-const emStrongLDelimCore = /^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/;
-
 const buildRDelim = (core: string, gfm?: boolean) => edit(
   core,
-  /J/g, gfm ? /(?:[^\s\p{P}\p{S}]|~)/u : _notPunctuationOrSpace,
-  /K/g, gfm ? /(?!~)[\s\p{P}\p{S}]/u : _punctuationOrSpace,
-  /M/g, gfm ? _punctuationGfmStrongEm : _punctuation,
-  'N', _notPunctuationOrSpace,
+  /J/g, gfm ? /(?:[^\s\p{P}\p{S}]|~)/u : /[^\s\p{P}\p{S}]/u,
+  /K/g, gfm ? /(?!~)[\s\p{P}\p{S}]/u : /[\s\p{P}\p{S}]/u,
+  /M/g, gfm ? /(?!~)[\p{P}\p{S}]/u : _punctuation,
+  'N', /[^\s\p{P}\p{S}]/u,
   /R/g, _punctuation,
   'gu',
 );
@@ -308,8 +291,6 @@ const rDelimCore = (ch: string, q: string, run: string, alt = '', pedantic = fal
   + `|\\s(${run})(?!${q})(?=R)` // (4) Left Delimiter
   + `|(?!${q})M(${run})(?!${q})(?=R)` // (5) Left or Right Delimiter
   + (hasRule6 ? (pedantic ? `|(?:(?!${q})M|J)(${run})(?!${q})(?=J)` : `|J(${run})(?=J)`) : ''); // (6)
-
-const emStrongRDelimAstCore = rDelimCore('*', '\\*', '\\*+', '__');
 
 // `anyPunctuation` for the em/strong mask. A backslash is literal inside a code
 // span, so a code span (matched like `inline.code`), or a backtick run that
@@ -371,8 +352,8 @@ const inlineNormal = {
   del: noopTest,
   delLDelim: noopTest,
   delRDelim: noopTest,
-  emStrongLDelim: edit(emStrongLDelimCore, /M/g, _punctuation, 'u'),
-  emStrongRDelimAst: buildRDelim(emStrongRDelimAstCore),
+  emStrongLDelim: edit(/^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/, /M/g, _punctuation, 'u'),
+  emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__')),
   // Normal: no rule 6 for _ (a___a cannot close as emphasis).
   emStrongRDelimUnd: buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', false, false)),
   escape: /^\\([!-/:-@[-`{-~])/,
@@ -407,7 +388,7 @@ const pedanticLink = edit(/^!?\[(J)\]\((.*?)\)/, 'J', _inlineLabel);
 const inlinePedantic: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   // Pedantic: exclude opening punct/quotes from left-delim punct; rule 3 requires whitespace; rule 6 allows punct before close.
-  emStrongLDelim: edit(emStrongLDelimCore, /M/g, /(?![\p{Pi}\p{Ps}"'])[\p{P}\p{S}]/u, 'u'),
+  emStrongLDelim: edit(/^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/, /M/g, /(?![\p{Pi}\p{Ps}"'])[\p{P}\p{S}]/u, 'u'),
   emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__', true)),
   emStrongRDelimUnd: buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', true)),
   link: pedanticLink,
@@ -430,8 +411,8 @@ const inlineTextGfm = edit(
 
 const inlineGfm: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
-  emStrongRDelimAst: buildRDelim(emStrongRDelimAstCore, true),
-  emStrongLDelim: edit(emStrongLDelimCore, /M/g, _punctuationGfmStrongEm, 'u'),
+  emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__'), true),
+  emStrongLDelim: edit(/^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/, /M/g, /(?!~)[\p{P}\p{S}]/u, 'u'),
   delLDelim: /^~~?(?:((?!~)[\p{P}\p{S}])|[^\s~])/u,
   delRDelim: buildRDelim(rDelimCore('~', '~', '~~?')),
   url: edit(
