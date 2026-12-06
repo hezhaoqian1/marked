@@ -8,19 +8,19 @@ const GFM_BREAKS = { gfm: true, breaks: true, pedantic: false };
 const PEDANTIC = { gfm: false, breaks: false, pedantic: true };
 
 describe('spec & parser edge-case regression guards (Explorer B/C audit)', () => {
-  it('1. preserves GFM email autolink boundaries with leading underscores (Explorer B Bug #1)', () => {
+  it('1. preserves GFM §6.9 email autolinks with leading underscores (matches mExt & cmark-gfm)', () => {
     const gfm = new Marked(DEFAULT_GFM);
-    assert.strictEqual(gfm.parse('_a@b.com'), '<p>_<a href="mailto:a@b.com">a@b.com</a></p>\n');
-    assert.strictEqual(gfm.parse('__a@b.com'), '<p>__<a href="mailto:a@b.com">a@b.com</a></p>\n');
-    assert.strictEqual(gfm.parse(' _a@b.com'), '<p> _<a href="mailto:a@b.com">a@b.com</a></p>\n');
-    assert.strictEqual(gfm.parse('foo _a@b.com'), '<p>foo _<a href="mailto:a@b.com">a@b.com</a></p>\n');
+    assert.strictEqual(gfm.parse('_a@b.com'), '<p><a href="mailto:_a@b.com">_a@b.com</a></p>\n');
+    assert.strictEqual(gfm.parse('__a@b.com'), '<p><a href="mailto:__a@b.com">__a@b.com</a></p>\n');
+    assert.strictEqual(gfm.parse(' _a@b.com'), '<p> <a href="mailto:_a@b.com">_a@b.com</a></p>\n');
+    assert.strictEqual(gfm.parse('foo _a@b.com'), '<p>foo <a href="mailto:_a@b.com">_a@b.com</a></p>\n');
   });
 
-  it('2. preserves GFM email autolink with trailing unmatched underscore (#4099 parity, Explorer B Bug #2)', () => {
+  it('2. preserves GFM §6.9 email autolink with trailing unmatched underscore (#4099 parity)', () => {
     const gfm = new Marked(DEFAULT_GFM);
     assert.strictEqual(
       gfm.parse('_foo@bar.com _'),
-      '<p>_<a href="mailto:foo@bar.com">foo@bar.com</a> _</p>\n',
+      '<p><a href="mailto:_foo@bar.com">_foo@bar.com</a> _</p>\n',
     );
   });
 
@@ -2781,8 +2781,8 @@ describe('CommonMark §4.3 / §4.4 / §5.2 list 4-space bullet, 4+ space paragra
       assert.strictEqual(m.parse('> - foo\nx\n   ==='), `<blockquote>\n<ul>\n<li>foo${nl}x${nl}===</li>\n</ul>\n</blockquote>\n`);
     }
 
-    // GFM unmatched delimiter run before email preserves literal leading underscore
-    assert.strictEqual(gfm.parse('_a@b.com'), '<p>_<a href="mailto:a@b.com">a@b.com</a></p>\n');
+    // GFM §6.9 leading-underscore email autolink parity (matches mExt & cmark-gfm)
+    assert.strictEqual(gfm.parse('_a@b.com'), '<p><a href="mailto:_a@b.com">_a@b.com</a></p>\n');
 
     // Pedantic mode remains unaffected
     assert.strictEqual(ped.parse('-    foo\nbar'), '<ul>\n<li>foo</li>\n</ul>\n<p>bar</p>\n');
@@ -5398,8 +5398,14 @@ describe('Strict Audit remediation: noUrlEnd O(n), Rule 9/10 opStack, blockquote
 
     // Finding #5: Extension compatibility for custom rules.block.paragraph/lheading and pass-through return false
     const customRulesLex = new Lexer({ gfm: true });
-    customRulesLex.tokenizer.rules.block.paragraph = /^([^\n]+)(?:\n|$)/;
-    customRulesLex.tokenizer.rules.block.lheading = /^([^\n]+)\n(===+)(?:\n|$)/;
+    customRulesLex.tokenizer.rules = {
+      ...customRulesLex.tokenizer.rules,
+      block: {
+        ...customRulesLex.tokenizer.rules.block,
+        paragraph: /^([^\n]+)(?:\n|$)/,
+        lheading: /^([^\n]+)\n(===+)(?:\n|$)/,
+      },
+    };
     assert.deepStrictEqual(
       customRulesLex.lex('a\nb\n===').map(t => [t.type, t.text]),
       [['paragraph', 'a'], ['heading', 'b']],
@@ -5501,6 +5507,141 @@ describe('Audit #12 [P1-1]: CommonMark §2.2 expandBlockquoteTabs nested lists, 
       cm.parse(gen(3000));
       const d2 = performance.now() - t2;
       assert.ok(d2 < 200 && (d2 < 25 || d2 / Math.max(d1, 1) < 3.2), `${name} non-linear: N=1.5k ${d1.toFixed(1)}ms -> N=3k ${d2.toFixed(1)}ms`);
+    }
+  });
+});
+
+describe('Audit #12 [P1-2]: GFM §6.9 leading-underscore extended email autolinks on useDelimStack', () => {
+  it('matches mExt across all 66 leading-underscore email cases, preserves paragraph locality, and scales O(n)', () => {
+    const gfm = new Marked(DEFAULT_GFM);
+    const mExt = new Marked({
+      ...DEFAULT_GFM,
+      extensions: [{ name: 'noop', level: 'inline', tokenizer() { return undefined; } }],
+    });
+    // 55 core parity cases + 9 extra corner cases where stock gfm === mExt
+    const parityCases = [
+      '_a_b@example.com',
+      '__a_b@example.com',
+      '_admin@example.com',
+      '_@a.co',
+      '___@a.co',
+      '_www.a@b.c',
+      '_www.a@b.c/foo',
+      '__example.com___@a.co',
+      '_a_@b.c',
+      '_a_b@c.d_',
+      '__a_b@c.d_',
+      '_a@b.c _d_',
+      '_a@b.c _d_ e_',
+      '_@a._b.c',
+      '_@a.b@c.d',
+      '(_a_b@c.d)',
+      '*_a_b@c.d*',
+      '*_@a.co*',
+      '<a href="x">_a@b.c</a>',
+      '_a@b.c <a href="x">y',
+      '_www.a@b.c/*foo*',
+      '_www.a@b.c/[x](y)',
+      '_www.a@b.c/`code`',
+      '_www.a@b.c/\\*a\\*',
+      '_www.a@b.c/https://x.com',
+      '_www.a@b.c/a@b.c',
+      '_www.a@b.c/_www.a@b.c/',
+      '*_www.a@b.c/*foo**',
+      '_www.a@b.c/&#65;',
+      '_@a.b+@c.d',
+      '_@a.b+c@d.e',
+      '_@a.co@b.co@c.co',
+      '_www.a@b.c/*foo* _d_',
+      '_www.a@b.c/&#65; _d_',
+      '_@a.co@b.co@c.co _d_',
+      '*_www.a@b.c/*foo** _d_',
+      '*_www.a@b.c/*foo** _d_ e_',
+      '_www.a@b.c/._x_!x',
+      '_www.a@b.c_',
+      '_www.a@b.c/foo_',
+      '_www.a@b.c/*foo*_',
+      '_www.a@b.c/*foo* _d_ e_',
+      '_www.a@b.c/._x_!x_',
+      '__www.a@b.c/foo__',
+      '_www.a@b.c/foo*a b*_',
+      '_www.a@b.c/foo*a **b***_',
+      '_www.a@b.c/foo _www.d@e.f/bar__',
+      '_www.a@b.c/x**a _b@c.d**_',
+      '_www.a@b._',
+      '_www.a@b.c_x',
+      '_www.a@b.c+d@e.f',
+      'é_b@c.d',
+      '<a href="x">_www.a@b.c/foo_</a>',
+      '[_www.a@b.c/foo_](x)',
+      '_www.a@b.c/foo <a href="x">_d@e.f</a>_',
+      '_foo_@a.co',
+      '_._@a.co_',
+      '_.__@a.co_',
+      '_.@a.co_',
+      '_.@a.co',
+      '[_www.a@b.c/[x](y)_](z)',
+      '_a@b.c <pre>y',
+      '___a@b.c_',
+      '__a@b.c._._',
+      'a._b@c.d_!',
+      'a._b@c.d_x!',
+      'a._b@c.d__!',
+      // Pre-Commit Audit #1a/#1b: split both-flanking closer preserving origN (Rule 9/10) and skipping li.e in openMask
+      '_a _b!___@c.d',
+      '_a _b!____@c.d',
+      '__a _b!____@c.d',
+      '__a __b!_____@c.d',
+      '_www.a@b.c/x _b!___@z.w',
+      '_**_www.___.@b.c',
+      '!__! _a!____@c.d',
+      '!_! _a!___@c.d',
+    ];
+    for (const md of parityCases) {
+      assert.strictEqual(gfm.parse(md), mExt.parse(md), `stock gfm !== mExt on: ${md}`);
+    }
+    // Core expected HTML checks + 2 CM §6.2 spec-compliant improvements over legacy mExt
+    assert.strictEqual(gfm.parse('_a_b@example.com'), '<p><a href="mailto:_a_b@example.com">_a_b@example.com</a></p>\n');
+    assert.strictEqual(gfm.parse('__www.a@b.c/foo_'), '<p>_<em><a href="http://www.a@b.c/foo">www.a@b.c/foo</a></em></p>\n');
+    assert.strictEqual(gfm.parse('_.___.www.a@b.c/bar_'), '<p><em>.</em>_<em><a href="mailto:.www.a@b.c">.www.a@b.c</a>/bar</em></p>\n');
+
+    // Paragraph locality: ordinary email (foo_bar@example.com) must never degrade unrelated emphasis
+    assert.strictEqual(
+      gfm.parse('_www.a.com/_x_ foo_bar@example.com'),
+      '<p><em><a href="http://www.a.com/_x">www.a.com/_x</a></em> <a href="mailto:foo_bar@example.com">foo_bar@example.com</a></p>\n',
+    );
+    assert.strictEqual(
+      gfm.parse('**___</a></a>b~*! foo_bar@example.com'),
+      '<p>**___</a></a>b~*! <a href="mailto:foo_bar@example.com">foo_bar@example.com</a></p>\n',
+    );
+
+    // Strict O(n) scaling & zero stack overflow on all 13 adversarial payloads
+    for (const [name, gen] of [
+      ['lead-und-at-bang', n => '_'.repeat(n) + '@!'],
+      ['lead-und-at-repeat', n => '_@'.repeat(n)],
+      ['lead-und-at-domain-und', n => '_@a._'.repeat(n)],
+      ['lead-und-www-email-repeat', n => '_www.a@b.c/'.repeat(n)],
+      ['lead-dund-www-email-repeat-u', n => '__www.a@b.c/'.repeat(n) + '_!'],
+      ['lead-und-www-email-tail-em', n => '_www.a@b.c/'.repeat(n) + ' _d_'],
+      ['lead-und-www-x-bang', n => '_www.a@b.c/'.repeat(n) + '._x_!x'],
+      ['lead-und-www-nested-close', n => '_www.a@b.c/'.repeat(n) + '_'.repeat(n)],
+      ['lead-und-www-nested-star-close', n => '_www.a@b.c/*a '.repeat(n) + '*'.repeat(n) + '_'.repeat(n)],
+      ['deep-star-www-close', n => '_www.a@b.c/' + '*'.repeat(n) + 'a' + '*'.repeat(n) + '_'],
+      ['nested-em-with-email', n => '***'.repeat(n) + 'a' + '**'.repeat(n) + ' foo_bar@example.com'],
+      ['nested-em-around-email', n => '***'.repeat(n) + '_@a.b' + '**'.repeat(n)],
+      ['lead-multi-at-repeat', n => '_@a.b@a.b'.repeat(n)],
+      ['lead-dot-und-bad-at', n => '_.'.repeat(n) + '@b'],
+      ['lead-dot-und-bad-dom-close', n => '_.'.repeat(n) + '@b.c_x' + '_'.repeat(n)],
+      ['lead-at-dash-und-tail-at', n => '_@' + '-_'.repeat(n) + ' @x.y'],
+    ]) {
+      gfm.parse(gen(50));
+      const t1 = performance.now();
+      gfm.parse(gen(2000));
+      const d1 = performance.now() - t1;
+      const t2 = performance.now();
+      gfm.parse(gen(4000));
+      const d2 = performance.now() - t2;
+      assert.ok(d2 < 300 && (d2 < 35 || d2 / Math.max(d1, 1) < 3.4), `${name} non-linear: N=2k ${d1.toFixed(1)}ms -> N=4k ${d2.toFixed(1)}ms`);
     }
   });
 });

@@ -74,14 +74,8 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
   }
 
   table(token: Tokens.Table): RendererOutput {
-    const row = (cells: Tokens.TableCell[]) => {
-      let s = '';
-      for (const c of cells) s += this.tablecell(c);
-      return this.tablerow({ text: s as ParserOutput }) as string;
-    };
-    const header = row(token.header);
-    let body = '';
-    for (const r of token.rows) body += row(r);
+    const row = (cells: Tokens.TableCell[]) => this.tablerow({ text: cells.map(c => this.tablecell(c)).join('') as ParserOutput }) as string;
+    const header = row(token.header), body = token.rows.map(row).join('');
     return `<table>\n<thead>\n${header}</thead>\n${body ? `<tbody>${body}</tbody>` : ''}</table>\n` as RendererOutput;
   }
 
@@ -128,11 +122,11 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
 
   image({ href, title, text, tokens }: Tokens.Image): RendererOutput {
     if (tokens) {
-      let cur = tokens, i = 0, mode = this.options.pedantic ? 2 : 0, out: Token[] = [];
+      let i = 0, mode = this.options.pedantic ? 2 : 0, out: Token[] = [];
       let stack: [Token[], number, number, Token[]][] | undefined;
       for (;;) {
-        while (i < cur.length) {
-          const token = cur[i++], { type } = token;
+        while (i < tokens.length) {
+          const token = tokens[i++], { type } = token;
           const isAuto = type === 'link' && token.autolink;
           const esc = type === 'codespan' || type === 'escape' || isAuto || (!!(mode & 1) && type === 'text');
           let t = esc ? escapeHtmlEntities(token.text, true) : (token as Tokens.Text).text;
@@ -145,8 +139,8 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
           const ch = (token as Tokens.Generic).tokens, desc = ch && (!esc || isAuto);
           out.push(t !== (token as Tokens.Text).text ? { ...token, text: t } : desc ? { ...token } : token);
           if (desc) {
-            (stack ??= []).push([cur, i, mode, out]);
-            cur = ch;
+            (stack ??= []).push([tokens, i, mode, out]);
+            tokens = ch;
             i = 0;
             mode |= +!!isAuto;
             out = [];
@@ -154,7 +148,7 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
         }
         const res = out;
         if (!stack?.length) { text = this.parser.parseInline(res, this.parser.textRenderer) as string; break; }
-        [cur, i, mode, out] = stack.pop()!;
+        [tokens, i, mode, out] = stack.pop()!;
         (out.at(-1) as Tokens.Generic).tokens = res;
       }
     }

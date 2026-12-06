@@ -23,8 +23,9 @@ function parseTokens<P, R>(
   if (!rendererExt && tokens.length === 1 && tokens[0].type === 'text') {
     return ('' + renderer.text(tokens[0] as Tokens.Text)) as P;
   }
-  const stockR = (isIn ? parser.parseInline === origParseInline : parser.parse === origParse) && renderer === pr;
-  const stockT = isIn && parser.parseInline === origParseInline && renderer !== pr && (renderer as _TextRenderer<R>).parser === parser;
+  const stockP = isIn ? parser.parseInline === origParseInline : parser.parse === origParse;
+  const stockR = stockP && renderer === pr;
+  const stockT = isIn && stockP && (renderer as _TextRenderer<R>).parser === parser;
   let out = '', idx = 0, frameStart = -1;
   let stack: ([Token[], number, number] | string)[] | undefined;
 
@@ -54,10 +55,10 @@ function parseTokens<P, R>(
           idx = tokens.length;
           continue;
         }
-        if ((stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type] && (type === 'blockquote' || type === 'em' || type === 'strong' || type === 'del'))
-          || (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type] && (type === 'em' || type === 'strong' || type === 'del' || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens)) {
+        const isR = stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type] && (type === 'blockquote' || type === 'em' || type === 'strong' || type === 'del');
+        if (isR || (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type] && (type === 'em' || type === 'strong' || type === 'del' || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens)) {
           if (idx < tokens.length) (stack ??= []).push([tokens, idx, frameStart]);
-          if (stockR) {
+          if (isR) {
             out += `<${type}>${type === 'blockquote' ? '\n' : ''}`;
             (stack ??= []).push(`</${type}>${type === 'blockquote' ? '\n' : ''}`);
           }

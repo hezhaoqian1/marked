@@ -324,6 +324,71 @@ export const CHECK_VECTORS = [
     sizes: [6000, 12000],
     build: (n) => '- a\n' + '  <x>\n'.repeat(n) + '  </x>',
   },
+
+  // P1-2 (Audit #12): leading-underscore GFM email autolink O(n) scaling on useDelimStack
+  {
+    id: 'p1-2-lead-und-www-repeat',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [2000, 4000],
+    build: (n) => '_www.a@b.c/'.repeat(n),
+  },
+  {
+    id: 'p1-2-lead-und-www-tail-em',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [2000, 4000],
+    build: (n) => '_www.a@b.c/'.repeat(n) + ' _d_',
+  },
+  {
+    id: 'p1-2-lead-und-www-x-bang',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [2000, 4000],
+    build: (n) => '_www.a@b.c/'.repeat(n) + '._x_!x',
+  },
+  {
+    id: 'p1-2-lead-und-www-nested-close',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [2000, 4000],
+    build: (n) => '_www.a@b.c/'.repeat(n) + '_'.repeat(n),
+  },
+  {
+    id: 'p1-2-nested-em-with-email',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [2000, 4000],
+    build: (n) => '***'.repeat(n) + 'a' + '**'.repeat(n) + ' foo_bar@example.com',
+  },
+  {
+    id: 'p1-2-nested-em-around-email',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [2000, 4000],
+    build: (n) => '***'.repeat(n) + '_@a.b' + '**'.repeat(n),
+  },
+  {
+    id: 'p1-2-lead-dot-und-bad-at',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [4000, 8000],
+    build: (n) => '_.'.repeat(n) + '@b',
+  },
+  {
+    id: 'p1-2-lead-dot-und-bad-dom-close',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [4000, 8000],
+    build: (n) => '_.'.repeat(n) + '@b.c_x' + '_'.repeat(n),
+  },
+  {
+    id: 'p1-2-lead-at-dash-und-tail-at',
+    group: 'P1-2',
+    options: DEFAULT_GFM,
+    sizes: [4000, 8000],
+    build: (n) => '_@' + '-_'.repeat(n) + ' @x.y',
+  },
 ];
 
 function median(values) {

@@ -339,6 +339,7 @@ const _extendedEmail = /[\w.+-]+@[\w-]+(?:\.[\w-]*[a-zA-Z0-9])+(?![\w-])/;
  * Normal Inline Grammar
  */
 
+const _emL = /^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/;
 const inlineNormal = {
   _backpedal: noopTest, // only used for GFM url
   anyPunctuation: /\\([\p{P}\p{S}])/gu,
@@ -353,7 +354,7 @@ const inlineNormal = {
   del: noopTest,
   delLDelim: noopTest,
   delRDelim: noopTest,
-  emStrongLDelim: edit(/^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/, /M/g, _punctuation, 'u'),
+  emStrongLDelim: edit(_emL, /M/g, _punctuation, 'u'),
   emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__')),
   // Normal: no rule 6 for _ (a___a cannot close as emphasis).
   emStrongRDelimUnd: buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', false, false)),
@@ -389,7 +390,7 @@ const pedanticLink = edit(/^!?\[(J)\]\((.*?)\)/, 'J', _inlineLabel);
 const inlinePedantic: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   // Pedantic: exclude opening punct/quotes from left-delim punct; rule 3 requires whitespace; rule 6 allows punct before close.
-  emStrongLDelim: edit(/^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/, /M/g, /(?![\p{Pi}\p{Ps}"'])[\p{P}\p{S}]/u, 'u'),
+  emStrongLDelim: edit(_emL, /M/g, /(?![\p{Pi}\p{Ps}"'])[\p{P}\p{S}]/u, 'u'),
   emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__', true)),
   emStrongRDelimUnd: buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', true)),
   link: pedanticLink,
@@ -413,7 +414,7 @@ const inlineTextGfm = edit(
 const inlineGfm: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__'), true),
-  emStrongLDelim: edit(/^(?:\*+(?:((?!\*)M)|([^\s*]))?|_+(?:((?!_)M)|([^\s_]))?)/, /M/g, /(?!~)[\p{P}\p{S}]/u, 'u'),
+  emStrongLDelim: edit(_emL, /M/g, /(?!~)[\p{P}\p{S}]/u, 'u'),
   delLDelim: /^~~?(?:((?!~)[\p{P}\p{S}])|[^\s~])/u,
   delRDelim: buildRDelim(rDelimCore('~', '~', '~~?')),
   url: edit(

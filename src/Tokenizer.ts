@@ -294,11 +294,9 @@ function isTableInterrupt(l1: string, l2: string, ro: Rules['other']): boolean {
 
 function nextQuoteEnd(line: string, pos: number): number {
   let i = pos;
-  const lim = pos + 3;
-  while (i < lim && line.charCodeAt(i) === 32) i++;
+  while (i < pos + 3 && line.charCodeAt(i) === 32) i++;
   if (line.charCodeAt(i) !== 62) return -1;
-  const c = line.charCodeAt(++i);
-  return i + +(c === 32 || c === 9);
+  return ++i + +(line.charCodeAt(i) === 32 || line.charCodeAt(i) === 9);
 }
 
 /**
@@ -365,16 +363,16 @@ function expandBlockquoteTabs(lines: string[], r: Rules) {
         i++;
       }
     }
-    const rest = line.slice(i), ind = col - cCol;
-    if (fence && (!rest || ind >= lim)) {
-      if (rest && (m = r.other.blockquoteFenceClose.exec(' '.repeat(ind - lim) + rest)) && m[1][0] === fence[0] && m[1].length >= fence.length) fence = '';
+    const rest = line.slice(i);
+    if (fence && (!rest || col - cCol >= lim)) {
+      if (rest && (m = r.other.blockquoteFenceClose.exec(' '.repeat(col - cCol - lim) + rest)) && m[1][0] === fence[0] && m[1].length >= fence.length) fence = '';
       return prefix + (fence ? kInd : ' '.repeat(col - col0)) + rest;
     }
     fence = '';
     if (!rest) { blank = true; return prefix + ' '.repeat(col - col0); }
     let k = listCols.length;
-    while (k && ind < listCols[k - 1]) k--;
-    let sub = ' '.repeat(ind - (lim = listCols[k - 1] ?? 0)) + rest;
+    while (k && col - cCol < listCols[k - 1]) k--;
+    let sub = ' '.repeat(col - cCol - (lim = listCols[k - 1] ?? 0)) + rest;
     if (!blank && !r.other.blockquoteStart.test(sub) && !interruptsBlockquoteParagraph(sub, r)) return prefix + (k < listCols.length && !setextUnderlineWithTabs.test(rest) ? kInd : ' '.repeat(col - col0)) + rest;
     listCols.length = k;
     prefix += ' '.repeat(cCol - col0 + lim);
@@ -416,8 +414,7 @@ function computeListItemIndent(item: Tokens.ListItem, pedantic: boolean): number
   if (!b) return 2;
   let i = b, col = b, ch;
   for (; (ch = raw.charCodeAt(i)) === 32 || ch === 9; i++) col += ch === 9 ? 4 - (col % 4) : 1;
-  const ci = col - b;
-  return b + (!(ch >= 0) || ch === 10 || ci > 4 ? 1 : ci);
+  return b + (!(ch >= 0) || ch === 10 || col - b > 4 ? 1 : col - b);
 }
 
 function getItemLast(it: Tokens.ListItem, ci: number, pedantic: boolean, r: Rules): string {
@@ -665,10 +662,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           }
         }
 
-        if (!listToken.loose) {
-          for (let i = oldTokenCount; i < toks.length; i++) {
-            if (toks[i].type === 'space' && ro.anyLine.test(toks[i].raw)) { listToken.loose = true; break; }
-          }
+        for (let i = oldTokenCount; !listToken.loose && i < toks.length; i++) {
+          if (toks[i].type === 'space' && ro.anyLine.test(toks[i].raw)) listToken.loose = true;
         }
 
         if (savedCheckbox) {
@@ -705,13 +700,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       return false;
     };
 
-    const lt = lastChild?.type;
     let offset = 0;
-    if (isCont(lt) && this.#canContinue(lt === 'list')) {
+    if (isCont(lastChild?.type) && this.#canContinue(lastChild!.type === 'list')) {
       const done = (endOff: number, fs: BlockFrame[]) => {
         if (!afterOffset(endOff, fs)) onDone?.(fs);
       };
-      offset = lt === 'list'
+      offset = lastChild!.type === 'list'
         ? this.#continueList(lastChild as Tokens.List, dedentedLines, 0, 0, Infinity, undefined, false, bf, done)
         : this.#continueBlockquote(lastChild as Tokens.Blockquote, dedentedLines, 0, 0, true, undefined, false, bf, done);
       if (offset < 0) return true;
@@ -913,7 +907,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       );
       const lexRem = (remText: string, prevList: Tokens.List | undefined, hadBlank: boolean, curBf?: BlockFrame[] | null): boolean => {
         const oldLen = toks.length;
-        const clipped = !isQuoted || (!hadBlank && !isBlankLine(firstLineOf(remText), r));
         const afterChunk = () => {
           mergeNextList(toks, prevList, oldLen, !!this.options.pedantic, hadBlank);
           if (oldLen && !prevList && (toks.length > oldLen || toks.at(-1)?.type === 'heading')) {
@@ -929,10 +922,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               runBqState(st, true, true, afterChunk);
               if (isOnly) onDone?.(idx, fs);
               else resumeBq(fs);
-            }, [remText, toks, clipped, true, true]);
+            }, [remText, toks, !isQuoted || (!hadBlank && !isBlankLine(firstLineOf(remText), r)), true, true]);
           return true;
         }
-        this.lexer.blockTokens(remText, toks, clipped);
+        this.lexer.blockTokens(remText, toks, !isQuoted || (!hadBlank && !isBlankLine(firstLineOf(remText), r)));
         afterChunk();
         return false;
       };
@@ -949,10 +942,10 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             ls.length = 0;
             return lexRem(rem, prevList, hadBlank, curBf);
           };
-          const offset = this.#continueList(prevList, ls, 0, 0, Infinity, undefined, false, bf, (endOff, fs) => {
+          const off = this.#continueList(prevList, ls, 0, 0, Infinity, undefined, false, bf, (endOff, fs) => {
             if (!runBqState(st, true, true, () => finishList(endOff, fs))) resumeBq(fs);
           });
-          return offset < 0 || finishList(offset, bf);
+          return off < 0 || finishList(off, bf);
         }
         return lexRem(chunkText, undefined, false, bf);
       })) return -1;
@@ -1193,13 +1186,12 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               const nl = pedNorm(rawLine, r, pedantic);
               if (endsListItem(nl, cachedMatchers!)) break;
               const noTabs = pedantic ? nl : expandLeadingTabs(rawLine, r);
-              const isBlank = isBlankLine(nl, r), lead = noTabs.search(ro.nonSpaceChar);
-              let out: string;
-              if (isBlank || lead >= indent) {
-                out = noTabs.slice(indent);
+              const isBlank = isBlankLine(nl, r);
+              if (isBlank || noTabs.search(ro.nonSpaceChar) >= indent) {
+                itemContents += '\n' + noTabs.slice(indent);
               } else if (pedantic) {
                 if (!canLazyContinuePedantic(pedLine, lastBlank, cachedMatchers!, r)) break;
-                out = nl;
+                itemContents += '\n' + nl;
               } else {
                 if (lastBlank) break;
                 item.text = itemContents;
@@ -1231,7 +1223,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
               }
               pedLine = noTabs.slice(indent);
               lastBlank = isBlank;
-              itemContents += '\n' + out;
               src = src.slice(rawLine.length + 1);
             }
           }
@@ -1318,14 +1309,13 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
         if (s.length < raw.length && (!(cap = r.block.def.exec(s)) || !(raw = rtrim(cap[0], '\n')))) return;
       }
-      const [, tag, href, title] = cap;
-      if (href[0] !== '<' && findClosingBracket(href) !== -1) return;
+      if (cap[2][0] !== '<' && findClosingBracket(cap[2]) !== -1) return;
       return {
         type: 'def',
-        tag: normalizeLabel(tag),
+        tag: normalizeLabel(cap[1]),
         raw,
-        href: decodeNumericCharacterReferences(href.replace(ro.hrefBrackets, '$1'), ap),
-        title: title && decodeNumericCharacterReferences(title.slice(1, -1), ap),
+        href: decodeNumericCharacterReferences(cap[2].replace(ro.hrefBrackets, '$1'), ap),
+        title: cap[3] && decodeNumericCharacterReferences(cap[3].slice(1, -1), ap),
       };
     }
   }
@@ -1554,10 +1544,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       ev = entry[0];
       baseOff = -srcStart;
       let scanStart = windowStart;
-      const sk = entry[2];
-      if (sk) {
-        sk.lastIndex = windowStart;
-        scanStart += sk.exec(maskedSrc)?.[0].length ?? 0;
+      if (entry[2]) {
+        entry[2].lastIndex = windowStart;
+        scanStart += entry[2].exec(maskedSrc)?.[0].length ?? 0;
       }
       const nEv = ev.length >> 2;
       for (let hi = nEv; k < hi;) {
@@ -1570,7 +1559,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           const skipMod = 3 - (cid >> 1);
           arr = entry![1][cid] = new Int32Array(nEv + 1);
           for (let i = nEv, mc = 0; i--;) {
-            const o = i << 2, rLen = ev[o + 2], kind = ev[o + 3];
+            const rLen = ev[(i << 2) + 2], kind = ev[(i << 2) + 3];
             if (!isDel || rLen === cid + 1) {
               if (!kind) mc = Math.max(0, mc - rLen);
               else if (rLen % 3 !== skipMod || (kind < 2 && !(cid & 1))) mc += rLen;
@@ -1593,7 +1582,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
     let delimTotal = lLength, midDelimTotal = 0, midOpen = 0;
     for (let o = k << 2; o < ev.length; o += 4) {
-      const rStart = ev[o + 1] + baseOff, rLength = ev[o + 2], evKind = ev[o + 3];
+      const rLength = ev[o + 2], evKind = ev[o + 3];
       if (isDel && rLength !== lLength) continue;
       if (!evKind) delimTotal += rLength;
       else if ((evKind === 2 || openerCanClose) && rem && !((runLength + rLength) % 3)) {
@@ -1606,12 +1595,16 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         }
         if ((delimTotal -= rLength) <= 0) {
           const used = Math.min(rLength, rLength + delimTotal + midDelimTotal);
-          const raw = src.slice(0, rStart + used);
+          const raw = src.slice(0, ev[o + 1] + baseOff + used);
           if (!raw) return;
           const d = isDel ? lLength : (Math.min(lLength, used) & 1 ? 1 : 2);
           const text = raw.slice(d, -d);
-          const tokens: Token[] = activeInlineDefer[0] === lx && text.length < src.length ? (activeInlineDefer[1] = [text, []])[1] : lx.inlineTokens(text);
-          return { type: isDel ? 'del' : d === 1 ? 'em' : 'strong', raw, text, tokens } as Tokens.Em | Tokens.Strong | Tokens.Del;
+          return {
+            type: isDel ? 'del' : d === 1 ? 'em' : 'strong',
+            raw,
+            text,
+            tokens: activeInlineDefer[0] === lx && text.length < src.length ? (activeInlineDefer[1] = [text, []])[1] : lx.inlineTokens(text),
+          } as Tokens.Em | Tokens.Strong | Tokens.Del;
         }
       }
     }
@@ -1633,8 +1626,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     let runStart = srcStart;
     if (!pedantic) while (runStart > 0 && maskedSrc.charCodeAt(runStart - 1) === first) runStart--;
     const runPrevChar = lastCodePoint(maskedSrc, runStart);
-    const runPrevPunct = isPunct(runPrevChar, ri);
-    const prevPunct = runStart < srcStart ? (prevChar = runPrevChar, runPrevPunct) : isPunct(prevChar, ri);
+    const prevPunct = isPunct(runStart < srcStart ? (prevChar = runPrevChar) : prevChar, ri);
     if ((match[4] && this.rules.other.unicodeAlphaNumeric.test(prevChar)) || (nextChar && prevChar && !prevPunct)) {
       if (pedantic ? first === 95 : runPrevChar === prevChar) setDelimSkip(li, maskedSrc, srcStart, src, lLength);
       return;
@@ -1642,7 +1634,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
     return this.#delimSpan(
       src, maskedSrc, lLength, first === 42 ? ri.emStrongRDelimAst : ri.emStrongRDelimUnd,
-      srcStart - runStart + lLength, !pedantic && !!runPrevChar.trim() && (!!nextChar || (first === 42 && !runPrevPunct)), midRun,
+      srcStart - runStart + lLength, !pedantic && !!runPrevChar.trim() && (!!nextChar || (first === 42 && !isPunct(runPrevChar, ri))), midRun,
     ) as Tokens.Em | Tokens.Strong | undefined;
   }
 
