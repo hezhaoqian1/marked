@@ -8,10 +8,6 @@ import type { MarkedOptions } from './MarkedOptions.ts';
 import type { Token, Tokens } from './Tokens.ts';
 import type { _Parser } from './Parser.ts';
 
-// CommonMark §6.8: soft line breaks strip trailing ASCII spaces before `\n`
-// and leading ASCII spaces/tabs after `\n`. Lookbehind keeps scanning O(n).
-const SOFT_BREAK_RE = /(?<! ) +\n[ \t]*|\n[ \t]+/g;
-
 /**
  * Renderer
  */
@@ -133,7 +129,8 @@ export class _Renderer<ParserOutput = string, RendererOutput = string> {
           if (!esc && !mode && type === 'text' && token.raw?.includes('\n')) {
             const raw = token.raw, dec = raw.includes('&#') && !token.escaped && t !== raw
               && escapeHtmlEntities(t) === escapeHtmlEntities(decodeNumericCharacterReferences(raw));
-            t = (dec ? raw : t).replace(SOFT_BREAK_RE, '\n');
+            // CommonMark §6.8: strip trailing ASCII spaces before `\n` and leading spaces/tabs after `\n`.
+            t = (dec ? raw : t).replace(/(?<! ) +\n[ \t]*|\n[ \t]+/g, '\n');
             if (dec) t = decodeNumericCharacterReferences(t);
           }
           const ch = (token as Tokens.Generic).tokens, desc = ch && (!esc || isAuto);

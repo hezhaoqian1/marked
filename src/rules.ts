@@ -138,18 +138,10 @@ const hr = hrRegex(4);
 // still do not.
 // edit() block interrupt keys: J=bull, K=code, Y=hr, M=heading, G=blockquote,
 // Q=fences, O=list, U=html, V=table, W=lheading.
-const createLheading = (tablePat: string, tableVal: string) => applyBlockInterrupts(
-  /^(?!J(?:[ \t\n]|$)|(?: {4}| {0,3}\t)|Q|G|M|U)((?:.|\n(?![ \t]*\n|O|Q|G|M|Y|U|V))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/,
-  other.listInterruptsParagraph, // only paragraph-interrupting lists can interrupt a setext heading
-  'J', / {0,3}(?:[*+-]|\d{1,9}[.)])/,
-  'Y', ` {0,3}(?:${_hrBody})(?:\\n+|$)`, // thematic break can interrupt (non-capturing)
-  tablePat, tableVal,
-);
 // CommonMark §4.7: a link label can have at most 999 characters inside the brackets.
 const _blockLabel = /(?!\s*\])(?:\\[^\n]|\\(?=\n)|[^[\]\\\n]|\n(?![ \t]*\n)){1,999}(?=\])(?<=(?<!\\)(?:\\\\)*\[[\s\S]{1,999})/;
 const _title = /"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\)/;
 const list = /^( {0,3}(?:[*+-]|\d{1,9}[.)]))([ \t][^\n]*?)?(?:\n|$)/;
-const _comment = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
 
 const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string, ...extra: (string | RegExp)[]) => edit(
   s, ...extra,
@@ -161,8 +153,13 @@ const applyBlockInterrupts = (s: string | RegExp, listInterrupt: RegExp | string
   /U/g, ' {0,3}' + _htmlInterruptCore, // blocks can be interrupted by html blocks of types (1) to (6)
 );
 
-const lheading = createLheading('|V', '');
-const lheadingGfm = createLheading('V', ' {0,3}(?=[ \\t:-]*[:|])' + _tableAlign + '\\n');
+const lheading = applyBlockInterrupts(
+  /^(?!J(?:[ \t\n]|$)|(?: {4}| {0,3}\t)|Q|G|M|U)((?:.|\n(?![ \t]*\n|O|Q|G|M|Y|U))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/,
+  other.listInterruptsParagraph, // only paragraph-interrupting lists can interrupt a setext heading
+  'J', / {0,3}(?:[*+-]|\d{1,9}[.)])/,
+  'Y', ` {0,3}(?:${_hrBody})(?:\\n+|$)`, // thematic break can interrupt (non-capturing)
+);
+const lheadingGfm = edit(lheading, '))+?)', '| {0,3}(?=[ \\t:-]*[:|])' + _tableAlign + '\\n))+?)');
 
 const _para = /^([^\n]+(?:\n(?!Y|M|W|G|Q|O|U|V|[ \t]+(?:\n|$))[^\n]+)*)/;
 // a line with only whitespace after the marker is blank, so it must not start a
@@ -196,7 +193,7 @@ const blockNormal = {
   html: new RegExp(
     '^ {0,3}(?:' // optional indentation
     + `<(${_rawTag})(?:[\\s>]|$)[\\s\\S]*?(?:</(?:${_rawTag})>[^\\n]*\\n*|$)` // (1)
-    + `|${_comment.source}[^\\n]*(\\n+|$)` // (2)
+    + '|<!--(?:-?>|[\\s\\S]*?(?:-->|$))[^\\n]*(\\n+|$)' // (2)
     + '|<\\?(?:>|[\\s\\S]*?(?:\\?>|$))[^\\n]*\\n*' // (3)
     + '|<![a-zA-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)' // (4)
     + '|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)' // (5)
@@ -247,7 +244,7 @@ const blockPedantic: Record<BlockKeys, RegExp> = {
   ...blockNormal,
   html: edit(
     '^ *(?:M(?: *\\n|\\s*$)|<(Q)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)|<Q(?:"[^"]*"|\'[^\']*\'|\\s[^\'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))',
-    'M', _comment,
+    'M', /<!--(?:-?>|[\s\S]*?(?:-->|$))/,
     /Q/g, _pedTag,
   ),
   def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/,
@@ -273,17 +270,7 @@ const _punctuation = /[\p{P}\p{S}]/u;
 const blockSkip = /\[[^[\]]*?\]\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)|(?<!`)(`+)[^`]+\1(?!`)|<(?! )/g;
 
 // edit() delimiter keys: J=notPunctSpace, K=punctSpace, M=punct.
-const buildRDelim = (core: string, gfm?: boolean) => edit(
-  core,
-  /J/g, gfm ? /(?:[^\s\p{P}\p{S}]|~)/u : /[^\s\p{P}\p{S}]/u,
-  /K/g, gfm ? /(?!~)[\s\p{P}\p{S}]/u : /[\s\p{P}\p{S}]/u,
-  /M/g, gfm ? /(?!~)[\p{P}\p{S}]/u : _punctuation,
-  'N', /[^\s\p{P}\p{S}]/u,
-  /R/g, _punctuation,
-  'gu',
-);
-
-const rDelimCore = (ch: string, q: string, run: string, alt = '', pedantic = false, hasRule6 = true) =>
+const buildRDelim = (ch: string, q: string, run: string, alt = '', pedantic = false, hasRule6 = true, gfm = false) => edit(
   (alt ? `^[^_*]*?${alt}[^_*]*?${q}[^_*]*?(?=${alt})|` : '')
   + `[^${ch}]+(?=[^${ch}])` // Consume to delim
   + `|(?!${q})M(${run})(?=\\s|$)` // (1) #*** can only be a Right Delimiter
@@ -291,7 +278,14 @@ const rDelimCore = (ch: string, q: string, run: string, alt = '', pedantic = fal
   + `|(?!${q})${pedantic ? '\\s' : 'K'}(${run})(?=N)` // (3) Left Delimiter
   + `|\\s(${run})(?!${q})(?=R)` // (4) Left Delimiter
   + `|(?!${q})M(${run})(?!${q})(?=R)` // (5) Left or Right Delimiter
-  + (hasRule6 ? (pedantic ? `|(?:(?!${q})M|J)(${run})(?!${q})(?=J)` : `|J(${run})(?=J)`) : ''); // (6)
+  + (hasRule6 ? (pedantic ? `|(?:(?!${q})M|J)(${run})(?!${q})(?=J)` : `|J(${run})(?=J)`) : ''), // (6)
+  /J/g, gfm ? /(?:[^\s\p{P}\p{S}]|~)/u : /[^\s\p{P}\p{S}]/u,
+  /K/g, gfm ? /(?!~)[\s\p{P}\p{S}]/u : /[\s\p{P}\p{S}]/u,
+  /M/g, gfm ? /(?!~)[\p{P}\p{S}]/u : _punctuation,
+  'N', /[^\s\p{P}\p{S}]/u,
+  /R/g, _punctuation,
+  'gu',
+);
 
 // `anyPunctuation` for the em/strong mask. A backslash is literal inside a code
 // span, so a code span (matched like `inline.code`), or a backtick run that
@@ -355,9 +349,9 @@ const inlineNormal = {
   delLDelim: noopTest,
   delRDelim: noopTest,
   emStrongLDelim: edit(_emL, /M/g, _punctuation, 'u'),
-  emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__')),
+  emStrongRDelimAst: buildRDelim('*', '\\*', '\\*+', '__'),
   // Normal: no rule 6 for _ (a___a cannot close as emphasis).
-  emStrongRDelimUnd: buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', false, false)),
+  emStrongRDelimUnd: buildRDelim('_', '_', '_+', '\\*\\*', false, false),
   escape: /^\\([!-/:-@[-`{-~])/,
   link: edit(
     /^!?\[(J)\]\([ \t\n]*(<(?:\\.|[^\n<>\\])*>|K|(?=\)))(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(M))?[ \t\n]*\)/,
@@ -391,8 +385,8 @@ const inlinePedantic: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
   // Pedantic: exclude opening punct/quotes from left-delim punct; rule 3 requires whitespace; rule 6 allows punct before close.
   emStrongLDelim: edit(_emL, /M/g, /(?![\p{Pi}\p{Ps}"'])[\p{P}\p{S}]/u, 'u'),
-  emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__', true)),
-  emStrongRDelimUnd: buildRDelim(rDelimCore('_', '_', '_+', '\\*\\*', true)),
+  emStrongRDelimAst: buildRDelim('*', '\\*', '\\*+', '__', true),
+  emStrongRDelimUnd: buildRDelim('_', '_', '_+', '\\*\\*', true),
   link: pedanticLink,
   reflink: edit(/^!?\[(J)\]\s*\[([^\]]*)\]/, 'J', _inlineLabel),
 };
@@ -413,10 +407,10 @@ const inlineTextGfm = edit(
 
 const inlineGfm: Record<InlineKeys, RegExp> = {
   ...inlineNormal,
-  emStrongRDelimAst: buildRDelim(rDelimCore('*', '\\*', '\\*+', '__'), true),
+  emStrongRDelimAst: buildRDelim('*', '\\*', '\\*+', '__', false, true, true),
   emStrongLDelim: edit(_emL, /M/g, /(?!~)[\p{P}\p{S}]/u, 'u'),
   delLDelim: /^~~?(?:((?!~)[\p{P}\p{S}])|[^\s~])/u,
-  delRDelim: buildRDelim(rDelimCore('~', '~', '~~?')),
+  delRDelim: buildRDelim('~', '~', '~~?'),
   url: edit(
     /^(?:mailto:J|xmpp:J(?:\/[a-zA-Z0-9@.]+)?|((?:K):\/\/|www\.)[a-zA-Z0-9-][\w.-]*(?![\w.-])(?<!_[^._]*(?:\.[^._]*)?[a-zA-Z0-9-][._]*|_[._]*(?![?!.,:;*_'"~)]*(?:[\s<]|$)))[^\s<]*|M)/,
     /J/g, _extendedEmail,

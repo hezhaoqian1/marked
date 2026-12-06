@@ -4,8 +4,6 @@ import {
   origPunct,
 } from './rules.ts';
 
-const [origInGfm, , , origInPed] = origInlineSets;
-
 export function snapProto(p: object): Record<string, unknown> {
   const o: Record<string, unknown> = Object.create(null);
   for (const k of Object.getOwnPropertyNames(p)) o[k] = (p as Record<string, unknown>)[k];
@@ -33,7 +31,7 @@ let unescRe: RegExp | undefined;
  * resolved in a single left-to-right pass per CommonMark §2.4/§2.5.
  */
 export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp): string {
-  const isStock = anyPunct === origInGfm.anyPunctuation, dp = anyPunct && (!isStock || text.includes('\\'));
+  const isStock = anyPunct === origInlineSets[0].anyPunctuation, dp = anyPunct && (!isStock || text.includes('\\'));
   if (!text.includes('&') || !text.includes(';') || (!dp && !other.numericCharacterReference.test(text))) {
     return dp ? text.replace(anyPunct, '$1') : text;
   }
@@ -57,10 +55,8 @@ export function decodeNumericCharacterReferences(text: string, anyPunct?: RegExp
   });
 }
 
-const CLEAN_URL_RE = /^[\w:/.?#&=-]*$/;
-
 export function cleanUrl(href: string) {
-  if (CLEAN_URL_RE.test(href)) return href;
+  if (/^[\w:/.?#&=-]*$/.test(href)) return href;
   try {
     return encodeURI(href).replace(other.percentDecode, '%');
   } catch {
@@ -68,34 +64,27 @@ export function cleanUrl(href: string) {
   }
 }
 
-function trimCell(str: string, start: number, end: number, unesc: boolean): string {
-  let c: number;
-  while (start < end && ((c = str.charCodeAt(start)) === 32 || c === 9)) start++;
-  while (end > start && ((c = str.charCodeAt(end - 1)) === 32 || c === 9)) end--;
-  const s = str.slice(start, end);
-  return unesc ? s.replace(other.slashPipe, '|') : s;
-}
-
 export function splitCells(tableRow: string, count?: number): string[] {
   const len = tableRow.length, cells: string[] = [];
   let cellStart = 0, bs = 0, escPipe = false;
-  for (let i = 0; i < len; i++) {
-    const c = tableRow.charCodeAt(i);
+  for (let i = 0; i <= len; i++) {
+    const c = i < len ? tableRow.charCodeAt(i) : -1;
     if (c === 92 /* \ */) { bs++; continue; }
-    if (c === 124 /* | */) {
-      if (bs & 1) escPipe = true;
+    if (c === 124 /* | */ || c < 0) {
+      if (c === 124 && (bs & 1)) escPipe = true;
       else {
-        const cell = trimCell(tableRow, cellStart, i, escPipe);
-        escPipe = false;
+        let s = cellStart, e = i, ch: number;
+        while (s < e && ((ch = tableRow.charCodeAt(s)) === 32 || ch === 9)) s++;
+        while (e > s && ((ch = tableRow.charCodeAt(e - 1)) === 32 || ch === 9)) e--;
+        let cell = tableRow.slice(s, e);
+        if (escPipe) { cell = cell.replace(other.slashPipe, '|'); escPipe = false; }
         // First cell in a row cannot be empty if preceded by a leading pipe
-        if (cells.length || cellStart || cell) cells.push(cell);
+        if (cell || (i < len && (cells.length || cellStart))) cells.push(cell);
         cellStart = i + 1;
       }
     }
     bs = 0;
   }
-  const last = trimCell(tableRow, cellStart, len, escPipe);
-  if (last) cells.push(last);
 
   if (count) {
     while (cells.length < count) cells.push('');
@@ -174,8 +163,6 @@ export function expandTabs(line: string, indent = 0) {
   return out;
 }
 
-const TAG_CLOSERS = ['-->', '?>', ']]>', '>'];
-
 /** Tuple `[lastComment, lastPi, lastCdata, lastGt]`; `-2` = lazy uncomputed. */
 export type HtmlCloserHints = [number, number, number, number];
 
@@ -186,7 +173,7 @@ export type HtmlCloserHints = [number, number, number, number];
  */
 export function canMatchTagAt(src: string, pos: number, hints: HtmlCloserHints, kind?: number): boolean {
   const k = kind ?? (src.charCodeAt(pos + 1) === 63 ? 1 : src.startsWith('!--', pos + 1) ? 0 : src.startsWith('![', pos + 1) ? 2 : 3);
-  return (hints[k] === -2 ? (hints[k] = src.lastIndexOf(TAG_CLOSERS[k])) : hints[k]) >= pos + 2;
+  return (hints[k] === -2 ? (hints[k] = src.lastIndexOf(['-->', '?>', ']]>', '>'][k])) : hints[k]) >= pos + 2;
 }
 
 /** Tuple `[lastPosByLen, builtFrom]` for lazy backtick run-length indexing. */
@@ -229,8 +216,8 @@ export function matchHtmlOrAutolinkLen(
   ri: { tag: RegExp; autolink: RegExp },
   hints: HtmlCloserHints,
 ): number {
-  const ct = ri.tag !== origInGfm.tag || canMatchTagAt(src, pos, hints);
-  const ca = ri.autolink !== origInGfm.autolink || canMatchTagAt(src, pos, hints, 3);
+  const ct = ri.tag !== origInlineSets[0].tag || canMatchTagAt(src, pos, hints);
+  const ca = ri.autolink !== origInlineSets[0].autolink || canMatchTagAt(src, pos, hints, 3);
   if (!ct && !ca) return 0;
   const s = src.slice(pos);
   return ((ct ? ri.tag.exec(s) : null) || (ca ? ri.autolink.exec(s) : null))?.[0].length ?? 0;
@@ -254,8 +241,8 @@ export function scanLinkSpans(
   skipHtml = true,
 ): string {
   if (mode > 1 ? (!src.includes('\\') && (mode < 3 || !src.includes('``'))) : (!src.includes('[') || (!src.includes('`') && (!skipHtml || !src.includes('<'))))) return src;
-  const stockCode = mode === 3 || ri.code === origInGfm.code, doHtml = mode < 3 && skipHtml;
-  const skipLinkTail = mode < 2 && ri.link === (skipHtml ? origInGfm.link : origInPed.link);
+  const stockCode = mode === 3 || ri.code === origInlineSets[0].code, doHtml = mode < 3 && skipHtml;
+  const skipLinkTail = mode < 2 && ri.link === (skipHtml ? origInlineSets[0].link : origInlineSets[3].link);
   let bt: BacktickState | null = null, hints: HtmlCloserHints | null = null, out = '', last = 0, depth = 0, lastParen = -2;
   for (let i = 0; i < src.length; i++) {
     const c = src.charCodeAt(i);
@@ -280,7 +267,7 @@ export function scanLinkSpans(
       depth--;
       if (src.charCodeAt(i + 1) === 40 && (lastParen === -2 ? (lastParen = src.lastIndexOf(')')) : lastParen) > i + 1) {
         const lt = skipHtml
-          ? (linkTailRe ??= new RegExp(origInGfm.link.source.slice(origInGfm.link.source.indexOf('\\]\\(') + 2), 'y'))
+          ? (linkTailRe ??= new RegExp(origInlineSets[0].link.source.slice(origInlineSets[0].link.source.indexOf('\\]\\(') + 2), 'y'))
           : PED_LINK_TAIL_RE;
         lt.lastIndex = i + 1;
         i += lt.exec(src)?.[0].length ?? 0;

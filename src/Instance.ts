@@ -218,7 +218,16 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     const parse: overloadedParse = (src: string, options?: MarkedOptions<ParserOutput, RendererOutput> | null): any => {
       const opt = { ...this.defaults, ...options };
       const { silent, async: isAsync, hooks: h } = opt;
-      const err = (e: unknown) => this.#onError(e as Error, !!silent, !!isAsync);
+      const err = (e: unknown) => {
+        const error = e as Error;
+        error.message += '\nPlease report this to https://github.com/markedjs/marked.';
+        if (silent) {
+          const msg = `<p>An error occurred:</p><pre>${escapeHtmlEntities(error.message, true)}</pre>`;
+          return isAsync ? Promise.resolve(msg) : msg;
+        }
+        if (isAsync) return Promise.reject(error);
+        throw error;
+      };
 
       // throw error if an extension set async to true but parse was called with async: false
       if (this.defaults.async === true && opt.async === false) {
@@ -260,18 +269,6 @@ export class Marked<ParserOutput = string, RendererOutput = string> {
     };
 
     return parse;
-  }
-
-  #onError(e: Error, silent: boolean, async: boolean): string | Promise<string> {
-    e.message += '\nPlease report this to https://github.com/markedjs/marked.';
-
-    if (silent) {
-      const msg = `<p>An error occurred:</p><pre>${escapeHtmlEntities(e.message, true)}</pre>`;
-      return async ? Promise.resolve(msg) : msg;
-    }
-
-    if (async) return Promise.reject(e);
-    throw e;
   }
 }
 
