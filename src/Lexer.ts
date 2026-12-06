@@ -36,28 +36,20 @@ import type { BacktickState, HtmlCloserHints } from './helpers.ts';
 import type { Token, TokensList, Tokens } from './Tokens.ts';
 import type { MarkedOptions } from './MarkedOptions.ts';
 
-const TOK_KEYS = Object.keys(origTok);
-const BLK_KEYS = TOK_KEYS.slice(1, 10);
-const INL_KEYS = TOK_KEYS.slice(14);
+const BLK_KEYS = Object.keys(origTok).slice(1, 10);
+const INL_KEYS = Object.keys(origTok).slice(14);
 const INL_DEF_KEYS = INL_KEYS.slice(4, 9);
-const [origInGfm] = origInlineSets, INL_R_KEYS = Object.keys(origInGfm);
+const INL_R_KEYS = Object.keys(origInlineSets[0]);
 const sameProps = (a: Record<string, unknown>, b: Record<string, unknown>, keys = INL_R_KEYS) => keys.every(k => a[k] === b[k]);
 const isStockInlineCore = (t: { rules: _Tokenizer['rules'] }) =>
   sameProps(t as unknown as Record<string, unknown>, origTok, INL_KEYS)
   && origInlineSets.some(s => sameProps(t.rules.inline as unknown as Record<string, unknown>, s as unknown as Record<string, unknown>));
 
-const URL_PREFIX_RE = /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i;
-const NOT_EMAIL_LOCAL_RE = /[^\w.+-]/;
 const URL_CUE_RE = /:\/\/|www\.|(?:mailto|xmpp):|@/;
 const FAST_TEXT_RE = /^(?:`+|~+|[^`~])[^\\<![`*~_]*/;
-const FAST_TOK_RE = /[\\<![`*~_]/;
-const mkMap = (s: string) => {
-  const a: number[] = [];
-  for (let i = 0; i < s.length; i++) a[s.charCodeAt(i)] = 1;
-  return a;
-};
-const IS_TOK = mkMap('\\<![`*~_');
-const IS_BLK = mkMap(' \t\n`~#>_*-+0123456789<[');
+const IS_TOK: number[] = [], IS_BLK: number[] = [];
+for (const c of '\\<![`*~_') IS_TOK[c.charCodeAt(0)] = 1;
+for (const c of ' \t\n`~#>_*-+0123456789<[') IS_BLK[c.charCodeAt(0)] = 1;
 const normSrc = (s: string) => (s.includes('\r') ? s.replace(other.carriageReturn, '\n') : s).replaceAll('\0', '\uFFFD');
 const SETEXT_RE = /.\n {0,3}(?:=+|-+)[ \t]*(?:\n|$)/g;
 const PED_CLOSE_RE = /(?:<\/(\w+))?>(?: *\n{2,}|\s*$)/g;
@@ -528,17 +520,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
               lhLead ??= new RegExp('(?:' + origLheading.source.slice(4, origLheading.source.indexOf(')((?:.')) + ')', 'y');
               while (q && q < end) {
                 if (hasLh(q, origLheading)) {
-                  if (nextSetext === Infinity) break;
                   lhLead.lastIndex = q;
                   if (!lhLead.test(fullSrc)) {
                     end = q - 1;
                     break;
                   }
-                  q = fullSrc.indexOf('\n', q) + 1;
+                } else if (nextSetext === Infinity) {
+                  break;
                 } else {
-                  if (nextSetext === Infinity) break;
-                  q = fullSrc.indexOf('\n', nextBlank) + 1;
+                  q = nextBlank;
                 }
+                q = fullSrc.indexOf('\n', q) + 1;
               }
               const raw = fullSrc.slice(pos, end);
               token = { type: 'paragraph', raw, text: raw, tokens: this.inline(raw) };
@@ -619,9 +611,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     const stockCore = li.s ?? isStockInlineCore(t);
     const stockInline = stockCore && !ext?.inline && !ext?.startInline;
     const hasMask = !!(this.options.hooks?.emStrongMask && this.options.hooks.emStrongMask !== origMask[0]);
-    const stockUrlGfm = stockCore && ri.url === origInGfm.url;
+    const stockUrlGfm = stockCore && ri.url === origInlineSets[0].url;
     const useDelimStack = stockInline && !ped && !hasMask && this.inlineTokens === origInlineTokens;
-    const hasDel = ri.delLDelim === origInGfm.delLDelim;
+    const hasDel = ri.delLDelim === origInlineSets[0].delLDelim;
     const eInLink = st.inLink, eInRaw = st.inRawBlock, eEm = st.linkEmitted;
     const prevLP = st.linkParenPossible, prevHM = li.h, prevUW = li.u;
     const [prevID0, prevID1] = activeInlineDefer, prevDC = !useDelimStack ? delimCache.get(this) : undefined;
@@ -638,18 +630,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     try {
       for (;;) {
         if (!resumed) {
-          fastNoBr = stockInline && !src.includes(ri.br === origInGfm.br ? '  \n' : '\n');
+          fastNoBr = stockInline && !src.includes(ri.br === origInlineSets[0].br ? '  \n' : '\n');
           hasUrlCue = stockUrlGfm && URL_CUE_RE.test(src);
           hasEntity = fastNoBr && src.includes('&#');
-          if (fastNoBr && !hasUrlCue && !hasMask && src && !FAST_TOK_RE.test(src)) {
+          if (fastNoBr && !hasUrlCue && !hasMask && src && !/[\\<![`*~_]/.test(src)) {
             pushRawText(tokens, src, st.inRawBlock, hasEntity);
             src = '';
           } else {
-            const hm = src.includes('[') ? scanLinkSpans(src, ri, 0, !ped) : src;
             fullSrc = src;
-            maskedSrc = hasMask || (!useDelimStack && (!stockInline || /[*_~]/.test(src))) ? this.#maskSrc(src, hm !== src) : src;
+            li.h = src.includes('[') ? [src, (maskedSrc = scanLinkSpans(src, ri, 0, !ped)) === src ? '' : maskedSrc, src] : undefined;
+            maskedSrc = hasMask || (!useDelimStack && (!stockInline || /[*_~]/.test(src))) ? this.#maskSrc(src, !!li.h?.[1]) : src;
             st.linkParenPossible = src.includes(')');
-            li.h = src.includes('[') ? [src, hm === src ? '' : hm, src] : undefined;
             noEmailBefore = urlFailEnd = urlBadEnd = 0;
             lastAt = hasUrlCue ? src.lastIndexOf('@') : -1;
             trailingWsStart = stockInline && !li.b && src.includes('\n') ? src.trimEnd().length : src.length;
@@ -678,7 +669,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
           keepPrevChar = false;
 
-          let token: Tokens.Generic | false | undefined;
+          let token: Tokens.Generic | false | undefined, raw: string;
 
           // extensions
           if (ext?.inline && (token = runExtensions(this, ext.inline, src, tokens))) {
@@ -724,7 +715,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 }
               }
               if (flags) {
-                const run = src.slice(0, n);
+                raw = src.slice(0, n);
                 delims ??= [];
                 if (delims.length) delims.at(-1)![7] = delims.length;
                 delims.push([firstCode, n, origN, flags, pos, tokens.length - tokBase, delims.length - 1, -1]);
@@ -744,7 +735,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                     if (!open[b]++) openMask |= 1 << b;
                   }
                 }
-                tokens.push({ type: 'delim', raw: run, text: run, escaped: st.inRawBlock } as unknown as Tokens.Text);
+                tokens.push({ type: 'delim', raw, text: raw, escaped: st.inRawBlock } as unknown as Tokens.Text);
                 src = src.slice(n);
                 continue;
               }
@@ -783,9 +774,9 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           // url (gfm)
           if (!st.inLink && (!li.e || firstCode === 95) && (!stockUrlGfm || hasUrlCue)) {
             const isWww = firstCode === 119 && /^www\.[a-zA-Z0-9-]/.test(src);
-            let lt: string | undefined = isWww && pos && ri.url === origInGfm.url ? tokens.at(-1)?.type : '';
+            let lt: string | undefined = isWww && pos && ri.url === origInlineSets[0].url ? tokens.at(-1)?.type : '';
             const bw = (lt === 'text' || lt === 'escape') && !/[\s*_~(]/.test(fullSrc[pos - 1]) ? 1 : lt === 'delim' ? delims!.at(-1)![3] & 4 : 0;
-            const isPfx = bw !== 1 && (isWww || URL_PREFIX_RE.test(src) || (pos < lastAt && /^(?:mailto|xmpp):/.test(src)));
+            const isPfx = bw !== 1 && (isWww || /^(?:https?|ftp):\/\/[a-zA-Z0-9-]/i.test(src) || (pos < lastAt && /^(?:mailto|xmpp):/.test(src)));
             if (!stockUrlGfm || isPfx || pos < lastAt) {
               let end = leadMap?.[pos] || fullSrc.length, minU = -1;
               if (openMask) {
@@ -841,7 +832,7 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                   else open![minU + 22] = Math.max(open![minU + 22], end);
                 }
                 if (canUrl) {
-                  end = pos + ((NOT_EMAIL_LOCAL_RE.exec(urlSrc)?.index ?? urlSrc.length - 1) + 1);
+                  end = pos + ((/[^\w.+-]/.exec(urlSrc)?.index ?? urlSrc.length - 1) + 1);
                   if (minU < 0) noEmailBefore = end;
                   else open![minU + 28] = end;
                 }
@@ -850,7 +841,6 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
           }
 
           // text
-          let raw: string;
           const clipSrc = ext?.startInline ? this.#clipExt(src, ext.startInline) : src;
           if (li.e && clipSrc.length >= li.e) {
             raw = src.slice(0, li.e);
