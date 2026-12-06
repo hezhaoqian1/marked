@@ -55,8 +55,9 @@ function parseTokens<P, R>(
           idx = tokens.length;
           continue;
         }
-        const isR = stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type] && (type === 'blockquote' || type === 'em' || type === 'strong' || type === 'del');
-        if (isR || (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type] && (type === 'em' || type === 'strong' || type === 'del' || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens)) {
+        const isFmt = type === 'em' || type === 'strong' || type === 'del';
+        const isR = stockR && (pr as unknown as Record<string, unknown>)[type] === ORIG_R[type] && (isFmt || type === 'blockquote');
+        if (isR || (stockT && (renderer as unknown as Record<string, unknown>)[type] === ORIG_T[type] && (isFmt || type === 'link' || type === 'image') && (token as Tokens.Generic).tokens)) {
           if (idx < tokens.length) (stack ??= []).push([tokens, idx, frameStart]);
           if (isR) {
             out += `<${type}>${type === 'blockquote' ? '\n' : ''}`;

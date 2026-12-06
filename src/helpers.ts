@@ -108,8 +108,8 @@ export function trimTrailingBlankLines(str: string, keep = 0): string {
   for (let c; !end || (c = str.charCodeAt(end - 1)) === 10 || c === 32 || c === 9;) {
     const nl = end ? str.lastIndexOf('\n', end - 1) : -1;
     if (rtrim(str.slice(nl + 1, end), ' \t')) break;
-    if (++blanks > keep && nl < 0) return '';
-    if (nl < 0) break;
+    blanks++;
+    if (nl < 0) return blanks > keep ? '' : str;
     end = nl;
   }
   return blanks <= keep ? str : str.slice(0, end);

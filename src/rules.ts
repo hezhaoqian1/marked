@@ -11,12 +11,10 @@ function cachedIndentRegex(pat: string) {
 
 function edit(regex: string | RegExp, ...reps: (string | RegExp)[]) {
   let s = ((regex as RegExp).source ?? regex) as string;
-  const opt = reps.length & 1 ? reps.pop() as string : '';
-  for (let i = 0; i < reps.length; i += 2) {
-    const v = reps[i + 1];
-    s = s.replace(reps[i], (((v as RegExp).source ?? v) as string).replace(other.caret, '$1'));
+  for (let i = 0; i < reps.length - 1; i += 2) {
+    s = s.replace(reps[i], (((reps[i + 1] as RegExp).source ?? reps[i + 1]) as string).replace(other.caret, '$1'));
   }
-  return new RegExp(s, opt);
+  return new RegExp(s, reps.length & 1 ? reps.at(-1) as string : '');
 }
 
 const _tableAlign = '(?:\\|[ \\t]*)?:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)*(?:\\|[ \\t]*)?';

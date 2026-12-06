@@ -108,10 +108,10 @@ export function execMaskedLink(
   const mSrc = preMasked ?? (hit ? (hm[1] ? hm[1].slice(hm[0].length - src.length) : src) : scanLinkSpans(src, ri, 0, !pedantic));
   const mRef = isRef ? ri.reflink.exec(mSrc) : null;
   const cap = mRef || (isRef
-    ? ri.nolink.exec(mSrc)
-    : (pedantic && ri.link === origPedanticLink
+    ? ri.nolink
+    : pedantic && ri.link === origPedanticLink
       ? (pedFastLink ??= new RegExp(origPedanticLink.source.slice(0, -7) + PED_LINK_TAIL_RE.source.slice(2)))
-      : ri.link).exec(mSrc));
+      : ri.link).exec(mSrc);
   if (!cap || !(preMasked || (hit ? hm[1] : mSrc !== src))) return cap;
   const len = cap[0].length, ls = cap[0].charCodeAt(0) === 33 ? 2 : 1, le = ls + cap[1].length;
   if (cap[0] === src.slice(0, len) && (!isRef || mRef || src.charCodeAt(le + 1) !== 91)) return cap;
@@ -243,19 +243,18 @@ function isHrLine(str: string, maxSpaces: number): boolean {
   if (end < 3 || (hr !== 45 && hr !== 95 && hr !== 42)) return false;
   let i = 0, count = 0;
   while (i < maxSpaces && str.charCodeAt(i) === 32) i++;
-  if (str.charCodeAt(i) !== hr) return false;
   for (; i < end; i++) {
     const c = str.charCodeAt(i);
     if (c === hr) count++;
-    else if (c !== 32 && c !== 9) return false;
+    else if (!count || (c !== 32 && c !== 9)) return false;
   }
   return count >= 3;
 }
 
 function appendBq(bq: Tokens.Blockquote, cr: string, td: string, isChildBq: boolean): string {
-  const added = bq.raw ? '\n' + cr : cr;
+  const added = (bq.raw ? '\n' : '') + cr;
   bq.raw += added;
-  bq.text = isChildBq ? bq.text + td : (bq.text ? bq.text + '\n' + td : td);
+  bq.text += (isChildBq || !bq.text ? '' : '\n') + td;
   tailCache.set(bq, [lastLineOf(td), 0]);
   return added;
 }
@@ -301,9 +300,8 @@ function nextQuoteEnd(line: string, pos: number): number {
 function stripQuoteMarkers(line: string, depth: number, rules: Rules, offs?: number[][], idx?: number): string {
   if (!depth) return line;
   if (rules.other.blockquoteSetextReplace2 !== origBlockquoteSetextReplace2) {
-    let result = line, next;
-    while (depth-- > 0 && (next = result.replace(rules.other.blockquoteSetextReplace2, '')) !== result) result = next;
-    return result;
+    for (let next; depth-- > 0 && (next = line.replace(rules.other.blockquoteSetextReplace2, '')) !== line;) line = next;
+    return line;
   }
   let pos = 0, next;
   if (offs) {
@@ -574,9 +572,9 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     listToken: Tokens.List,
     lastItem: Tokens.ListItem,
     dedentedLines: string[],
-    bf?: BlockFrame[] | null,
-    onDone?: (fs: BlockFrame[]) => void,
-    dedentedStr?: string,
+    bf: BlockFrame[] | null | undefined,
+    onDone: ((fs: BlockFrame[]) => void) | undefined,
+    dedentedStr: string,
   ): boolean {
     const r = this.rules, ro = r.other, ped = !!this.options.pedantic;
     while (dedentedLines.length && isBlankLine(dedentedLines.at(-1)!, r)) dedentedLines.pop();
@@ -589,7 +587,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
     const afterOffset = (offset: number, curBf?: BlockFrame[] | null): boolean => {
       if (offset >= dedentedLines.length) return false;
 
-      let remainingStr = !offset && dedentedStr !== undefined ? dedentedStr : dedentedLines.slice(offset).join('\n');
+      let remainingStr = !offset ? dedentedStr : dedentedLines.slice(offset).join('\n');
       lastChild = toks.at(-1);
       const prevWasList = lastChild?.type === 'list' ? lastChild as Tokens.List : undefined;
       const startsWithBlank = isBlankLine(dedentedLines[offset], r);
@@ -1099,7 +1097,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
       }
 
       const listSrc = src;
-      let bull = (cap[1] ?? cap[0]).trim();
+      const bull = (cap[1] ?? cap[0]).trim();
 
       const list: Tokens.List = {
         type: 'list',
@@ -1110,9 +1108,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         items: [],
       };
 
-      bull = bull.length > 1 ? `\\d{1,9}\\${bull.slice(-1)}` : (pedantic ? '[*+-]' : `\\${bull}`);
-
-      const itemRegex = ro.listItemRegex(bull);
+      const itemRegex = ro.listItemRegex(bull.length > 1 ? `\\d{1,9}\\${bull.slice(-1)}` : (pedantic ? '[*+-]' : `\\${bull}`));
       const iq = this.lexer.inlineQueue;
       const queueStarts: number[] = [];
       let nextLex = 0;
@@ -1123,8 +1119,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
           it.tokens = this.#lexItem(it.text, it.tokens);
         }
       };
-      const deferItems = (curBf: BlockFrame[], to: number, qAll?: boolean) => {
-        for (let i = to; i >= nextLex; i--) {
+      const deferItems = (curBf: BlockFrame[], qAll?: boolean) => {
+        for (let i = list.items.length - 1; i >= nextLex; i--) {
           const it = list.items[i];
           curBf.push([it.text, it.tokens, false, false, this.lexer.state.inBlockquote]);
           if (qAll || it.task) curBf.push(() => { queueStarts[i] = iq.length; });
@@ -1207,7 +1203,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                 queueStarts.push(-1);
                 if (curBf) {
                   curBf.push(runCont);
-                  deferItems(curBf, list.items.length - 1, true);
+                  deferItems(curBf, true);
                   nextLex = list.items.length;
                   return;
                 }
@@ -1252,7 +1248,7 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
 
         if (curBf && nextLex < list.items.length) {
           curBf.push(finalize);
-          deferItems(curBf, list.items.length - 1);
+          deferItems(curBf);
         } else {
           flushItems();
           finalize();
@@ -1596,7 +1592,8 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
             type: isDel ? 'del' : d === 1 ? 'em' : 'strong',
             raw,
             text,
-            tokens: activeInlineDefer[0] === lx && text.length < src.length ? (activeInlineDefer[1] = [text, []])[1] : lx.inlineTokens(text),
+            // `raw` is non-empty (guarded above) and `d >= 1`, so `text.length < src.length` always holds.
+            tokens: activeInlineDefer[0] === lx ? (activeInlineDefer[1] = [text, []])[1] : lx.inlineTokens(text),
           } as Tokens.Em | Tokens.Strong | Tokens.Del;
         }
       }
