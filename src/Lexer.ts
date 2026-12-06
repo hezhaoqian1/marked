@@ -141,7 +141,6 @@ function pushNode(out: Token[], tok: Token, fromDelim?: boolean): void {
   else out.push(tok);
 }
 
-const delimMask = (c: number, hasDel: boolean) => c === 42 ? 63 : c === 95 ? 4032 : hasDel && c === 126 ? 12288 : 0;
 const delimSlot = (ch: number, n: number, f: number) => ch === 126 ? 11 + n : (ch === 95 ? 6 : 0) + ((f & 3) === 3 ? 3 : 0) + (n % 3);
 const delimCharClass = (s: string) => (!s || /\s/.test(s) ? 1 : origPunct.test(s) ? 2 : 0);
 const urlCloseMask = (ch: number, n: number, f: number): number =>
@@ -334,8 +333,8 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   lex(src: string) {
     this.blockTokens(normSrc(src), this.tokens);
 
-    const st = this.state, li = (this as unknown as Record<typeof LEX_INT, LexInt>)[LEX_INT], q = this.inlineQueue, mh = this.options.hooks?.emStrongMask;
-    li.s = (!(mh && mh !== origMask[0]) && isStockInlineCore(this.tokenizer)) || undefined;
+    const st = this.state, li = (this as unknown as Record<typeof LEX_INT, LexInt>)[LEX_INT], q = this.inlineQueue;
+    li.s = ((this.options.hooks?.emStrongMask ?? origMask[0]) === origMask[0] && isStockInlineCore(this.tokenizer)) || undefined;
     try {
       for (const next of q) {
         // an inline <a>, <pre>, <code>, <kbd> or <script> left open ends with the block
@@ -375,15 +374,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
   }
 
   #blockTokens(src: string, tokens: Token[], lastParagraphClipped: boolean) {
-    this.tokenizer.lexer = this;
-    const st = this.state;
+    const st = this.state, t = this.tokenizer;
+    t.lexer = this;
     const ped = this.options.pedantic;
     if (ped) {
       src = src.replace(other.tabCharGlobal, '    ').replace(other.spaceLine, '');
     }
     const iq = this.inlineQueue;
     const ext = this.options.extensions;
-    const t = this.tokenizer;
     const rb = t.rules.block;
     const stockBlock = !ped && rb.newline === origBlockNormal.newline
       && sameProps(t as unknown as Record<string, unknown>, origTok, BLK_KEYS)
@@ -621,14 +619,14 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
    * Lexing/Compiling
    */
   inlineTokens(src: string, tokens: Token[] = []): Token[] {
-    this.tokenizer.lexer = this;
     const t = this.tokenizer;
+    t.lexer = this;
     const st = this.state, li = (this as unknown as Record<typeof LEX_INT, LexInt>)[LEX_INT];
     const ri = t.rules.inline;
     const ext = this.options.extensions, ped = !!this.options.pedantic;
     const stockCore = li.s ?? isStockInlineCore(t);
     const stockInline = stockCore && !ext?.inline && !ext?.startInline;
-    const hasMask = !!(this.options.hooks?.emStrongMask && this.options.hooks.emStrongMask !== origMask[0]);
+    const hasMask = (this.options.hooks?.emStrongMask ?? origMask[0]) !== origMask[0];
     const stockUrlGfm = stockCore && ri.url === origInlineSets[0].url;
     const useDelimStack = stockInline && !ped && !hasMask && this.inlineTokens === origInlineTokens;
     const hasDel = ri.delLDelim === origInlineSets[0].delLDelim;
@@ -718,13 +716,13 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             }
 
             li.e = 0;
-            if (useDelimStack && delimMask(firstCode, hasDel)) {
+            if (useDelimStack && (firstCode === 42 || firstCode === 95 || (hasDel && firstCode === 126))) {
               let n = 1, flags = 0;
-              const pm = resumed ? pairMap : undefined, pv = pm?.[pos];
-              if (pv) {
-                const a = Math.abs(pv);
+              const pm = resumed ? pairMap : undefined;
+              if (pm?.[pos]) {
+                const a = Math.abs(pm[pos]);
                 n = (a & 1) + 1;
-                if (pv > 0) {
+                if (pm[pos] > 0) {
                   flags = 1;
                   (pStack ??= []).push(pos, pos + (a >>> 1));
                 } else if (pStack?.at(-2) === pos - (a >>> 1)) {
@@ -738,11 +736,10 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 }
                 // Unmatched prefix of a partially matched opener run (e.g. `__www.a@b.c/foo_`): skip `t.url`.
                 if (pm && pm[pos + n] > 0) firstCode = 0;
-                else if (pv !== 0) {
+                else if (pm?.[pos] !== 0) {
                   flags = classifyDelimRun(fullSrc, pos, n, firstCode, hasDel);
-                  if (flags && firstCode === 95 && !st.inLink && pos < lastAt) {
-                    leadChk = leadAt(fullSrc, pos, leadChk);
-                    if (pos < leadChk) { if (pm) flags = 0; else pairMap ??= {}; }
+                  if (flags && firstCode === 95 && !st.inLink && pos < lastAt && pos < (leadChk = leadAt(fullSrc, pos, leadChk))) {
+                    if (pm) flags = 0; else pairMap ??= {};
                   }
                 }
               }
@@ -782,19 +779,16 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
                 || t.autolink(src);
               activeInlineDefer[0] = null;
               if (token) {
-                const def = activeInlineDefer[1] as [string, Token[]] | null;
-                if (def) {
-                  if (token.raw && def[0].length < src.length) {
-                    (iFrames ??= []).push([
-                      src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, li.h,
-                      noEmailBefore, lastAt, urlBadEnd, token, delimCache.get(this),
-                      fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
-                    ]);
-                    [src, tokens] = def;
-                    resumed = false;
-                    break;
-                  }
-                  activeInlineDefer[1] = null;
+                // Only stock `Tokenizer.#delimSpan` writes `activeInlineDefer[1]`, always with non-empty `raw` and `text.length < src.length`.
+                if (activeInlineDefer[1]) {
+                  (iFrames ??= []).push([
+                    src.slice(token.raw.length), tokens, fullSrc, maskedSrc, st.linkParenPossible, li.h,
+                    noEmailBefore, lastAt, urlBadEnd, token, delimCache.get(this),
+                    fastNoBr, hasUrlCue, hasEntity, trailingWsStart, htmlHints, btState,
+                  ]);
+                  [src, tokens] = activeInlineDefer[1] as [string, Token[]];
+                  resumed = false;
+                  break;
                 }
                 src = src.slice(token.raw.length);
                 tokens.push(token);
@@ -814,19 +808,15 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
             if (!stockUrlGfm || isPfx || isEm) {
               // Defer GFM autolinks inside matching open delimiters to Pass 2 (`pairMap`), where exact CommonMark
               // delimiter pairs (incl. Rule 9/10, `f === 3`, escapes, and nested `_` openers) provide exact clip bounds.
-              // Emails/`mailto:`/`xmpp:` can only contain `_` (bits 6..11 = 4032), never `*` or `~`.
-              if (!resumed && (openMask & (isWeb ? 16383 : 4032))) {
+              // `openMask` is 0 on Pass 2 and only uses bits 0..13; emails/`mailto:`/`xmpp:` only contain `_` (bits 6..11 = 4032).
+              if (isWeb ? openMask : openMask & 4032) {
                 pairMap ??= {};
               } else {
                 const end = pStack?.at(-1) ?? fullSrc.length;
                 const canUrl = isEm && end > leadChk + 3 && (pos >= noEmailBefore || (end <= noEmailEnd && end > noEmailDot && /[a-zA-Z0-9]/.test(fullSrc[end - 1])));
-                let pfxOk = isPfx;
-                if (pfxOk && pos < urlBadEnd && (pfxOk = end < urlBadLim)) {
-                  // Cache rightmost offending `_` index under negative key `-end` (disjoint from `>= 0` delim indices)
-                  // so repeated intra-word `_www.` runs sharing the same `end` stay O(1), even across interleaved spans.
-                  pfxOk = pos > (pairMap![-end] ??= wwwBadAt(fullSrc, end));
-                }
-                if (!stockUrlGfm || pfxOk || canUrl) {
+                // Cache rightmost offending `_` index under negative key `-end` (disjoint from `>= 0` delim indices)
+                // so repeated intra-word `_www.` runs sharing the same `end` stay O(1), even across interleaved spans.
+                if (!stockUrlGfm || canUrl || (isPfx && (pos >= urlBadEnd || (end < urlBadLim && pos > (pairMap![-end] ??= wwwBadAt(fullSrc, end)))))) {
                   li.u = bw;
                   const urlSrc = end < fullSrc.length ? src.slice(0, end - pos) : src;
                   lt = stockUrlGfm && isPfx && isWww ? /^[\w.-]+/.exec(urlSrc)![0] : '';
@@ -942,17 +932,17 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
     blockSkip.lastIndex = 0;
     while ((match = blockSkip.exec(src))) {
       const start = match.index;
-      let end = start + match[0].length;
+      let len = match[0].length;
       if (match[0][0] === '<') {
-        const htmlLen = matchHtmlOrAutolinkLen(src, start, ri, htmlHints ??= [-2, -2, -2, -2]);
-        blockSkip.lastIndex = end = start + (htmlLen || 1);
-        if (!htmlLen || findLink) continue;
+        len = matchHtmlOrAutolinkLen(src, start, ri, htmlHints ??= [-2, -2, -2, -2]);
+        blockSkip.lastIndex = start + (len || 1);
+        if (!len || findLink) continue;
       } else if (findLink) {
         if (ri.link.test(match[0]) && src[start - 1] !== '!') return true;
         continue;
       }
-      masked += src.slice(last, start) + '[' + 'a'.repeat(end - start - 2) + ']';
-      last = end;
+      masked += src.slice(last, start) + '[' + 'a'.repeat(len - 2) + ']';
+      last = start + len;
     }
     return findLink ? false : (last ? masked + src.slice(last) : src);
   }
