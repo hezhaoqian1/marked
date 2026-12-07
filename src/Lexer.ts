@@ -596,16 +596,26 @@ export class _Lexer<ParserOutput = string, RendererOutput = string> {
       }
       while (frames?.length && typeof frames.at(-1) === 'function') (frames.pop() as (fs: BlockFrame[]) => void)(frames);
       if (!frames?.length) break;
-      let s0!: string, c: boolean | Token;
-      [s0, fToks, c, st.top, st.inBlockquote,
-        fullSrc = ped ? s0.replace(other.spaceLine, '') : s0,
-        nextSetext = -1, nextBlank = -1, pedEnd = -1, pedDef = 0, pedCl = null] = frames.pop() as Exclude<BlockFrame, (fs: BlockFrame[]) => void>;
+      const fr = frames.pop() as Exclude<BlockFrame, (fs: BlockFrame[]) => void>;
+      const s0 = fr[0], c = fr[2];
+      fToks = fr[1];
+      st.top = fr[3];
+      st.inBlockquote = fr[4];
       if (typeof c === 'boolean') {
-        fSrc = fullSrc;
+        fSrc = fullSrc = ped ? s0.replace(other.spaceLine, '') : s0;
+        nextSetext = nextBlank = pedEnd = -1;
+        pedDef = 0;
+        pedCl = null;
         clipped = +c;
       } else {
         fToks.push(c);
         fSrc = s0.slice(c.raw.length);
+        fullSrc = fr[5]!;
+        nextSetext = fr[6]!;
+        nextBlank = fr[7]!;
+        pedEnd = fr[8]!;
+        pedDef = fr[9]!;
+        pedCl = fr[10]!;
         clipped = 0;
       }
     }
