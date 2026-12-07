@@ -1,10 +1,24 @@
 # Marked Lab — Agent Architecture, Handoff Archive & Working Memory
 
-## 当前主线状态（2026-12-07 · V8 Cuts 1–6 全程收官 `ea723d4` + 审计 #14 `APPROVE`）
+## 当前主线状态（2026-12-07 · V8 Cuts 7–12 + Batch 10A–10C 全程推送 `9316bde` · 累计堆降 `-15.4%~-26.2%`）
 
-- **HEAD**: **`ea723d4`** on `ai-lab/marked-perf-security`（已纯快进同步 **`0/0`** 至 `github` fork `https://github.com/hezhaoqian1/marked.git`；**仅推送 `github` fork**，绝不触碰上游 `origin` `markedjs/marked`，绝不 force push，绝不 `--no-verify`，保留 `stash@{0}`）。
-- **硬体积上限（D20，`DECISIONS.md` + `test/lab/bundle-budget.test.js`）**: `lib/marked.esm.js` `gz6 <= 27,500 B` 且 `raw <= 71,093 B`（当前 **`ea723d4`**：**`70,637 B` raw (`+456 B` HR)** / **`27,447 B` gz6 (`+53 B` D20 HR)** / `27,437 B` gz9；较 `150df48` 固定底线累计 `+311 B raw / +95 B gz6`；`lib/marked.d.ts` 精确 `3` 处 `#private;`、`0` 内部字段泄漏）。
-- **最新已推提交（`57ec421..ea723d4`）**:
+- **HEAD**: **`9316bde`** on `ai-lab/marked-perf-security`（已纯快进同步 **`0/0`** 至 `github` fork `https://github.com/hezhaoqian1/marked.git`；**仅推送 `github` fork**，绝不触碰上游 `origin` `markedjs/marked`，绝不 force push，绝不 `--no-verify`，保留 `stash@{0}`）。
+- **硬体积上限（D20，`DECISIONS.md` + `test/lab/bundle-budget.test.js`）**: `lib/marked.esm.js` `gz6 <= 27,500 B` 且 `raw <= 71,093 B`（当前 **`9316bde`**：**`70,650 B` raw (`+443 B` HR)** / **`27,482 B` gz6 (`+18 B` D20 HR)** / `27,471 B` gz9；较 `150df48` 固定底线累计 `+324 B raw / +130 B gz6`；`lib/marked.d.ts` 精确 `3` 处 `#private;`、`0` 内部字段泄漏）。
+- **最新已推提交（`8a7da40..9316bde`，10 笔连推，全 `Pre-Commit Auditor` `APPROVE`）**:
+  - **`8a7da40`**: `test(lab)`: `median3` + 交叉采样 `median3Pair` 关闭 Audit #14 `[P3-1]`（10 处单次计时断言稳固化）。
+  - **严格回溯质量审计 #15（`63e369d8`，覆盖 `b33c719` + `ea723d4`）**：**`VERDICT: APPROVE`**（`0 P0/P1/P2`，跨 5 预设 `0/6,000` diff、88 组定向边界 `0/440` diff、`redos-inline-check` 64/64、`extensions-compat` 35/35、`matchesFreshBuild: true`）。
+  - **`c8e73ca`**（**V8 Cut 7**）：`Parser.ts` `parseTokens` 本地栈扁平化（`+3 B raw / +4 B gz6` → `27,451 B`；6/7 语料堆降 `-2.5% ~ -7.5%`，`ALL-10 -1.74 MB / -5.06%`、`bq-code -2.95 MB / -7.49%`，冷启动 `39.13 ms`）。
+  - **`9c38872`**（**Batch 10A**）：`marked.ts` export-on-assign 去重 6 处尾部 `var`（`-61 B raw / -19 B gz6` → `27,432 B`, `+68 B` HR；18/18 ESM `===`、`test:umd` & `test:cjs` PASS）。
+  - **`65d7a8c`**（**Batch 10B**）：`rules.ts`/`Tokenizer.ts`/`Lexer.ts` 内联 3 处一次性 `edit()` 占位 + 去 6 处重复 `orig*` 别名（`-27 B raw / -53 B gz6` → `27,379 B`, **`+121 B` HR**；176/176 正则字节一致，实测零堆/零速退步）。
+  - **`d5750a5`**（**V8 Cut 8**）：`Lexer.ts` `leadAt` 改 sticky `EMAIL_LOCAL_RE`/`EMAIL_DOM_RE` `.test()`（`+28 B raw / +13 B gz6` → `27,392 B`, `+108 B` HR；`stress-inline-1mb` 堆 **`-8.09 MB (-11.14%)`** / 中位 `+28.7%` / min `+44.0%`、`realistic-1mb -1.84%`；`recheck` safe linear、10,000 篇 GFM 差分 0 diff）。
+  - **`e49965d`**（**V8 Cut 9**）：`Tokenizer.ts` `appendBq` 首块跳过 `tailCache.set`（`+7 B raw / +2 B gz6` → `27,394 B`, `+106 B` HR；`stress-bq-code-1mb` 中位 **`+30.8%` (`140.5 vs 203.1 ms`)** / 堆 `-1.62%`，8 组长行嵌套引用全线性且反快 2×）。
+  - **`607a7b3`**（**V8 Cut 10**）：`Lexer.ts` `lex()` `inlineQueue` 改下标循环（`+25 B raw / +14 B gz6` → `27,408 B`, `+92 B` HR；7/7 堆齐降：`table -1.57 MB (-2.06%)`、`ALL-10 -1.69%`、`realistic-1mb -1.61%`）。
+  - **`51d90c0`**（**V8 Cut 11**）：`Renderer.ts` `table()` 下标循环共享 `row()` 严格保留 header→body 序（**`-7 B raw` / `+15 B gz6`** → `27,423 B`, `+77 B` HR；7/7 堆齐降：`table -2.90 MB (-3.88%)` / `+15.2%` med、冷启动 **`39.06 ms`** 新低）。
+  - **`23c4d40`**（**Batch 10C**）：`Tokenizer.ts` 去死代码 `queueStarts.push(-1)` + `Lexer.ts` `processDelims` `for` 循环 + `helpers.ts` `btState` 下标读取（**`-13 B raw / -12 B gz6`** → `27,411 B`, **`+89 B` HR**；同时降堆提速：`list -1.21 MB (-1.89%)` / `+6.0%` med、`ALL-10 -1.17%`、`table +12.9%`）。
+  - **`9316bde`**（**V8 Cut 12**）：`Lexer.ts` `#blockTokens` `frames.pop()` 5/11 元分分支下标读取（`+58 B raw / +71 B gz6` → **`70,650 B / 27,482 B`, `+18 B` HR**；`list -5.02 MB (-8.15%)`、`bq-code -2.75 MB (-7.44%)`、`ALL-10 -1.87 MB (-5.78%)`、`real-1mb -1.81 MB (-4.39%)`；同进程 15 轮交叉 A/B 小文档 `gc=0` 堆：`chat-1kb -17.32%`、`comment-5kb -3.36%`（累 `-19.69%`）、`readme-20kb -5.53%`（累 `-20.41%`）/ min `+8.4%`）。
+- **V8 Cuts 1–12 累计收益 vs `150df48` 固定底线（`+130 B gz6` 净增，留 `+18 B` HR）**:
+  - `ALL-10-REAL` (`853 KB`): **`38.82 → 30.53 MB` (`-8.30 MB / -21.37%`)** · `realistic-1mb`: **`50.31 → 39.44 MB` (`-10.87 MB / -21.60%`)** · `stress-prose-1mb`: **`-16.81%`** · `stress-list-1mb`: **`-18.67%` (`-13.00 MB`)** · `stress-table-1mb`: **`-20.19%` (`-18.17 MB`)** · `stress-bq-code-1mb`: **`-15.44%` (`-6.24 MB`)** · `stress-inline-1mb`: **`-26.24%` (`-22.92 MB`)** · 小文档同进程 `gc=0`: `comment-5kb -19.69%` / `readme-20kb -20.41%`。
+- **前序已推提交（`57ec421..ea723d4`）**:
   - **`57ec421` / `306843a` / `150df48`**: Batch 9A/9B 可读瘦身（`-305 B raw / -144 B gz6` → `70,326 / 27,352 B`，`+148 B` HR）+ `em-www-und-email` 对齐断言恢复；`150df48` 冻结为 V8 固定基准底线（`scratch/150df48-esm.js` & `scratch/v8-perf-baseline.{txt,json}`）。
   - **`8154d85`**（**V8 Cut 1**）：`Renderer.ts` `table()` `.map().join('')` → 内联 `for..of`（`+69 B raw / +8 B gz6`；`stress-table-1mb` `+19.3%` med / `+6.6%` min、堆 `-0.98 MB`）。
   - **`e8d727e`**（**V8 Cut 2**）：`Lexer.ts:635` `activeInlineDefer` 解构 → 下标读取（`+7 B raw / +3 B gz6`；7/7 堆齐降，`table -6.38 MB` 单项）。
@@ -20,16 +34,15 @@
   - `stress-inline-1mb`：堆 **`-14.16%` (`-12.43 MB`)** · **`+18.0%` med (`142.3ms`, `1.68×`)**
   - `stress-list-1mb`：堆 **`-9.47%` (`-6.83 MB`)** · **`+13.2%` med (`150.1ms`, `1.66×`)**
   - `stress-prose-1mb`：堆 **`-10.85%` (`-0.76 MB`)** · `+3.7%` (`2.40×`)
-- **后续可选方向（均需保持 `+53 B` D20 余量安全线）**:
-  - 严格回溯质量审计 #15（覆盖 `b33c719` + `ea723d4` 最终双审收口）
-  - 测试卫生 `[P3-1]`：`test/lab/spec-edge-cases.test.js` 5 处单次 `performance.now()` 计时断言改为 3 次中位数消除 Windows GC 抖动
-  - 新一轮 V8 Profile（在 `ea723d4` 之上重新采样 `ALL-10-REAL` / `realistic-1mb` / `stress-table-1mb`，或测试 `activeDefer` / `findClosingBackticks` / `endsListItem` 解构改下标）
+- **下一步计划（保持 `src/`/`lib/` 冻结在 `9316bde`）**:
+  - 严格回溯质量审计 #16（`63e369d8` 独占执行）：覆盖 `c8e73ca..9316bde` 全部 9 笔 `src/` 改动 + 独立复核 Cut 12 小文档 A/B。
+  - Batch 11 体积回收扫描（`b51c8b09`）：回收 `60–80+ B` `gz6`（每刀必附三组实测数字、零速退步），解锁 `B2a_delimReusePN`（`+36 B`，`inline -7.98% / -5.87 MB`）与 `A8_pendingIdx`（`+17 B`，`list -2.58% / bq -1.63%`）。
 - **活跃长会话角色（复用勿重开，见 `D:\oss-labs\SUBAGENT_POLICY.md`）**:
   - **Pre-Commit Auditor (`research`, IDLE)**: `fd934308-1793-41f8-8b27-66b461c80e37`
   - **Strict Retrospective Auditor (`research`, IDLE)**: `63e369d8-ed6c-472e-9a67-4c877de74f27`
   - **V8 Perf Profiler (`research`, IDLE)**: `d4d64d1a-3b96-4761-8949-84ecccc5d28f`
   - **Spec and Size Researcher (`research`, IDLE)**: `b51c8b09-d878-406d-bc15-e54ebb245557`
-  - **15 分钟 Daemon 心跳**: `task-9118`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
+  - **15 分钟 Daemon 心跳**: `task-9661`（静默期仅输出 `HEARTBEAT_OK`、零工具调用）。
 
 ---
 
