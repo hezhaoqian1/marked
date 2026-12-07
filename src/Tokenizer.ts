@@ -1135,7 +1135,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
         item.task = !!this.options.gfm && ro.listIsTask.test(itemContents);
         if (!(lastLazy = isLazy)) {
           item.text = itemContents;
-          queueStarts.push(-1);
           list.items.push(item);
         }
       };
@@ -1198,7 +1197,6 @@ export class _Tokenizer<ParserOutput = string, RendererOutput = string> {
                   };
                   finishCont(this.#continueList(list, lines, 0, 0, Infinity, pull, false, fs, afterCont), fs, afterCont);
                 };
-                queueStarts.push(-1);
                 if (curBf) {
                   curBf.push(runCont);
                   deferItems(curBf, true);

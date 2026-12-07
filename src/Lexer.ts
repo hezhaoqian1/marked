@@ -195,10 +195,9 @@ function processDelims(tokens: Token[], tokBase: number, delims: DelimNode[], fu
     if (!(c[3] & 2)) { ci = c[7]; continue; }
     const slot = delimSlot(c[0], c[2], c[3]), cm = urlCloseMask(c[0], c[2], c[3]);
     let oi = c[6], o: DelimNode | undefined;
-    while (oi >= 0 && delims[oi][4] > bottom[slot]) {
+    for (; oi >= 0 && delims[oi][4] > bottom[slot]; oi = delims[oi][6]) {
       const d = delims[oi];
       if ((d[3] & 1) && (cm & (1 << delimSlot(d[0], d[2], d[3])))) { o = d; break; }
-      oi = d[6];
     }
 
     if (!o) {

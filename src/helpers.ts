@@ -188,7 +188,7 @@ export type BacktickState = [Map<number, number> | null, number, number];
 export function findClosingBackticks(src: string, openPos: number, state: BacktickState): number {
   let openEnd = openPos + 1;
   while (src.charCodeAt(openEnd) === 96) openEnd++;
-  const openLen = openEnd - openPos, [cached, builtFrom] = state;
+  const openLen = openEnd - openPos, cached = state[0], builtFrom = state[1];
   if (!cached || openPos < builtFrom || (cached.get(openLen) ?? 0) > openPos) {
     let map: Map<number, number> | null = null, scan = openEnd, tick: number;
     while ((tick = src.indexOf('`', scan)) !== -1) {
